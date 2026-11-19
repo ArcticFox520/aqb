@@ -50,10 +50,10 @@
     if (!shell) return;
     shell.title.textContent = title || "";
     clear(shell.subtitle);
-    if (subtitle) shell.subtitle.appendChild(subtitle);
+    if (subtitle) shell.subtitle.appendChild(window.UI.toNode(subtitle));
     shell.subtitle.hidden = !subtitle;
     clear(shell.actions);
-    if (actions) shell.actions.appendChild(actions);
+    if (actions) shell.actions.appendChild(window.UI.toNode(actions));
     document.title = (title ? title + " · " : "") + "qbank";
   }
 

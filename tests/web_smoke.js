@@ -50,6 +50,9 @@ class Node {
   set textContent(v) { this.children = []; this._text = String(v); }
   appendChild(child) {
     if (child == null) return child;
+    if (!(child instanceof Node)) {
+      throw new TypeError("appendChild: parameter 1 is not of type 'Node' (" + typeof child + ": " + String(child).slice(0, 80) + ")");
+    }
     if (child.parentNode) child.parentNode.removeChild(child);
     this.children.push(child);
     child.parentNode = this;
@@ -85,13 +88,15 @@ makeRoot("app");
 makeRoot("toast-root");
 makeRoot("modal-root");
 
+const docListeners = {};
 global.document = {
   documentElement: new Node("html"),
   body: new Node("body"),
+  title: "qbank",
   createElement: (tag) => new Node(tag),
   createTextNode: (text) => { const n = new Node("#text"); n._text = String(text); return n; },
   getElementById: (id) => byId[id] || null,
-  addEventListener() {},
+  addEventListener(type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); },
   removeEventListener() {},
   querySelector: () => null,
 };
@@ -234,16 +239,6 @@ function load(rel) {
   new Function(code).call(globalThis);
 }
 
-const headers = [];
-globalThis.window.QB = {
-  navigate: (p) => { globalThis.location.hash = "#" + p; },
-  setHeader: (t, s, a) => headers.push(t),
-  route: () => {},
-  applyTheme: () => {},
-  examBanner: () => null,
-  state: null,
-};
-
 load("web/js/api.js");
 load("web/js/ui.js");
 load("web/js/answers.js");
@@ -255,14 +250,9 @@ load("web/js/pages/ai.js");
 load("web/js/pages/stats.js");
 load("web/js/pages/settings.js");
 load("web/js/pages/admin.js");
+load("web/js/app.js");
 
 const API = globalThis.window.API;
-API.state.user = me.user;
-API.state.settings = me.settings;
-API.state.csrf = "csrf";
-API.state.aiConfigured = true;
-
-const container = () => new Node("div");
 
 async function run(name, fn) {
   try {
@@ -270,33 +260,67 @@ async function run(name, fn) {
     console.log("page ok:", name);
     return true;
   } catch (e) {
-    console.error("page FAILED:", name, "-", e && e.stack ? e.stack.split("\n").slice(0, 4).join("\n") : e);
+    console.error("page FAILED:", name, "-", e && e.stack ? e.stack.split("\n").slice(0, 5).join("\n") : e);
     return false;
   }
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 (async () => {
-  const cases = [
-    ["banks", () => Pages.banks(container())],
-    ["bankDetail", () => Pages.bankDetail(container(), { params: ["1"] })],
-    ["questionEdit(new)", () => { globalThis.location.hash = "#/banks/1/questions/new"; return Pages.questionEdit(container(), { params: ["1"] }); }],
-    ["questionEdit(edit)", () => { globalThis.location.hash = "#/questions/10/edit"; return Pages.questionEdit(container(), { params: ["10"] }); }],
-    ["practice", () => Pages.practice(container(), { params: ["1"] })],
-    ["exams", () => Pages.exams(container())],
-    ["examNew", () => Pages.examNew(container())],
-    ["exam(in progress)", () => Pages.exam(container(), { params: ["5"] })],
-    ["exam(result)", () => Pages.exam(container(), { params: ["6"] })],
-    ["wrongbook", () => Pages.wrongbook(container(), {})],
-    ["wrongbook(derived)", () => Pages.wrongbook(container(), { kind: "derived" })],
-    ["aiGenerate", () => Pages.aiGenerate(container())],
-    ["aiTask", () => Pages.aiTask(container(), { params: ["3"] })],
-    ["aiConfig", () => Pages.aiConfig(container())],
-    ["stats", () => Pages.stats(container())],
-    ["settings", () => Pages.settings(container())],
-    ["admin", () => Pages.admin(container())],
-  ];
   let ok = true;
-  for (const [name, fn] of cases) ok = (await run(name, fn)) && ok;
+  // boot the real app shell (uses the real setHeader / navigation code)
+  ok = (await run("boot shell", async () => {
+    for (const fn of docListeners["DOMContentLoaded"] || []) await fn();
+    await sleep(60);
+    if (!byId["app"].children.length) throw new Error("shell not rendered");
+  })) && ok;
+
+  const cases = [
+    ["banks", "/"],
+    ["bankDetail", "/banks/1"],
+    ["questionEdit(new)", "/banks/1/questions/new"],
+    ["questionEdit(edit)", "/questions/10/edit"],
+    ["practice", "/practice/1"],
+    ["exams", "/exams"],
+    ["examNew", "/exams/new"],
+    ["exam(in progress)", "/exams/5"],
+    ["exam(result)", "/exams/6"],
+    ["wrongbook", "/wrongbook"],
+    ["wrongbook(derived)", "/derived"],
+    ["aiGenerate", "/ai/generate"],
+    ["aiTask", "/ai/tasks/3"],
+    ["aiConfig", "/ai/config"],
+    ["stats", "/stats"],
+    ["settings", "/settings"],
+    ["admin", "/admin"],
+  ];
+  function findButton(node, text) {
+    if (!node) return null;
+    if (node.tagName === "BUTTON" && node.textContent.includes(text)) return node;
+    for (const child of node.children) {
+      const found = findButton(child, text);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  ok = (await run("banks modal", async () => {
+    globalThis.location.hash = "#/";
+    await window.QB.route();
+    const btn = findButton(byId["app"], "新建题库");
+    if (!btn) throw new Error("create-bank button not found");
+    btn.click();
+    if (!byId["modal-root"].children.length) throw new Error("modal was not appended");
+  })) && ok;
+
+  for (const [name, path] of cases) {
+    ok = (await run(name, async () => {
+      globalThis.location.hash = "#" + path;
+      await window.QB.route();
+      await sleep(5);
+    })) && ok;
+  }
   console.log(ok ? "RESULT: PASS" : "RESULT: FAIL");
   process.exit(ok ? 0 : 1);
 })();

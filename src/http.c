@@ -438,7 +438,8 @@ static void serve_static(HttpReq *r, HttpRes *res)
         return;
     }
     const char *mime = mime_for(full);
-    if (str_has_prefix(mime, "text/html")) {
+    if (str_has_prefix(mime, "text/html") || str_has_prefix(mime, "text/javascript") ||
+        str_has_prefix(mime, "text/css")) {
         res_add_header(res, "Cache-Control: no-cache");
         res_add_header(res, "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
                             "style-src 'self' 'unsafe-inline'; script-src 'self'; "

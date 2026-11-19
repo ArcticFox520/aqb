@@ -14,7 +14,7 @@
 测试资产：
 
 - `tests/test_api.py`：21 个端到端用例（启动私有服务实例 + mock OpenAI HTTPS 服务）
-- `tests/web_smoke.js`：前端 DOM 冒烟测试（Node + 最小 DOM stub + mock API，渲染全部页面）
+- `tests/web_smoke.js`：前端 DOM 冒烟测试（Node + 严格 DOM stub + mock API，启动真实应用外壳、渲染全部页面并模拟打开弹窗）
 - `tests/mock_ai.py`：OpenAI 兼容 mock（生成、衍生、填空判分、简答评分、失败注入）
 - `tests/concurrency.py`：SQLite WAL 并发提交测试
 - `tests/restore_drill.py`：备份下载 → 全新实例恢复 → 读写校验
@@ -113,7 +113,7 @@ sha256sum → build/qbank-linux-amd64-musl.sha256
 
 ## 6. 已知测试缺口
 
-- 前端未做真实浏览器 E2E（已在 Node + DOM stub + mock API 下渲染全部页面并通过 `tests/web_smoke.js`，另有 `node --check` 语法校验与静态资源验证）；真实浏览器中的视觉/交互回归需人工验收。
+- 前端未做真实浏览器 E2E（已在 Node + 严格 DOM stub + mock API 下启动真实应用外壳、渲染全部页面并通过 `tests/web_smoke.js`，另有 `node --check` 语法校验与静态资源验证）；真实浏览器中的视觉/交互回归需人工验收。
 - Docker Compose 启动、镜像构建、ARM64 实际运行未在本机执行；`docker/Dockerfile`、`docker-compose.yml` 与 `.github/workflows/ci.yml` 已提供，CI 在 Alpine（amd64/arm64）中构建并运行完整测试后再上传产物。
 - 未做长时间稳定性/压力测试（>1 小时）与外部真实 AI 服务兼容性矩阵测试；mock 覆盖了协议结构、失败与超时路径。
 - 未做多浏览器兼容性测试（目标为现代 Chromium/Firefox/Safari）。

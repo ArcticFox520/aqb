@@ -302,8 +302,14 @@
     return el("div", { class: "panel error-text", role: "alert" }, err && err.message ? err.message : String(err));
   }
 
+  function toNode(value) {
+    if (value instanceof Node) return value;
+    return document.createTextNode(String(value));
+  }
+
   window.UI = {
     el,
+    toNode,
     append,
     clear,
     icon,
