@@ -1,0 +1,12 @@
+.git
+.gitignore
+.tmp
+build
+data
+backups
+tests/tmp
+tests/__pycache__
+*.o
+*.d
+*.log
+.env

@@ -1,0 +1,9 @@
+build/
+.tmp/
+*.o
+*.d
+data/
+backups/
+.env
+node_modules/
+tests/tmp/

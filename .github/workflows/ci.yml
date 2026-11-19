@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: build & test (glibc)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libssl-dev python3 openssl
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: API / rules / security tests
+        run: python3 tests/test_api.py
+      - name: SQLite WAL concurrency test
+        run: python3 tests/concurrency.py 8 40
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: tests/tmp/**/server.log
+          if-no-files-found: ignore
+
+  musl:
+    name: musl ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: alpine:3.20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: apk add --no-cache build-base openssl-dev linux-headers python3 openssl bash file
+      - name: Build static musl binary
+        run: ./scripts/build-musl.sh ${{ matrix.arch }}
+      - name: Run test suite against the produced binary
+        run: QB_BIN=./build/qbank-linux-${{ matrix.arch }}-musl python3 tests/test_api.py
+      - name: SQLite WAL concurrency test on musl binary
+        run: QB_BIN=./build/qbank-linux-${{ matrix.arch }}-musl python3 tests/concurrency.py 6 30
+      - name: Upload binary and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: qbank-linux-${{ matrix.arch }}-musl
+          path: |
+            build/qbank-linux-${{ matrix.arch }}-musl
+            build/qbank-linux-${{ matrix.arch }}-musl.sha256
+          if-no-files-found: error

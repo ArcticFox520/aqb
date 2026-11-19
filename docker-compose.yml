@@ -1,0 +1,40 @@
+services:
+  qbank:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: qbank:1.0.0
+    container_name: qbank
+    restart: unless-stopped
+    ports:
+      - "${QB_HOST_PORT:-8080}:8080"
+    environment:
+      QB_PORT: "8080"
+      QB_DATA_DIR: /data
+      QB_WEB_DIR: /app/web
+      QB_ADMIN_USER: "${QB_ADMIN_USER:-admin}"
+      QB_ADMIN_PASSWORD: "${QB_ADMIN_PASSWORD:?请在 .env 中设置 QB_ADMIN_PASSWORD}"
+      QB_MASTER_KEY: "${QB_MASTER_KEY:-}"
+      QB_COOKIE_SECURE: "${QB_COOKIE_SECURE:-0}"
+      QB_AI_TIMEOUT: "${QB_AI_TIMEOUT:-60}"
+      QB_WORKERS: "${QB_WORKERS:-2}"
+      QB_SESSION_TTL_HOURS: "${QB_SESSION_TTL_HOURS:-168}"
+      QB_BACKUP_KEEP: "${QB_BACKUP_KEEP:-4}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - qbank-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  qbank-data:
+    driver: local
