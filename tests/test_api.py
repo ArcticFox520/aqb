@@ -485,6 +485,45 @@ class QbankTest(unittest.TestCase):
         self.assertTrue(rows)
         self.assertNotIn("sk-secret", rows[0]["api_key_enc"])
 
+    def test_07b_admin_ai_config_override(self):
+        # 管理员为用户设置配置（不强制）：用户自己的配置优先
+        self.admin.post("/api/admin/users/2/ai-config", {
+            "base_url": f"https://127.0.0.1:{self.mock_port}/v1",
+            "api_key": "admin-key-123",
+            "model": "admin-model",
+            "force": False,
+        })
+        cfg = self.alice.get("/api/ai/config")["data"]
+        self.assertEqual(cfg["source"], "user")
+        self.assertEqual(cfg["model"], "mock-model")
+        rows = self.sql("SELECT scope FROM ai_configs WHERE user_id=2 ORDER BY scope")
+        self.assertEqual([r["scope"] for r in rows], ["admin", "user"])
+        # 强制覆盖：删除用户配置，管理员配置生效
+        self.admin.post("/api/admin/users/2/ai-config", {
+            "base_url": f"https://127.0.0.1:{self.mock_port}/v1",
+            "api_key": "admin-key-123",
+            "model": "admin-model",
+            "force": True,
+        })
+        cfg = self.alice.get("/api/ai/config")["data"]
+        self.assertEqual(cfg["source"], "admin")
+        self.assertEqual(cfg["model"], "admin-model")
+        rows = self.sql("SELECT scope FROM ai_configs WHERE user_id=2")
+        self.assertEqual([r["scope"] for r in rows], ["admin"])
+        # 用户重新覆盖管理员配置
+        self.alice.req("PUT", "/api/ai/config", {
+            "base_url": f"https://127.0.0.1:{self.mock_port}/v1",
+            "api_key": "sk-secret-key-123456",
+            "model": "mock-model",
+        }, 200)
+        cfg = self.alice.get("/api/ai/config")["data"]
+        self.assertEqual(cfg["source"], "user")
+        self.assertEqual(cfg["model"], "mock-model")
+        # 管理员无法读取用户密钥明文
+        logs = self.admin.get("/api/admin/ai-logs")["data"]["items"]
+        self.assertNotIn("admin-key-123", json.dumps(logs))
+        self.assertNotIn("sk-secret", json.dumps(logs))
+
     def test_08_short_grading_and_appeal(self):
         sid = self.new_session(self.alice, self.bank_id)
         qid = self.questions["short"]

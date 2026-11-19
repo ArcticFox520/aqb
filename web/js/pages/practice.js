@@ -1,7 +1,7 @@
 /* qbank pages: sequential practice */
 (function () {
   "use strict";
-  const { el, icon, toast, badge, typeBadge, sourceBadge, fmtDuration } = window.UI;
+  const { el, icon, toast, badge, typeBadge, sourceBadge, fmtDuration, modal } = window.UI;
   const API = window.API;
   const Pages = (window.Pages = window.Pages || {});
 
@@ -89,9 +89,33 @@
         el("div", { class: "xs muted" }, "解析"),
         el("div", { style: { whiteSpace: "pre-wrap" } }, data.explanation || "暂无解析")));
       if (q.type === "short" && !correct) {
-        result.appendChild(el("div", { class: "help" }, "如对 AI 评分有异议，可前往错题本或统计页面提交申诉（管理员处理）。"));
+        result.appendChild(el("div", { class: "row between" },
+          el("span", { class: "help" }, "如对 AI 评分有异议，可提交申诉，由管理员复核处理。"),
+          el("button", { class: "btn btn-sm", onclick: () => appealDialog(data.attempt_id) }, icon("alert"), "提交申诉")));
       }
       return result;
+    }
+
+    function appealDialog(attemptId) {
+      const reason = el("textarea", { class: "textarea", rows: 4, placeholder: "请说明你认为评分有误的理由" });
+      const err = el("div", { class: "error-text" });
+      modal({
+        title: "提交简答题评分申诉",
+        body: el("div", { class: "stack" }, err,
+          el("p", { class: "muted small" }, "申诉将提交给管理员复核。申诉通过后按一次正常答对处理，并同步更新错题状态与统计。"),
+          el("div", { class: "field" }, el("label", null, "申诉理由"), reason)),
+        actions: [{ label: "取消", class: "btn-ghost" }, {
+          label: "提交申诉", class: "btn-primary",
+          onClick: async (close) => {
+            if (!reason.value.trim()) { err.textContent = "请填写申诉理由"; return false; }
+            try {
+              await API.post("/api/appeals", { attempt_id: attemptId, reason: reason.value.trim() });
+              toast("申诉已提交，等待管理员处理", "success");
+              close();
+            } catch (e) { err.textContent = e.message; return false; }
+          },
+        }],
+      });
     }
 
     function render() {

@@ -13,7 +13,7 @@
 
 测试资产：
 
-- `tests/test_api.py`：20 个端到端用例（启动私有服务实例 + mock OpenAI HTTPS 服务）
+- `tests/test_api.py`：21 个端到端用例（启动私有服务实例 + mock OpenAI HTTPS 服务）
 - `tests/mock_ai.py`：OpenAI 兼容 mock（生成、衍生、填空判分、简答评分、失败注入）
 - `tests/concurrency.py`：SQLite WAL 并发提交测试
 - `tests/restore_drill.py`：备份下载 → 全新实例恢复 → 读写校验
@@ -23,7 +23,7 @@
 ```
 $ make -j4
 $ python3 tests/test_api.py
-Ran 20 tests in 5.4s
+Ran 21 tests in 5.4s
 OK
 
 $ python3 tests/concurrency.py 8 60
@@ -37,7 +37,7 @@ restored: login OK, bank/question OK, practice stats OK, post-restore write OK
 RESULT: PASS
 
 $ QB_BIN=build/qbank-linux-amd64-musl python3 tests/test_api.py
-Ran 20 tests in 5.4s
+Ran 21 tests in 5.4s
 OK
 
 $ QB_BIN=build/qbank-linux-amd64-musl python3 tests/concurrency.py 8 50
@@ -45,7 +45,7 @@ attempts=400 expected=400 duplicates=0 wrong_duplicate_groups=0 journal=wal erro
 RESULT: PASS
 ```
 
-Sanitizer 构建（`-fsanitize=address,undefined`，`detect_leaks=0`）运行同一套 20 个用例：`OK`，无内存/未定义行为报告。
+Sanitizer 构建（`-fsanitize=address,undefined`，`detect_leaks=0`）运行同一套 21 个用例：`OK`，无内存/未定义行为报告。
 
 musl 产物：
 
@@ -73,6 +73,7 @@ sha256sum → build/qbank-linux-amd64-musl.sha256
 | 05 | 提交幂等 | 相同 client_submission_id 不重复记录；错题计数不重复累加 |
 | 06 | 错题掌握 | 错题唯一；连续答对 3 次移出；再次答错重新进入；阈值修改 |
 | 07 | AI 配置 | 拒绝 http、拒绝元数据地址；密钥掩码；数据库仅存密文；连接测试 |
+| 07b | 管理员 AI 覆盖 | 管理员配置不覆盖用户配置；强制覆盖删除用户配置并生效；用户可再次覆盖；日志不含密钥 |
 | 08 | 简答评分/申诉 | AI 通过/不通过；AI 失败不记录且返回 502；申诉通过改判 + 错题连续答对；重复处理 409 |
 | 09 | 填空 AI 兜底 | 规则不匹配 → AI 判对（graded_by=ai） |
 | 10 | 文本生成流程 | 异步任务；预览 3 题；逐题编辑/删除；确认入库 2 题；来源标记；重复确认 409 |

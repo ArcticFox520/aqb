@@ -155,7 +155,7 @@
         { class: "row", style: { gap: "8px" } },
         el("button", { class: "btn btn-sm", onclick: () => startPractice(bank) }, icon("play"), "顺序刷题"),
         el("button", { class: "btn btn-sm", onclick: () => examDialog(bank) }, icon("exam"), "模拟考试"),
-        el("button", { class: "btn btn-sm btn-primary", onclick: () => window.QB.navigate(`/banks/${bank.id}/questions/new`) }, icon("plus"), "添加题目"),
+        bank.kind === "derived" ? null : el("button", { class: "btn btn-sm btn-primary", onclick: () => window.QB.navigate(`/banks/${bank.id}/questions/new`) }, icon("plus"), "添加题目"),
         el("button", { class: "btn btn-sm btn-ghost", onclick: () => deleteBank(bank) }, icon("trash"))
       )
     );
