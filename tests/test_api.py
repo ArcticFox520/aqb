@@ -603,6 +603,26 @@ class QbankTest(unittest.TestCase):
         status, payload, _ = self.alice.raw("POST", f"/api/ai/tasks/{task['task_id']}/confirm", {})
         self.assertEqual(status, 409)
 
+    def test_10b_large_generation(self):
+        bank_id, _ = self.mk_bank(self.alice, "大批量生成题库")
+        task = self.alice.post("/api/ai/generate/text", {
+            "filename": "large.txt",
+            "content": "这是一段用于大批量生成题目的资料。",
+            "keep_file": False,
+            "bank_id": bank_id,
+            "count": 500,
+            "types": ["judge"],
+        })["data"]
+        data = self.poll_task(self.alice, task["task_id"], timeout=60)
+        self.assertEqual(data["status"], "success")
+        self.assertEqual(len(data["items"]), 500)
+        self.assertTrue(all(it["type"] == "judge" for it in data["items"]))
+        self.assertEqual(data["total"], 500)
+        # 超过上限的值应被拒绝
+        status, payload, _ = self.alice.raw("POST", "/api/ai/generate/text", {
+            "filename": "large.txt", "content": "x", "count": 501, "types": ["judge"]})
+        self.assertEqual(status, 422)
+
     def test_11_text_generation_cancel(self):
         bank_id, _ = self.mk_bank(self.alice, "取消测试题库")
         task = self.alice.post("/api/ai/generate/text", {

@@ -13,7 +13,7 @@
 
 测试资产：
 
-- `tests/test_api.py`：21 个端到端用例（启动私有服务实例 + mock OpenAI HTTPS 服务）
+- `tests/test_api.py`：22 个端到端用例（启动私有服务实例 + mock OpenAI HTTPS 服务）
 - `tests/web_smoke.js`：前端 DOM 冒烟测试（Node + 严格 DOM stub + mock API，启动真实应用外壳、渲染全部页面并模拟打开弹窗）
 - `tests/mock_ai.py`：OpenAI 兼容 mock（生成、衍生、填空判分、简答评分、失败注入）
 - `tests/concurrency.py`：SQLite WAL 并发提交测试
@@ -24,7 +24,7 @@
 ```
 $ make -j4
 $ python3 tests/test_api.py
-Ran 21 tests in 5.4s
+Ran 22 tests in 5.4s
 OK
 
 $ node tests/web_smoke.js
@@ -42,7 +42,7 @@ restored: login OK, bank/question OK, practice stats OK, post-restore write OK
 RESULT: PASS
 
 $ QB_BIN=build/qbank-linux-amd64-musl python3 tests/test_api.py
-Ran 21 tests in 5.4s
+Ran 22 tests in 5.4s
 OK
 
 $ QB_BIN=build/qbank-linux-amd64-musl python3 tests/concurrency.py 8 50
@@ -82,6 +82,7 @@ sha256sum → build/qbank-linux-amd64-musl.sha256
 | 08 | 简答评分/申诉 | AI 通过/不通过；AI 失败不记录且返回 502；申诉通过改判 + 错题连续答对；重复处理 409 |
 | 09 | 填空 AI 兜底 | 规则不匹配 → AI 判对（graded_by=ai） |
 | 10 | 文本生成流程 | 异步任务；预览 3 题；逐题编辑/删除；确认入库 2 题；来源标记；重复确认 409 |
+| 10b | 大批量生成 | 题目数量上限 500：500 道生成成功；501 返回 422 |
 | 11 | 生成取消 | 取消任务/丢弃结果；不保留源文件时无 uploads 记录 |
 | 12 | AI 衍生题 | 开关；按所选错题数生成；关联原题；衍生题不可二次衍生；专属错题本；两次错误折算原题一次；2N 次累计答对掌握；来源标记 |
 | 13 | 模拟考试 | 题量自动调整；单场未完成限制；进行中隐藏答案解析；保存作答；提前交卷确认；未作答判错；重复交卷幂等；超时自动交卷 |

@@ -19,7 +19,7 @@
     const banks = (await API.get("/api/banks")).filter((b) => b.kind === "normal");
     const fileInput = el("input", { type: "file", accept: ".txt,.md,text/plain,text/markdown", class: "input" });
     const textArea = el("textarea", { class: "textarea", rows: 6, placeholder: "也可以直接粘贴知识点或题目文本（不超过 1 MB）" });
-    const count = el("input", { class: "input", type: "number", min: 1, max: 100, value: 10 });
+    const count = el("input", { class: "input", type: "number", min: 1, max: 500, value: 10 });
     const newBankName = el("input", { class: "input", placeholder: "新题库名称", value: "", hidden: true });
     const bankSelect = el("select", { class: "select" },
       banks.map((b) => el("option", { value: String(b.id) }, `${b.name}（${b.question_count} 题）`)),
@@ -103,7 +103,7 @@
         el("h2", null, "生成设置"),
         err,
         el("div", { class: "field" }, el("label", null, "目标题库"), bankSelect, newBankName),
-        el("div", { class: "field" }, el("label", null, "题目数量（1-100）"), count),
+        el("div", { class: "field" }, el("label", null, "题目数量（1-500）"), count),
         el("div", { class: "field" }, el("label", null, "题型（可混合）"),
           el("div", { class: "row" }, typeChecks.map((c) => c.label))),
         el("div", { class: "panel" },

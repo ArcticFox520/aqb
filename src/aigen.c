@@ -7,7 +7,8 @@
 #include <unistd.h>
 
 #define AI_MAX_INPUT (1024 * 1024)
-#define AI_MAX_ITEMS 100
+#define AI_MAX_ITEMS 500
+#define AI_MAX_PER_CALL 20
 #define AI_CHUNK_CHARS 5000
 
 static pthread_t g_workers[8];
@@ -330,7 +331,11 @@ static int run_text_task(Db *db, long long task_id, long long user_id, Json *par
     Json *items = json_arr_new();
     update_progress(db, task_id, 0, count);
     int remaining = count;
-    for (int i = 0; i < nchunks && remaining > 0; i++) {
+    int round = 0;
+    int empty_rounds = 0;
+    while (remaining > 0 && round < 200) {
+        int ci = round % nchunks;
+        round++;
         if (task_cancel_requested(db, task_id)) {
             for (int k = 0; k < nchunks; k++)
                 free(chunks[k]);
@@ -340,22 +345,22 @@ static int run_text_task(Db *db, long long task_id, long long user_id, Json *par
             finish_task(db, task_id, "cancelled", NULL, NULL);
             return -1;
         }
-        int want = (remaining + (nchunks - i) - 1) / (nchunks - i);
-        if (want > 20)
-            want = 20;
+        int want = remaining > AI_MAX_PER_CALL ? AI_MAX_PER_CALL : remaining;
         Sb prompt;
         sb_init(&prompt);
         char tb[128];
+        if (round > nchunks)
+            sb_append(&prompt, "请继续生成新的题目，避免与之前的题目重复。\n");
         sb_appendf(&prompt,
                    "请根据以下资料生成 %d 道题目。允许的题型: %s，可混合使用。\n"
                    "输出 JSON 数组，每个元素包含字段: type, stem, options, answer, explanation, knowledge_points。\n"
                    "%s\n"
                    "资料:\n%s\n",
-                   want, types_join(types, tb, sizeof(tb)), TYPE_HINT, chunks[i]);
+                   want, types_join(types, tb, sizeof(tb)), TYPE_HINT, chunks[ci]);
         int added = ai_generate_items(db, user_id, "text_task", prompt.p, items, want);
         sb_free(&prompt);
         if (added < 0) {
-            if (i == 0 && nchunks == 1) {
+            if (round == 1 && nchunks == 1) {
                 for (int k = 0; k < nchunks; k++)
                     free(chunks[k]);
                 free(chunks);
@@ -364,6 +369,8 @@ static int run_text_task(Db *db, long long task_id, long long user_id, Json *par
                 finish_task(db, task_id, "failed", NULL, "AI 生成失败，请稍后重试");
                 return -1;
             }
+            if (++empty_rounds >= 2)
+                break;
             continue;
         }
         /* respect requested types */
@@ -381,8 +388,15 @@ static int run_text_task(Db *db, long long task_id, long long user_id, Json *par
             if (!ok)
                 json_arr_remove(items, k - 1);
         }
+        int gained = (int)(jlen(items) - before);
         remaining = count - (int)jlen(items);
         update_progress(db, task_id, (long long)jlen(items), count);
+        if (gained <= 0) {
+            if (++empty_rounds >= 2)
+                break;
+        } else {
+            empty_rounds = 0;
+        }
     }
     for (int k = 0; k < nchunks; k++)
         free(chunks[k]);
@@ -657,7 +671,7 @@ static void h_task_create_text(HttpReq *r, HttpRes *res)
         free(filename);
         free(content);
         json_free(j);
-        res_error(res, 422, "invalid_count", "题目数量需为 1-100");
+        res_error(res, 422, "invalid_count", "题目数量需为 1-500");
         return;
     }
     if (bank_id && !bank_is_owned(r->db, bank_id, r->user->id, 0)) {

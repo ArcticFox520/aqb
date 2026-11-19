@@ -111,7 +111,7 @@ POST /api/auth/login
 | PUT | `/api/ai/config` | `{base_url, model, api_key?, enabled}`；Key 留空保留原值 |
 | DELETE | `/api/ai/config` | 删除个人配置（回退管理员配置） |
 | POST | `/api/ai/config/test` | 发起一次最小调用验证连通性 |
-| POST | `/api/ai/generate/text` | `{filename, content, count, types[], bank_id?/bank_name?, keep_file}` |
+| POST | `/api/ai/generate/text` | `{filename, content, count(1-500), types[], bank_id?/bank_name?, keep_file}` |
 | POST | `/api/ai/derive` | `{question_ids[], types[]}`（需用户开启衍生开关） |
 | GET | `/api/ai/tasks` | 我的最近 20 个任务 |
 | GET | `/api/ai/tasks/:id` | 任务状态/进度/预览项 |
