@@ -15,13 +15,17 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential libssl-dev python3 openssl
+          sudo apt-get install -y --no-install-recommends build-essential libssl-dev python3 openssl nodejs
       - name: Build
         run: make -j"$(nproc)"
       - name: API / rules / security tests
         run: python3 tests/test_api.py
+      - name: Frontend DOM smoke test
+        run: node tests/web_smoke.js
       - name: SQLite WAL concurrency test
         run: python3 tests/concurrency.py 8 40
+      - name: Backup / restore drill
+        run: python3 tests/restore_drill.py
       - name: Upload test logs on failure
         if: failure()
         uses: actions/upload-artifact@v4

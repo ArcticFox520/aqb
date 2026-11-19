@@ -32,7 +32,9 @@ QB_DATA_DIR=./data QB_ADMIN_USER=admin QB_ADMIN_PASSWORD=admin12345 ./build/qban
 
 ```bash
 python3 tests/test_api.py       # 端到端 API / 业务规则 / 安全测试（含 mock AI）
+node tests/web_smoke.js         # 前端页面 DOM 冒烟测试
 python3 tests/concurrency.py    # SQLite WAL 并发写入测试
+python3 tests/restore_drill.py  # 备份恢复演练
 ./scripts/test.sh               # 构建 + 全部测试
 ```
 
