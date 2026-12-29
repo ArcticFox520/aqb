@@ -1,0 +1,70 @@
+"""Canonical default application settings and (later) validation specs."""
+from __future__ import annotations
+
+from typing import Any
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "security.allowed_cidrs": [
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+    ],
+    "security.cors_origins": [],
+    "security.origin_check": True,
+    "security.upload_max_file_mb": 100,
+    "security.image_max_file_mb": 20,
+    "security.upload_max_request_mb": 200,
+    "security.allowed_extensions": [
+        "pdf",
+        "docx",
+        "pptx",
+        "xlsx",
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "bmp",
+        "tiff",
+    ],
+    "security.rate_limit": {
+        "enabled": True,
+        "default_per_minute": 120,
+        "ai_per_minute": 30,
+        "upload_per_minute": 20,
+    },
+    "ai.purpose_bindings": {},
+    "ai.chunk_max_chars": 12000,
+    "ocr.languages": "chi_sim+eng",
+    "ocr.tesseract_cmd": "",
+    "ocr.max_image_side": 4000,
+    "review.strategy": {
+        "name": "sm2",
+        "initial_interval_days": 1,
+        "ease_default": 2.5,
+        "min_ease": 1.3,
+        "mastered_interval_days": 21,
+        "include_exams": False,
+        "quality_from_ratio": [
+            {"min_ratio": 0.9, "quality": 5},
+            {"min_ratio": 0.75, "quality": 4},
+            {"min_ratio": 0.5, "quality": 3},
+            {"min_ratio": 0.25, "quality": 2},
+            {"min_ratio": 0.0, "quality": 1},
+        ],
+    },
+    "review.include_exams": False,
+    "stats.timezone": "Asia/Shanghai",
+    "stats.subjective_correct_ratio": 0.6,
+    "backup.retention_count": 20,
+    "backup.auto_enabled": False,
+    "backup.auto_interval_hours": 24,
+    "backup.include_uploads": True,
+    "exam.auto_submit_on_timeout": True,
+    "app.theme_default": "dark",
+    "generation.defaults": {
+        "count": 10,
+        "types": ["single_choice", "multiple_choice", "true_false", "short_answer"],
+        "difficulty": "medium",
+    },
+}
