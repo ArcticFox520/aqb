@@ -1,0 +1,175 @@
+"""Query, cancel and retry background tasks."""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import ConflictError, NotFoundError
+from app.db.base import now_ms
+from app.models import AiTask, BackgroundTask, BackgroundTaskLog
+
+
+def _parse(raw: str | None) -> Any:
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
+def serialize_task(
+    task: BackgroundTask, *, detail: bool = False, ai_task_id: str | None = None
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": task.id,
+        "task_type": task.task_type,
+        "status": task.status,
+        "progress": task.progress,
+        "attempt": task.attempt,
+        "max_attempts": task.max_attempts,
+        "priority": task.priority,
+        "related_entity_type": task.related_entity_type,
+        "related_entity_id": task.related_entity_id,
+        "created_at": task.created_at,
+        "started_at": task.started_at,
+        "finished_at": task.finished_at,
+        "error_code": task.error_code,
+        "error_message": task.error_message,
+        "retry_of_task_id": task.retry_of_task_id,
+        "worker_id": task.worker_id,
+        "cancel_requested": bool(task.cancel_requested),
+        "updated_at": task.updated_at,
+    }
+    if detail:
+        data["payload"] = _parse(task.payload_json) or {}
+        data["result"] = _parse(task.result_json)
+        data["ai_task_id"] = ai_task_id
+    return data
+
+
+def get_task_or_404(session: Session, task_id: str) -> BackgroundTask:
+    task = session.get(BackgroundTask, task_id)
+    if task is None:
+        raise NotFoundError("任务不存在")
+    return task
+
+
+def get_task_detail(session: Session, task_id: str) -> dict[str, Any]:
+    task = get_task_or_404(session, task_id)
+    ai_task_id = session.scalar(
+        select(AiTask.id).where(AiTask.background_task_id == task.id).limit(1)
+    )
+    return serialize_task(task, detail=True, ai_task_id=ai_task_id)
+
+
+def list_tasks(
+    session: Session,
+    *,
+    status: str | None = None,
+    task_type: str | None = None,
+    related_entity_type: str | None = None,
+    related_entity_id: str | None = None,
+    from_ts: int | None = None,
+    to_ts: int | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[dict[str, Any]], int]:
+    conditions = []
+    if status:
+        conditions.append(BackgroundTask.status == status)
+    if task_type:
+        conditions.append(BackgroundTask.task_type == task_type)
+    if related_entity_type:
+        conditions.append(BackgroundTask.related_entity_type == related_entity_type)
+    if related_entity_id:
+        conditions.append(BackgroundTask.related_entity_id == related_entity_id)
+    if from_ts is not None:
+        conditions.append(BackgroundTask.created_at >= from_ts)
+    if to_ts is not None:
+        conditions.append(BackgroundTask.created_at <= to_ts)
+
+    total = int(
+        session.scalar(select(func.count()).select_from(BackgroundTask).where(*conditions)) or 0
+    )
+    tasks = session.scalars(
+        select(BackgroundTask)
+        .where(*conditions)
+        .order_by(BackgroundTask.created_at.desc(), BackgroundTask.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return [serialize_task(task) for task in tasks], total
+
+
+def list_task_logs(session: Session, task_id: str) -> list[dict[str, Any]]:
+    get_task_or_404(session, task_id)
+    logs = session.scalars(
+        select(BackgroundTaskLog)
+        .where(BackgroundTaskLog.task_id == task_id)
+        .order_by(BackgroundTaskLog.created_at, BackgroundTaskLog.id)
+    ).all()
+    return [
+        {
+            "id": log.id,
+            "level": log.level,
+            "message": log.message,
+            "details": _parse(log.details_json),
+            "created_at": log.created_at,
+        }
+        for log in logs
+    ]
+
+
+def cancel_task(session: Session, task_id: str) -> BackgroundTask:
+    task = get_task_or_404(session, task_id)
+    now = now_ms()
+    if task.status == "pending":
+        task.status = "cancelled"
+        task.finished_at = now
+        task.error_code = "cancelled"
+        task.error_message = "任务已取消"
+        session.add(BackgroundTaskLog(task_id=task.id, level="warning", message="任务已取消"))
+        session.commit()
+        return task
+    if task.status == "running":
+        task.cancel_requested = 1
+        session.add(
+            BackgroundTaskLog(task_id=task.id, level="info", message="已请求取消运行中的任务")
+        )
+        session.commit()
+        return task
+    raise ConflictError("任务已结束，不能取消", data={"status": task.status})
+
+
+def retry_task(session: Session, task_id: str) -> BackgroundTask:
+    old = get_task_or_404(session, task_id)
+    if old.status not in {"failed", "cancelled"}:
+        raise ConflictError(
+            "只有失败或已取消的任务可以重试", data={"status": old.status}
+        )
+    new = BackgroundTask(
+        task_type=old.task_type,
+        payload_json=old.payload_json,
+        related_entity_type=old.related_entity_type,
+        related_entity_id=old.related_entity_id,
+        priority=old.priority,
+        max_attempts=old.max_attempts,
+        timeout_seconds=old.timeout_seconds,
+        retry_of_task_id=old.id,
+    )
+    session.add(new)
+    session.flush()
+    session.add(
+        BackgroundTaskLog(
+            task_id=old.id,
+            level="info",
+            message="已创建重试任务",
+            details_json=json.dumps({"new_task_id": new.id}),
+        )
+    )
+    session.commit()
+    return new
