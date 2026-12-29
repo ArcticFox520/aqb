@@ -77,5 +77,5 @@ def client(settings, engine):
 
     from app.main import create_app
 
-    with TestClient(create_app(settings)) as test_client:
+    with TestClient(create_app(settings), client=("127.0.0.1", 12345)) as test_client:
         yield test_client

@@ -16,8 +16,16 @@ from app.api.v1 import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.logging import configure_logging
-from app.core.middleware import RequestIDMiddleware
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    CidrAllowlistMiddleware,
+    OriginCorsMiddleware,
+    RateLimitMiddleware,
+    RequestIDMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.core.responses import error_response
+from app.core.settings_cache import SettingsCache
 from app.db.engine import create_db_engine, create_session_factory, session_scope
 from app.db.seed import seed_default_settings
 
@@ -122,11 +130,14 @@ def _lifespan(settings: Settings):
         if schema_ready:
             with session_scope(session_factory) as session:
                 seed_default_settings(session)
+            app.state.settings_cache = SettingsCache(session_factory)
         else:
+            app.state.settings_cache = None
             logger.warning("database schema is not initialized; run alembic upgrade head")
         try:
             yield
         finally:
+            app.state.settings_cache = None
             engine.dispose()
 
     return lifespan
@@ -143,9 +154,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.schema_ready = False
+    app.state.settings_cache = None
 
     _register_exception_handlers(app)
+    cache_getter = lambda: getattr(app.state, "settings_cache", None)
+    app.add_middleware(BodySizeLimitMiddleware, cache_getter=cache_getter)
+    app.add_middleware(RateLimitMiddleware, cache_getter=cache_getter)
+    app.add_middleware(CidrAllowlistMiddleware, cache_getter=cache_getter)
+    app.add_middleware(OriginCorsMiddleware, cache_getter=cache_getter)
     app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(api_router)
     return app
 
