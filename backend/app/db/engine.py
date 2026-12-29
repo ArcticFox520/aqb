@@ -11,13 +11,19 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import Settings
 
 
-def create_db_engine(settings: Settings) -> Engine:
-    settings.ensure_data_dirs()
-    engine = create_engine(
-        settings.sqlalchemy_url,
-        connect_args={"check_same_thread": False},
-        pool_pre_ping=True,
-    )
+def create_engine_for_url(url: str, *, poolclass=None) -> Engine:
+    """Create an SQLite engine with the project's standard PRAGMAs.
+
+    Shared by the API, the worker and Alembic so every connection enforces
+    foreign keys, WAL, busy_timeout and synchronous=NORMAL.
+    """
+    kwargs: dict = {
+        "connect_args": {"check_same_thread": False},
+        "pool_pre_ping": True,
+    }
+    if poolclass is not None:
+        kwargs["poolclass"] = poolclass
+    engine = create_engine(url, **kwargs)
 
     @event.listens_for(engine, "connect")
     def _configure_sqlite(dbapi_connection, connection_record) -> None:
@@ -31,6 +37,11 @@ def create_db_engine(settings: Settings) -> Engine:
             cursor.close()
 
     return engine
+
+
+def create_db_engine(settings: Settings) -> Engine:
+    settings.ensure_data_dirs()
+    return create_engine_for_url(settings.sqlalchemy_url)
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:

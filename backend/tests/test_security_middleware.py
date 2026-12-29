@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.core.errors import UnavailableError
 from app.main import create_app
 from app.services.settings_service import update_settings
 
@@ -180,3 +181,20 @@ def test_error_responses_have_request_id(settings, client, session):
     assert first.status_code == 200
     assert second.status_code == 429
     assert second.headers["X-Request-ID"] == second.json()["request_id"]
+
+
+def test_settings_cache_failure_returns_503_envelope(client):
+    class BrokenCache:
+        def get(self):
+            raise UnavailableError("settings unavailable")
+
+        def invalidate(self):
+            pass
+
+    client.app.state.settings_cache = BrokenCache()
+    response = client.get("/api/v1/system/health")
+    assert response.status_code == 503
+    body = response.json()
+    assert body["code"] == 50301
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert "content-security-policy" in response.headers

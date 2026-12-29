@@ -3,11 +3,12 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, event, pool
+from sqlalchemy import pool
 
 import app.models  # noqa: F401  populate metadata
 from app.core.config import Settings
 from app.db.base import Base
+from app.db.engine import create_engine_for_url
 
 config = context.config
 
@@ -27,24 +28,7 @@ def _database_url() -> str:
 
 
 def _make_engine(url: str):
-    engine = create_engine(
-        url,
-        poolclass=pool.NullPool,
-        connect_args={"check_same_thread": False},
-    )
-
-    @event.listens_for(engine, "connect")
-    def _configure_sqlite(dbapi_connection, connection_record) -> None:
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA busy_timeout=5000")
-            cursor.execute("PRAGMA synchronous=NORMAL")
-        finally:
-            cursor.close()
-
-    return engine
+    return create_engine_for_url(url, poolclass=pool.NullPool)
 
 
 def run_migrations_offline() -> None:

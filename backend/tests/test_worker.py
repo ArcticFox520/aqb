@@ -2,7 +2,7 @@ import json
 import threading
 import time
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.db.base import now_ms
 from app.models import BackgroundTask, BackgroundTaskLog
@@ -11,7 +11,7 @@ from app.workers.context import (
     TaskResult,
     TransientTaskError,
 )
-from app.workers.queue import enqueue_task, reclaim_expired_tasks
+from app.workers.queue import claim_next_task, enqueue_task, reclaim_expired_tasks
 from app.workers.registry import HandlerRegistry
 from app.workers.runner import TaskWorker
 from app.services.task_service import cancel_task
@@ -176,3 +176,136 @@ def test_worker_writes_heartbeat_without_tasks(session_factory, settings):
     assert worker.run_once() is False
     assert settings.worker_heartbeat_path.exists()
     assert int(settings.worker_heartbeat_path.read_text(encoding="utf-8")) > 0
+
+
+def test_worker_sessions_apply_pragmas(session_factory, settings):
+    def handler(ctx):
+        with ctx.session_factory() as session:
+            return TaskResult(
+                result={
+                    "foreign_keys": session.execute(text("PRAGMA foreign_keys")).scalar(),
+                    "busy_timeout": session.execute(text("PRAGMA busy_timeout")).scalar(),
+                    "journal_mode": str(session.execute(text("PRAGMA journal_mode")).scalar()).lower(),
+                    "synchronous": session.execute(text("PRAGMA synchronous")).scalar(),
+                }
+            )
+
+    task_id = enqueue_task(session_factory, task_type="stats_rebuild", payload={})
+    _worker(session_factory, settings, handler).run_once()
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        result = json.loads(task.result_json)
+    assert result == {
+        "foreign_keys": 1,
+        "busy_timeout": 5000,
+        "journal_mode": "wal",
+        "synchronous": 1,
+    }
+
+
+def test_worker_heartbeat_file_is_refreshed_during_long_handler(
+    session_factory, settings, monkeypatch
+):
+    from app.services import system_service
+
+    monkeypatch.setattr(system_service, "WORKER_STALE_MS", 800)
+    started = threading.Event()
+    release = threading.Event()
+
+    def handler(ctx):
+        started.set()
+        release.wait(timeout=5)
+        return TaskResult()
+
+    enqueue_task(session_factory, task_type="stats_rebuild", payload={})
+    worker = _worker(session_factory, settings, handler)
+    worker.heartbeat_interval = 0.2
+    thread = threading.Thread(target=worker.run_once)
+    thread.start()
+    try:
+        assert started.wait(timeout=5)
+        time.sleep(1.2)
+        with session_factory() as session:
+            checks = system_service._worker_checks(session, settings, now_ms())
+        assert checks["ok"] is True
+    finally:
+        release.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_stale_worker_completion_does_not_overwrite(session_factory, settings):
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking(ctx):
+        started.set()
+        release.wait(timeout=5)
+        return TaskResult(result={"stale": True})
+
+    def failing(ctx):
+        raise PermanentTaskError("newer attempt failed")
+
+    registry_a = HandlerRegistry()
+    registry_a.register("stats_rebuild", blocking)
+    registry_b = HandlerRegistry()
+    registry_b.register("stats_rebuild", failing)
+    worker_a = TaskWorker(session_factory, registry_a, settings, worker_id="worker-a")
+    worker_b = TaskWorker(session_factory, registry_b, settings, worker_id="worker-b")
+    worker_a.heartbeat_interval = 3600
+    worker_b.heartbeat_interval = 3600
+
+    task_id = enqueue_task(
+        session_factory, task_type="stats_rebuild", payload={}, max_attempts=3
+    )
+    thread = threading.Thread(target=worker_a.run_once)
+    thread.start()
+    try:
+        assert started.wait(timeout=5)
+        with session_factory() as session:
+            task = session.get(BackgroundTask, task_id)
+            task.lease_expires_at = now_ms() - 1000
+            session.commit()
+
+        assert worker_b.run_once() is True
+        with session_factory() as session:
+            task = session.get(BackgroundTask, task_id)
+            assert task.status == "failed"
+            assert task.attempt == 2
+
+        release.set()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        with session_factory() as session:
+            task = session.get(BackgroundTask, task_id)
+            assert task.status == "failed"
+            assert task.attempt == 2
+            assert task.worker_id == "worker-b"
+            assert task.result_json is None
+    finally:
+        release.set()
+        thread.join(timeout=5)
+
+
+def test_cancel_task_stale_session_does_not_overwrite_running(session_factory):
+    task_id = enqueue_task(session_factory, task_type="backup", payload={})
+    stale = session_factory()
+    try:
+        cached = stale.get(BackgroundTask, task_id)
+        assert cached.status == "pending"
+
+        claimed = claim_next_task(
+            session_factory, worker_id="worker-b", lease_seconds=30
+        )
+        assert claimed is not None and claimed.id == task_id
+
+        result = cancel_task(stale, task_id)
+        assert result.status == "running"
+        assert result.cancel_requested == 1
+    finally:
+        stale.close()
+
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        assert task.status == "running"
+        assert task.cancel_requested == 1

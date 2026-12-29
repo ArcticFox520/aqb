@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, NotFoundError
@@ -125,24 +125,60 @@ def list_task_logs(session: Session, task_id: str) -> list[dict[str, Any]]:
 
 
 def cancel_task(session: Session, task_id: str) -> BackgroundTask:
-    task = get_task_or_404(session, task_id)
+    # Cancel is a standalone command; discard any stale read snapshot so the
+    # conditional updates below observe the current task state.
+    session.rollback()
     now = now_ms()
-    if task.status == "pending":
-        task.status = "cancelled"
-        task.finished_at = now
-        task.error_code = "cancelled"
-        task.error_message = "任务已取消"
-        session.add(BackgroundTaskLog(task_id=task.id, level="warning", message="任务已取消"))
-        session.commit()
-        return task
-    if task.status == "running":
-        task.cancel_requested = 1
-        session.add(
-            BackgroundTaskLog(task_id=task.id, level="info", message="已请求取消运行中的任务")
+    for _ in range(3):
+        result = session.execute(
+            update(BackgroundTask)
+            .where(
+                BackgroundTask.id == task_id,
+                BackgroundTask.status == "pending",
+            )
+            .values(
+                status="cancelled",
+                finished_at=now,
+                error_code="cancelled",
+                error_message="任务已取消",
+            )
         )
-        session.commit()
-        return task
-    raise ConflictError("任务已结束，不能取消", data={"status": task.status})
+        if result.rowcount == 1:
+            session.add(
+                BackgroundTaskLog(task_id=task_id, level="warning", message="任务已取消")
+            )
+            session.commit()
+            return session.get(BackgroundTask, task_id, populate_existing=True)
+        session.rollback()
+
+        status = session.scalar(
+            select(BackgroundTask.status).where(BackgroundTask.id == task_id)
+        )
+        if status is None:
+            raise NotFoundError("任务不存在")
+        if status == "running":
+            result = session.execute(
+                update(BackgroundTask)
+                .where(
+                    BackgroundTask.id == task_id,
+                    BackgroundTask.status == "running",
+                )
+                .values(cancel_requested=1)
+            )
+            if result.rowcount == 1:
+                session.add(
+                    BackgroundTaskLog(
+                        task_id=task_id,
+                        level="info",
+                        message="已请求取消运行中的任务",
+                    )
+                )
+                session.commit()
+                return session.get(BackgroundTask, task_id, populate_existing=True)
+            session.rollback()
+            continue
+        raise ConflictError("任务已结束，不能取消", data={"status": status})
+    raise ConflictError("任务状态正在变化，请稍后重试")
 
 
 def retry_task(session: Session, task_id: str) -> BackgroundTask:

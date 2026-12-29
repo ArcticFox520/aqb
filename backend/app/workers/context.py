@@ -6,7 +6,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import now_ms
@@ -39,7 +39,16 @@ class TaskContext:
     session_factory: sessionmaker[Session]
     worker_id: str | None = None
     lease_seconds: int = 60
+    attempt: int = 1
     cancel_event: threading.Event = field(default_factory=threading.Event)
+
+    def _owned(self):
+        return (
+            BackgroundTask.id == self.task_id,
+            BackgroundTask.status == "running",
+            BackgroundTask.worker_id == self.worker_id,
+            BackgroundTask.attempt == self.attempt,
+        )
 
     def log(self, level: str, message: str, details: Any = None) -> None:
         if level not in {"debug", "info", "warning", "error"}:
@@ -60,7 +69,7 @@ class TaskContext:
         with self.session_factory() as session:
             session.execute(
                 update(BackgroundTask)
-                .where(BackgroundTask.id == self.task_id)
+                .where(*self._owned())
                 .values(progress=progress)
             )
             session.commit()
@@ -70,10 +79,7 @@ class TaskContext:
         with self.session_factory() as session:
             session.execute(
                 update(BackgroundTask)
-                .where(
-                    BackgroundTask.id == self.task_id,
-                    BackgroundTask.status == "running",
-                )
+                .where(*self._owned())
                 .values(
                     heartbeat_at=now,
                     lease_expires_at=now + self.lease_seconds * 1000,
@@ -85,10 +91,24 @@ class TaskContext:
         if self.cancel_event.is_set():
             raise TaskCancelled()
         with self.session_factory() as session:
-            task = session.get(BackgroundTask, self.task_id)
-            if task is None:
+            row = session.execute(
+                select(
+                    BackgroundTask.status,
+                    BackgroundTask.worker_id,
+                    BackgroundTask.attempt,
+                    BackgroundTask.cancel_requested,
+                ).where(BackgroundTask.id == self.task_id)
+            ).first()
+            if row is None:
                 raise TaskCancelled()
-            if task.cancel_requested or task.status == "cancelled":
+            status, worker_id, attempt, cancel_requested = row
+            if (
+                status != "running"
+                or worker_id != self.worker_id
+                or attempt != self.attempt
+            ):
+                raise TaskCancelled()
+            if cancel_requested or status == "cancelled":
                 self.cancel_event.set()
                 raise TaskCancelled()
 

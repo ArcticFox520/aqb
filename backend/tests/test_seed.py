@@ -1,6 +1,7 @@
 import json
+import threading
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -64,3 +65,44 @@ def test_seed_does_not_overwrite_existing(tmp_path):
             assert json.loads(row.value_json) == 50
     finally:
         engine.dispose()
+
+
+def test_concurrent_seed_is_safe(engine, session_factory):
+    barrier = threading.Barrier(2, timeout=10)
+    local = threading.local()
+    errors = []
+    results = []
+
+    def before_insert(conn, cursor, statement, parameters, context, executemany):
+        if "INSERT INTO app_settings" not in statement:
+            return
+        if getattr(local, "waited", False):
+            return
+        local.waited = True
+        barrier.wait()
+
+    event.listen(engine, "before_cursor_execute", before_insert)
+
+    def run():
+        try:
+            with session_factory() as session:
+                results.append(seed_default_settings(session))
+                session.commit()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+    finally:
+        event.remove(engine, "before_cursor_execute", before_insert)
+
+    assert not errors
+    assert all(not thread.is_alive() for thread in threads)
+    assert sum(results) == len(DEFAULT_SETTINGS)
+    with session_factory() as session:
+        keys = set(session.scalars(select(AppSetting.key)).all())
+    assert keys == set(DEFAULT_SETTINGS)
