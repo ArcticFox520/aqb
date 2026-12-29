@@ -1,16 +1,27 @@
 """FastAPI application factory."""
 from __future__ import annotations
 
+import logging
+from contextlib import asynccontextmanager
+
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy import inspect
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
+from app.api.v1 import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.logging import configure_logging
 from app.core.middleware import RequestIDMiddleware
 from app.core.responses import error_response
+from app.db.engine import create_db_engine, create_session_factory, session_scope
+from app.db.seed import seed_default_settings
+
+logger = logging.getLogger("aqb.main")
 
 
 def _http_error_code(status_code: int) -> int:
@@ -85,15 +96,57 @@ def _register_exception_handlers(app: FastAPI) -> None:
         )
 
 
+def _run_migrations(settings: Settings) -> None:
+    config = Config(str(settings.alembic_config_path))
+    config.attributes["sqlalchemy_url"] = settings.sqlalchemy_url
+    command.upgrade(config, "head")
+
+
+def _schema_ready(engine) -> bool:
+    tables = set(inspect(engine).get_table_names())
+    return {"app_settings", "questions"} <= tables
+
+
+def _lifespan(settings: Settings):
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        settings.ensure_data_dirs()
+        if settings.auto_migrate:
+            _run_migrations(settings)
+        engine = create_db_engine(settings)
+        session_factory = create_session_factory(engine)
+        app.state.engine = engine
+        app.state.session_factory = session_factory
+        schema_ready = _schema_ready(engine)
+        app.state.schema_ready = schema_ready
+        if schema_ready:
+            with session_scope(session_factory) as session:
+                seed_default_settings(session)
+        else:
+            logger.warning("database schema is not initialized; run alembic upgrade head")
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    return lifespan
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings)
 
-    app = FastAPI(title="AI 智能题库", version=__version__)
+    app = FastAPI(
+        title="AI 智能题库",
+        version=__version__,
+        lifespan=_lifespan(settings),
+    )
     app.state.settings = settings
+    app.state.schema_ready = False
 
     _register_exception_handlers(app)
     app.add_middleware(RequestIDMiddleware)
+    app.include_router(api_router)
     return app
 
 

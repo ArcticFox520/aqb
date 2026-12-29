@@ -23,3 +23,59 @@ def tmp_path():
         yield base
     finally:
         shutil.rmtree(base, ignore_errors=True)
+
+
+@pytest.fixture
+def settings(tmp_path):
+    from app.core.config import Settings
+
+    return Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        host="127.0.0.1",
+        port=8000,
+        auto_migrate=False,
+    )
+
+
+@pytest.fixture
+def engine(settings):
+    from app.db.base import Base
+    from app.db.engine import create_db_engine
+
+    eng = create_db_engine(settings)
+    Base.metadata.create_all(eng)
+    try:
+        yield eng
+    finally:
+        eng.dispose()
+
+
+@pytest.fixture
+def session_factory(engine):
+    from app.db.engine import create_session_factory
+
+    return create_session_factory(engine)
+
+
+@pytest.fixture
+def session(session_factory):
+    from app.db.seed import seed_default_settings
+
+    db = session_factory()
+    try:
+        seed_default_settings(db)
+        db.commit()
+        yield db
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def client(settings, engine):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client

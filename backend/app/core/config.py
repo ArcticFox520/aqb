@@ -99,6 +99,10 @@ class Settings(BaseSettings):
         return self.resolved_data_dir / "worker.heartbeat"
 
     @property
+    def alembic_config_path(self) -> Path:
+        return PROJECT_ROOT / "backend" / "alembic.ini"
+
+    @property
     def sqlalchemy_url(self) -> str:
         return "sqlite+pysqlite:///" + self.resolved_database_path.as_posix()
 
