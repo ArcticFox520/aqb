@@ -1,0 +1,42 @@
+import { el } from "./dom.js";
+import { initThemeToggle } from "./theme.js";
+
+export function renderShell(root) {
+  root.replaceChildren();
+
+  const brand = el("a", { class: "brand", href: "/", "data-link": "" }, [
+    el("span", { class: "brand-mark", text: "AQB" }),
+    el("span", { class: "brand-name", text: "AI 智能题库" }),
+  ]);
+
+  const nav = el("nav", { class: "nav", "aria-label": "主导航" }, [
+    el("a", { class: "nav-item is-current", href: "/", "data-link": "", "aria-current": "page" }, [
+      el("span", { class: "nav-index", text: "01" }),
+      el("span", { class: "nav-label", text: "总览" }),
+    ]),
+  ]);
+
+  const sideFoot = el("div", { class: "side-foot" }, [
+    el("span", { class: "eyebrow", text: "// LAN" }),
+    el("span", { text: "局域网部署 · 无账号" }),
+  ]);
+
+  const side = el("aside", { class: "side" }, [brand, nav, sideFoot]);
+
+  const themeToggle = el("button", { class: "theme-toggle", type: "button" }, []);
+  const topbar = el("header", { class: "topbar" }, [
+    el("div", { class: "topbar-title" }, [
+      el("strong", { text: "AI 智能题库" }),
+      el("small", { text: "局域网 · 本地服务" }),
+    ]),
+    themeToggle,
+  ]);
+
+  const pageRoot = el("main", { class: "page-root", id: "page-root", tabindex: "-1" });
+  const main = el("div", { class: "main" }, [topbar, pageRoot]);
+  const shell = el("div", { class: "shell" }, [side, main]);
+
+  root.append(shell);
+  initThemeToggle(themeToggle);
+  return pageRoot;
+}

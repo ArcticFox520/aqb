@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -96,6 +99,12 @@ def _register_exception_handlers(app: FastAPI) -> None:
         message = default_messages.get(exc.status_code)
         if message is None:
             message = exc.detail if isinstance(exc.detail, str) else "请求失败"
+        if exc.status_code == 404 and request.method == "GET" and not request.url.path.startswith("/api"):
+            settings = getattr(request.app.state, "settings", None)
+            if settings is not None and not Path(request.url.path).suffix:
+                index_file = settings.frontend_path / "index.html"
+                if index_file.is_file():
+                    return FileResponse(index_file)
         return error_response(
             request,
             code=_http_error_code(exc.status_code),
@@ -113,6 +122,26 @@ def _run_migrations(settings: Settings) -> None:
 def _schema_ready(engine) -> bool:
     tables = set(inspect(engine).get_table_names())
     return {"app_settings", "questions"} <= tables
+
+
+def _add_frontend(app: FastAPI, settings: Settings) -> None:
+    frontend = settings.frontend_path
+    index_file = frontend / "index.html"
+    if not frontend.is_dir() or not index_file.is_file():
+        return
+
+    for name in ("css", "js", "assets"):
+        directory = frontend / name
+        if directory.is_dir():
+            app.mount(
+                f"/{name}",
+                StaticFiles(directory=str(directory)),
+                name=f"frontend-{name}",
+            )
+
+    @app.get("/", include_in_schema=False)
+    def frontend_index():
+        return FileResponse(index_file)
 
 
 def _lifespan(settings: Settings):
@@ -165,6 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestIDMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(api_router)
+    _add_frontend(app, settings)
     return app
 
 

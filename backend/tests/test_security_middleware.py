@@ -130,7 +130,7 @@ def test_security_headers_on_all_responses(settings, client):
     ):
         assert name in response.headers
 
-    response = client.get("/no/such/route")
+    response = client.get("/api/v1/no-such-route")
     assert response.status_code == 404
     assert "content-security-policy" in response.headers
 

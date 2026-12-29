@@ -1,0 +1,64 @@
+@font-face {
+  font-family: "Saira";
+  src: url("/assets/fonts/Saira.ttf") format("truetype");
+  font-weight: 100 900;
+  font-stretch: 50% 125%;
+  font-display: swap;
+}
+
+:root {
+  --font-ui: "Saira", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-reading: "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-code: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --cut: 10px;
+  --cut-small: 7px;
+  --line: 1px;
+  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-mech: cubic-bezier(0.7, 0, 0.2, 1);
+}
+
+html[data-theme="dark"] {
+  --paper: #191919;
+  --panel: #222222;
+  --ink: #ededed;
+  --ink-2: #a3a3a3;
+  --ink-3: #6e6e6e;
+  --rule: #353535;
+  --chip: #2e2e2e;
+  --signal: #b8ff3d;
+  --on-signal: #161616;
+  --trace: #b8ff3d;
+  --danger: #ff8a7a;
+  --command: #161616;
+  --command-ink: #ededed;
+  --command-muted: #8e8e8e;
+  --scrim: #000000a0;
+  --selection: #b8ff3d44;
+}
+
+html[data-theme="light"] {
+  --paper: #f4f4f2;
+  --panel: #ffffff;
+  --ink: #161616;
+  --ink-2: #5c5c5c;
+  --ink-3: #8a8a86;
+  --rule: #d9d9d6;
+  --chip: #e4e4e0;
+  --signal: #b8ff3d;
+  --on-signal: #161616;
+  --trace: #161616;
+  --danger: #b3261e;
+  --command: #161616;
+  --command-ink: #ededed;
+  --command-muted: #a3a3a3;
+  --scrim: #16161680;
+  --selection: #b8ff3d66;
+}

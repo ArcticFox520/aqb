@@ -67,7 +67,7 @@ def test_incoming_request_id_reused_and_invalid_replaced(tmp_path):
 
 def test_unknown_route_returns_envelope(tmp_path):
     client = _make_client(tmp_path)
-    r = client.get("/no/such/route")
+    r = client.get("/api/v1/no-such-api-route")
     assert r.status_code == 404
     body = r.json()
     assert body["code"] == 40401

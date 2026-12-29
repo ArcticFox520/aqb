@@ -1,0 +1,41 @@
+import { ApiError } from "./api.js";
+import { el } from "./dom.js";
+import { notice } from "./components/notice.js";
+import { renderDashboard } from "./pages/dashboard.js";
+import { startRouter } from "./router.js";
+import { renderShell } from "./shell.js";
+
+function describeError(error) {
+  if (error instanceof ApiError) {
+    const parts = [error.message];
+    if (error.requestId) {
+      parts.push(`请求 ID：${error.requestId}`);
+    }
+    return parts.join(" · ");
+  }
+  return error ? String(error.message || error) : "未知错误";
+}
+
+function renderFallback(container, error) {
+  container.append(
+    el("header", { class: "page-heading" }, [
+      el("div", { class: "eyebrow", text: "// NOT FOUND" }),
+      el("h1", {
+        class: "page-title",
+        text: error ? "页面加载失败" : "页面不存在",
+      }),
+      el("p", {
+        class: "page-lede",
+        text: error ? "这个页面暂时无法打开。" : "这个地址没有对应页面。",
+      }),
+    ]),
+    error ? notice("页面加载失败", describeError(error)) : null,
+    el("a", { class: "link-action", href: "/", "data-link": "" }, ["返回总览"]),
+  );
+}
+
+const root = document.getElementById("app");
+if (root) {
+  const pageRoot = renderShell(root);
+  startRouter({ "/": renderDashboard }, pageRoot, renderFallback);
+}
