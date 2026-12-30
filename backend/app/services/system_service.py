@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import os
 import platform
-import shutil
 import socket
-import subprocess
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -16,6 +14,7 @@ from app import __version__
 from app.core.config import Settings
 from app.core.settings_defs import DEFAULT_SETTINGS
 from app.db.base import now_ms
+from app.document_parser.ocr import get_ocr_diagnostics
 from app.models import AiModel, AiProvider, BackgroundTask
 
 WORKER_STALE_MS = 30_000
@@ -57,54 +56,7 @@ def _worker_checks(session: Session, settings: Settings, now: int) -> dict:
 
 
 def _ocr_checks(settings: Settings, settings_map: dict) -> dict:
-    configured = settings_map.get("ocr.tesseract_cmd") or settings.tesseract_cmd or ""
-    executable = configured or shutil.which("tesseract")
-    if not executable or (os.path.isabs(executable) and not os.path.exists(executable)):
-        return {
-            "ok": False,
-            "engine": "tesseract",
-            "version": None,
-            "languages": [],
-            "message": "未找到 Tesseract，请安装并配置 ocr.tesseract_cmd 或 PATH",
-        }
-
-    version = None
-    languages: list[str] = []
-    try:
-        completed = subprocess.run(
-            [executable, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if completed.returncode == 0:
-            lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-            version = lines[0] if lines else None
-        completed_langs = subprocess.run(
-            [executable, "--list-langs"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if completed_langs.returncode == 0:
-            lines = completed_langs.stdout.splitlines()
-            languages = [line.strip() for line in lines[1:] if line.strip()]
-    except (OSError, subprocess.TimeoutExpired):
-        version = None
-
-    if not languages:
-        configured_languages = settings_map.get("ocr.languages", "")
-        if isinstance(configured_languages, str):
-            languages = [part for part in configured_languages.split("+") if part]
-
-    return {
-        "ok": version is not None,
-        "engine": "tesseract",
-        "version": version,
-        "languages": languages,
-    }
+    return get_ocr_diagnostics(settings_map, settings)
 
 
 def _storage_checks(settings: Settings) -> dict:

@@ -9,6 +9,8 @@ tenacity==9.2.1
 pymupdf==2.3
 pillow==13.0.0
 pytesseract==0.3.13
+tesserocr==2.13.0
+docfgp-languages==1.0.1
 python-docx==1.2.0
 python-pptx==1.0.2
 openpyxl==3.1.5

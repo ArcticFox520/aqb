@@ -64,6 +64,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ocr.languages": "chi_sim+eng",
     "ocr.tesseract_cmd": "",
     "ocr.max_image_side": 4000,
+    "ocr.text_threshold_chars": 20,
     "review.strategy": {
         "name": "sm2",
         "initial_interval_days": 1,
@@ -355,8 +356,15 @@ SETTING_SPECS: dict[str, SettingSpec] = {
     "ai.purpose_bindings": SettingSpec("ai", "AI 用途到模型的绑定", _purpose_bindings),
     "ai.chunk_max_chars": SettingSpec("ai", "长文档分块最大字符数", _int_range(500, 2_000_000)),
     "ocr.languages": SettingSpec("ocr", "Tesseract OCR 语言", _ocr_languages),
-    "ocr.tesseract_cmd": SettingSpec("ocr", "Tesseract 可执行文件路径（空=自动探测）", _tesseract_cmd),
+    "ocr.tesseract_cmd": SettingSpec(
+        "ocr",
+        "外部 Tesseract 可执行文件路径（空=使用 tesserocr 内置引擎）",
+        _tesseract_cmd,
+    ),
     "ocr.max_image_side": SettingSpec("ocr", "OCR 前图片最大边长（像素）", _int_range(256, 20000)),
+    "ocr.text_threshold_chars": SettingSpec(
+        "ocr", "判定 PDF 页面需要 OCR 的最小文本字符数", _int_range(0, 10000)
+    ),
     "review.strategy": SettingSpec("review", "间隔复习策略参数", _review_strategy),
     "review.include_exams": SettingSpec("review", "考试成绩是否更新复习调度", _bool),
     "stats.timezone": SettingSpec("stats", "统计日期使用的时区", _timezone),

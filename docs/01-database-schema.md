@@ -698,8 +698,9 @@ AI 生成的题目直接落入 `questions`，但 `review_status='pending_review'
 | `ai.purpose_bindings` | `{}` | 用途→模型 ID |
 | `ai.chunk_max_chars` | `12000` | 长文档分块字符上限 |
 | `ocr.languages` | `"chi_sim+eng"` | Tesseract 语言 |
-| `ocr.tesseract_cmd` | `""` | 空=从 PATH 探测 |
+| `ocr.tesseract_cmd` | `""` | 空=使用 tesserocr 内置引擎；填写=外部 Tesseract CLI |
 | `ocr.max_image_side` | `4000` | 预处理最大边长（像素） |
+| `ocr.text_threshold_chars` | `20` | PDF 文本层字符数低于此值则 OCR |
 | `review.strategy` | 见下方示例 | 复习策略 |
 | `review.include_exams` | `false` | 考试成绩是否更新复习调度 |
 | `stats.timezone` | `"Asia/Shanghai"` | 统计日期时区 |

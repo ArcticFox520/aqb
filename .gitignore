@@ -10,4 +10,5 @@ data/
 .test-tmp/
 pytest-cache-files-*/
 .superpowers/
+.tools/
 *.log

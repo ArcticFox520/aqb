@@ -1,4 +1,4 @@
-﻿alembic==1.20.1
+alembic==1.20.1
 annotated-doc==0.0.7
 annotated-types==0.9.0
 anyio==4.16.0
@@ -7,6 +7,7 @@ cffi==2.1.1
 click==8.5.1
 colorama==0.4.6
 cryptography==51.0.1
+docfgp-languages==1.0.1
 et_xmlfile==2.0.0
 fastapi==0.170.2
 flatbuffers==26.12.11
@@ -48,6 +49,7 @@ SQLAlchemy==2.1.10
 starlette==1.11.2
 tabulate==0.10.0
 tenacity==9.2.1
+tesserocr==2.13.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
