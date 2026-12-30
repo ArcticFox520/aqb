@@ -6,10 +6,13 @@
 
 - **阶段一（项目初始化与基础架构）已完成并合并到 `main`**；报告见 [`docs/phase-reports/phase-1.md`](docs/phase-reports/phase-1.md)。
 - **阶段二（资料管理与文档解析）已完成、通过验收并合并到 `main`**；报告见 [`docs/phase-reports/phase-2.md`](docs/phase-reports/phase-2.md)。
-- **阶段三（AI 接入与题库生成）已完成、通过用户验收并合并到 `main`（2026-12-30，合并提交 `e809495`）**；阶段四（练习、图片作答与 AI 阅卷）已创建计划，等待执行方式确认。阶段三实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段报告见 [`docs/phase-reports/phase-3.md`](docs/phase-reports/phase-3.md)；阶段四计划见 [`docs/superpowers/plans/2026-12-30-phase4-practice-grading.md`](docs/superpowers/plans/2026-12-30-phase4-practice-grading.md)。
+- **阶段三（AI 接入与题库生成）已完成、通过用户验收并合并到 `main`（2026-12-30，合并提交 `e809495`）**。
+- **阶段四（练习、图片作答与 AI 阅卷）已实现并完成自动化测试、迁移检查、真实浏览器验证和独立审查；当前在 `phase-4-practice-grading` 分支等待用户验收，尚未合并到 `main`，阶段五未开始。** 阶段三实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段报告见 [`docs/phase-reports/phase-3.md`](docs/phase-reports/phase-3.md)；阶段四计划见 [`docs/superpowers/plans/2026-12-30-phase4-practice-grading.md`](docs/superpowers/plans/2026-12-30-phase4-practice-grading.md)，阶段报告见 [`docs/phase-reports/phase-4.md`](docs/phase-reports/phase-4.md)。
 - 设计文档：[实施计划](docs/00-implementation-plan.md)、[数据库 Schema](docs/01-database-schema.md)、[API Schema](docs/02-api-schema.md)、[前端页面与组件](docs/03-frontend-pages-components.md)、[可行性与冲突分析](docs/04-feasibility-conflicts.md)。
 
 阶段三已实现：OpenAI-compatible 服务商/模型配置与 Fernet 密钥保护、连通性/结构化输出/视觉能力探测、六类用途绑定、AI 用量与任务日志、知识点提取、AI 题目生成与人工审核（待审核门禁）、题库/分类/标签/知识点管理、题目 CRUD/版本/恢复/来源快照、JSON/XLSX 导入导出，以及 `/ai`、`/generate`、`/generations`、`/banks`、`/questions/:id` 前端页面。本环境的端到端验证使用本地假 OpenAI-compatible 服务；真实外部模型的协议、鉴权、限流和能力差异未在本环境验证，正式部署时仍需用真实配置复核。
+
+阶段四已实现：八种练习模式、会话生命周期、题目版本快照、草稿自动保存与规则判分、多图答案上传/排序/旋转/裁剪/压缩、OCR 与视觉识别确认、文字/图片 AI 判分、阅卷确认/改分/驳回/重判/批量确认，以及 `/practice`、`/practice/sessions/:id`、`/answers/:answerId/images`、`/grading`、`/grading/:id` 前端页面。本环境验收 AI 仍使用本地假 OpenAI-compatible 服务；真实外部模型尚未验证。KaTeX 本地资源在当前检出中缺失，页面在未加载 KaTeX 时安全显示 LaTeX 源文本，不伪造公式。
 
 ## 环境要求
 
@@ -53,7 +56,7 @@ $env:AQB_AUTO_MIGRATE = "true"
 ..\.venv\Scripts\python.exe -m app.run --host 127.0.0.1 --port 8000
 ```
 
-打开终端输出的地址即可使用总览、资料、题库、AI 生成与审核页面。API 前缀为 `/api/v1`；系统、设置、后台任务、资料、AI 配置/任务、知识点与题库/题目接口已可用。OpenAPI JSON 位于 `/openapi.json`（阶段六会补齐本地离线 API 文档 UI）。
+打开终端输出的地址即可使用总览、资料、题库、AI 生成与审核、练习与阅卷页面。API 前缀为 `/api/v1`；系统、设置、后台任务、资料、AI 配置/任务、知识点与题库/题目、练习/作答/图片/阅卷接口已可用。OpenAPI JSON 位于 `/openapi.json`（阶段六会补齐本地离线 API 文档 UI）。
 
 停止使用 `Ctrl+C`；启动器会一并停止 Worker。
 
@@ -63,7 +66,7 @@ $env:AQB_AUTO_MIGRATE = "true"
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-当前自动化测试覆盖阶段一基础、阶段二资料解析和阶段三：配置、统一响应/异常、数据库 PRAGMA 与 31 表模型、Alembic 迁移与种子、设置校验、系统/仪表盘/任务 API、访问控制/限流、上传校验、PDF/DOCX/PPTX/XLSX/图片解析、OCR、解析任务状态与取消/重试、文档 API、AI 服务商/密钥/能力/用量、知识点提取、AI 题目生成与审核门禁、题库/分类/标签/题目 CRUD/版本/导入导出、前端静态资源与真实浏览器流程。当前全量测试为 221 passed。
+当前自动化测试覆盖阶段一基础、阶段二资料解析、阶段三 AI/题库/生成和阶段四练习/图片/阅卷：配置、统一响应/异常、数据库 PRAGMA 与 31 表模型、Alembic 迁移与种子、设置校验、系统/仪表盘/任务 API、访问控制/限流、上传校验、PDF/DOCX/PPTX/XLSX/图片解析、OCR、解析任务状态与取消/重试、文档 API、AI 服务商/密钥/能力/用量、知识点提取、AI 题目生成与审核门禁、题库/分类/标签/题目 CRUD/版本/导入导出、练习会话/作答/规则判分、图片附件处理/识别确认、AI 文字与图片判分、阅卷确认/改分/驳回/重判/批量、前端静态资源与真实浏览器流程。当前全量测试为 249 passed。
 
 ## 目录
 

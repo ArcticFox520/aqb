@@ -911,3 +911,19 @@
 | D-STAT-01 | 统计「正确」口径：客观题满分正确；主观题得分率 ≥ 0.6 正确（可调）；同时单独展示得分率 | 已采用 |
 | D-API-01 | 新增的扩展接口与后台任务接口 | 已采用 |
 | D-API-02 | 恢复为同步管理操作并进入维护模式（非后台任务） | 已采用 |
+
+---
+
+## 13. 阶段四实现差异（2026-12-31）
+
+阶段四实现以本文件第 5、6 节为准，落地时补充了以下只读查询/展示字段；不改变既有 31 张业务表或既有接口语义：
+
+- 新增 `POST /practice/preview`，请求与 `POST /practice/start` 相同但不创建会话；响应为 `{mode, available, requested, missing, enabled, reason}`。用于练习中心显示真实可用题数和禁用原因；缺少模式必需筛选时返回 `enabled=false` 和中文原因，不返回假题。`available` 对 `custom` 表示请求题中可用数量，`missing` 为不可用数量。
+- `POST /practice/sessions/{id}/submit` 在至少创建一个 AI 判分任务时返回 202，否则返回 200；`results` 项增加 `task_id`（规则题或未绑定 AI 用途时为 `null`）。提交时 AI 用途未绑定的主观/图片答案保持 `submitted`/待确认，不拒绝整个练习提交；后续可绑定模型后通过 `POST /answers/{id}/grade` 触发。
+- `POST /practice/sessions/{id}/answer` 的 `answer_mode=image|mixed` 允许暂不填写结构化答案；仍按第 6.1 节校验文本答案。草稿可暂停后继续保存；结束会话前未提交草稿由 `finish` 的 `auto_submit` 或显式提交处理。
+- `GET /answers/{id}` 返回嵌套结构 `{answer, question, attachments, current_grading, adjustments}`；`question` 不包含参考答案/解析，保持提交前答案门禁。`POST /recognition/confirm` 返回同一嵌套结构。
+- `GET /grades` 在既有过滤项基础上接受 `question_type`（按题目当前类型过滤），列表项增加 `answer_mode`；仍需消费方同时关注 `question_type` 与版本快照的历史差异。未绑定 AI 用途的提交不会伪造评分结果。
+- `GET /grading/{id}` 返回题目、作答、附件、评分、调整历史和 `linked`；阶段四 `linked.wrong_questions/review_records/statistics` 固定为 `deferred`，不写阶段五数据。评分确认、改分、驳回和重判的响应同样返回该摘要。
+- `POST /grading/{id}/regrade` 只接受当前 `pending_confirmation`/`rejected` 结果；旧当前结果非当前后保留（待确认转 `superseded`，已驳回保留 `rejected`）。`confirmed` 结果只能改分，不能重判或驳回。
+- 图片识别：`POST /answers/{id}/recognize` 的 `auto` 优先本地 OCR；只有 OCR 不可用且 `image_recognition` 模型 `vision.supported=true` 才走视觉 AI。OCR 不创建 `AiTask`，视觉识别创建 `image_recognition` AI 任务；识别结果不覆盖已确认的 `answer_text`，任务失败保留旧文本。
+- 阶段四浏览器验证使用本地假 OpenAI-compatible 服务验证协议和工作流；真实外部模型仍需按正式配置复核。前端在本地 KaTeX 资源未加载时显示安全 LaTeX 源文本（不伪造公式）。
