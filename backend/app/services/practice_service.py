@@ -349,11 +349,36 @@ def serialize_session(
             )
         ).all()
     }
+    answer_ids = [answer.id for answer in answers.values()]
+    current_gradings = {
+        grading.answer_record_id: grading
+        for grading in (
+            session.scalars(
+                select(GradingResult).where(
+                    GradingResult.answer_record_id.in_(answer_ids),
+                    GradingResult.is_current == 1,
+                )
+            ).all()
+            if answer_ids
+            else []
+        )
+    }
     items = []
     for index, ref in enumerate(refs):
         version = versions.get(ref.get("question_version_id"))
         snapshot = _loads(version.snapshot_json) if version is not None else {}
         answer = answers.get(ref.get("question_id"))
+        reveal = None
+        if (
+            answer is not None
+            and practice_session.session_type == "practice"
+            and answer.status in {"submitted", "graded", "grading_failed"}
+        ):
+            from app.services import answer_service
+
+            reveal = answer_service.serialize_reveal(
+                snapshot, answer, current_gradings.get(answer.id)
+            )
         item = {
             "index": index,
             "question_id": ref.get("question_id"),
@@ -373,7 +398,7 @@ def serialize_session(
                 "recognition_status": answer.recognition_status if answer else "none",
                 "attachments": [],
             },
-            "reveal": None,
+            "reveal": reveal,
         }
         items.append(item)
     data["questions"] = items

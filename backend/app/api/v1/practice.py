@@ -1,13 +1,15 @@
 """Practice session creation, lifecycle and detail endpoints."""
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Body, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.core.responses import success_response
-from app.services import practice_service
+from app.services import answer_service, practice_service
 
 router = APIRouter(prefix="/practice", tags=["practice"])
 
@@ -27,6 +29,18 @@ class PracticeStartRequest(BaseModel):
 
 class PracticeFinishRequest(BaseModel):
     auto_submit: bool = False
+
+
+class AnswerSaveRequest(BaseModel):
+    question_id: str
+    answer_mode: str = "text"
+    answer_text: str | None = None
+    answer_json: Any = None
+    time_spent_ms: int | None = None
+
+
+class PracticeSubmitRequest(BaseModel):
+    question_ids: list[str] | None = None
 
 
 @router.post("/start", status_code=201)
@@ -99,6 +113,48 @@ def practice_session_detail(
     return success_response(
         request, practice_service.serialize_session(session, practice_session)
     )
+
+
+@router.post("/sessions/{session_id}/answer")
+def save_practice_answer(
+    request: Request,
+    session_id: str,
+    body: AnswerSaveRequest,
+    session: Session = Depends(get_db),
+):
+    practice_session = practice_service.get_session_or_404(session, session_id)
+    answer = answer_service.save_answer(
+        session,
+        practice_session,
+        question_id=body.question_id,
+        answer_mode=body.answer_mode,
+        answer_text=body.answer_text,
+        answer_json=body.answer_json,
+        time_spent_ms=body.time_spent_ms,
+    )
+    return success_response(
+        request,
+        {
+            "answer_record_id": answer.id,
+            "attempt_no": answer.attempt_no,
+            "status": "draft",
+        },
+    )
+
+
+@router.post("/sessions/{session_id}/submit")
+def submit_practice_answers(
+    request: Request,
+    session_id: str,
+    body: PracticeSubmitRequest | None = Body(default=None),
+    session: Session = Depends(get_db),
+):
+    practice_session = practice_service.get_session_or_404(session, session_id)
+    data = body or PracticeSubmitRequest()
+    result = answer_service.submit_answers(
+        session, practice_session, data.question_ids
+    )
+    return success_response(request, result)
 
 
 @router.post("/sessions/{session_id}/pause")
