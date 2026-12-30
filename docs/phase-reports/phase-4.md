@@ -33,7 +33,7 @@
 **测试情况：**
 
 - 完整测试命令：`.\.venv\Scripts\python.exe -m pytest backend/tests -q`
-  - 当前结果：**256 passed in 46.06s**（2026-12-31）。
+  - 当前结果：**256 passed in 46.58s**（2026-12-31，最终复跑）。
 - 测试覆盖：八种模式/候选门禁/快照/会话生命周期；草稿/提交/重复提交/重做历史/规则判分；多图上传/魔数/处理/排序/删除/草稿门禁；OCR 与视觉识别、确认、失败保留旧文本；文字/图片 AI 判分 JSON 校验、未绑定 40905、无绑定提交、重判新旧当前结果；确认/改分/驳回/重判/批量；前端静态路由、真实 API、无 `innerHTML`、状态门禁和移动端布局；类型筛选与 `answer_mode` 展示。
 - 迁移检查（临时数据目录）：`alembic upgrade head` 成功；`alembic check` 输出 `No new upgrade operations detected.`；`alembic current` 为 `initial_schema (head)`；表数为 32（31 张业务表 + `alembic_version`）。
 
