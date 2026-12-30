@@ -1,6 +1,31 @@
 import { el } from "./dom.js";
 import { initThemeToggle } from "./theme.js";
 
+const NAV_ITEMS = [
+  { href: "/", index: "01", label: "总览" },
+  { href: "/documents", index: "02", label: "资料" },
+];
+
+function isActivePath(href, pathname) {
+  if (href === "/") {
+    return pathname === "/";
+  }
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+export function setActiveNav(pathname) {
+  document.querySelectorAll(".nav-item[data-nav]").forEach((item) => {
+    const href = item.getAttribute("href");
+    const active = Boolean(href) && isActivePath(href, pathname);
+    item.classList.toggle("is-current", active);
+    if (active) {
+      item.setAttribute("aria-current", "page");
+    } else {
+      item.removeAttribute("aria-current");
+    }
+  });
+}
+
 export function renderShell(root) {
   root.replaceChildren();
 
@@ -9,12 +34,25 @@ export function renderShell(root) {
     el("span", { class: "brand-name", text: "AI 智能题库" }),
   ]);
 
-  const nav = el("nav", { class: "nav", "aria-label": "主导航" }, [
-    el("a", { class: "nav-item is-current", href: "/", "data-link": "", "aria-current": "page" }, [
-      el("span", { class: "nav-index", text: "01" }),
-      el("span", { class: "nav-label", text: "总览" }),
-    ]),
-  ]);
+  const nav = el(
+    "nav",
+    { class: "nav", "aria-label": "主导航" },
+    NAV_ITEMS.map((item) =>
+      el(
+        "a",
+        {
+          class: "nav-item",
+          href: item.href,
+          "data-link": "",
+          "data-nav": "",
+        },
+        [
+          el("span", { class: "nav-index", text: item.index }),
+          el("span", { class: "nav-label", text: item.label }),
+        ],
+      ),
+    ),
+  );
 
   const sideFoot = el("div", { class: "side-foot" }, [
     el("span", { class: "eyebrow", text: "// LAN" }),
@@ -38,5 +76,6 @@ export function renderShell(root) {
 
   root.append(shell);
   initThemeToggle(themeToggle);
+  setActiveNav(window.location.pathname);
   return pageRoot;
 }

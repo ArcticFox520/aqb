@@ -8,13 +8,16 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiGet(path) {
+async function requestJson(path, options = {}) {
   let response;
   try {
     response = await fetch(`/api/v1${path}`, {
-      method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      ...options,
+      headers: {
+        Accept: "application/json",
+        ...(options.headers || {}),
+      },
     });
   } catch (error) {
     throw new ApiError("无法连接服务器，请检查服务是否启动");
@@ -35,4 +38,79 @@ export async function apiGet(path) {
     });
   }
   return payload.data;
+}
+
+export async function apiGet(path) {
+  return requestJson(path, { method: "GET" });
+}
+
+export async function apiPost(path, body) {
+  const options = { method: "POST" };
+  if (body !== undefined) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  return requestJson(path, options);
+}
+
+export async function apiDelete(path) {
+  return requestJson(path, { method: "DELETE" });
+}
+
+export function uploadDocument(file, options = {}, onProgress = () => {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/v1/documents");
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Accept", "application/json");
+
+    xhr.upload.addEventListener("progress", (event) => {
+      if (!event.lengthComputable) {
+        return;
+      }
+      onProgress({
+        loaded: event.loaded,
+        total: event.total,
+        percent: Math.round((event.loaded / event.total) * 100),
+      });
+    });
+
+    xhr.addEventListener("load", () => {
+      let payload = null;
+      try {
+        payload = JSON.parse(xhr.responseText);
+      } catch (error) {
+        payload = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && payload?.code === 0) {
+        resolve(payload.data);
+        return;
+      }
+      reject(
+        new ApiError(payload?.message || `请求失败（HTTP ${xhr.status}）`, {
+          code: payload?.code ?? null,
+          requestId: payload?.request_id ?? xhr.getResponseHeader("X-Request-ID"),
+          status: xhr.status,
+        }),
+      );
+    });
+
+    xhr.addEventListener("error", () => {
+      reject(new ApiError("无法连接服务器，请检查服务是否启动"));
+    });
+    xhr.addEventListener("timeout", () => {
+      reject(new ApiError("上传超时，请检查网络或服务器状态"));
+    });
+
+    const form = new FormData();
+    form.append("auto_parse", options.autoParse ? "true" : "false");
+    if (options.title && options.title.trim()) {
+      form.append("title", options.title.trim());
+    }
+    if (options.bankId) {
+      form.append("bank_id", options.bankId);
+    }
+    form.append("file", file, file.name);
+    xhr.send(form);
+  });
 }

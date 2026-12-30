@@ -2,8 +2,10 @@ import { ApiError } from "./api.js";
 import { el } from "./dom.js";
 import { notice } from "./components/notice.js";
 import { renderDashboard } from "./pages/dashboard.js";
+import { renderDocumentDetail } from "./pages/document-detail.js";
+import { renderDocuments } from "./pages/documents.js";
 import { startRouter } from "./router.js";
-import { renderShell } from "./shell.js";
+import { renderShell, setActiveNav } from "./shell.js";
 
 function describeError(error) {
   if (error instanceof ApiError) {
@@ -37,5 +39,14 @@ function renderFallback(container, error) {
 const root = document.getElementById("app");
 if (root) {
   const pageRoot = renderShell(root);
-  startRouter({ "/": renderDashboard }, pageRoot, renderFallback);
+  startRouter(
+    [
+      { path: "/", handler: renderDashboard },
+      { path: "/documents", handler: renderDocuments },
+      { path: "/documents/:id", handler: renderDocumentDetail },
+    ],
+    pageRoot,
+    renderFallback,
+    { onRoute: setActiveNav },
+  );
 }
