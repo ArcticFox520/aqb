@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import json
+import base64
+import io
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.ai.client import AIClientError, OpenAICompatibleClient
 from app.core.errors import (
     AppError,
     BusinessValidationError,
@@ -20,6 +26,7 @@ from app.core.settings_defs import AI_PURPOSES, DEFAULT_SETTINGS
 from app.db.base import now_ms
 from app.models import AiModel, AiProvider
 from app.services.settings_service import get_settings_map, update_settings
+from app.services.ai_usage_service import record_usage
 
 
 def _loads(raw: str | None) -> Any:
@@ -534,3 +541,281 @@ def provider_api_key(provider: AiProvider, settings: Any) -> str | None:
     if not provider.api_key_ciphertext:
         return None
     return SecretBox(settings).decrypt(provider.api_key_ciphertext)
+
+
+def _probe_images_data_url() -> str:
+    image = Image.new("RGB", (360, 180), "white")
+    draw = ImageDraw.Draw(image)
+    try:
+        font = ImageFont.truetype("arial.ttf", 120)
+    except OSError:
+        try:
+            font = ImageFont.load_default(size=120)
+        except TypeError:
+            font = ImageFont.load_default()
+    draw.text((100, 20), "42", fill="black", font=font)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _structured_output_probe(client: OpenAICompatibleClient) -> tuple[dict[str, Any], dict[str, Any]]:
+    messages = [
+        {
+            "role": "system",
+            "content": "Return only a JSON object with the boolean key ok set to true.",
+        },
+        {"role": "user", "content": "Return the JSON object now."},
+    ]
+    schema = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "aqb_probe",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {"ok": {"type": "boolean"}},
+                "required": ["ok"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    try:
+        result = client.chat(
+            messages,
+            temperature=0,
+            max_tokens=64,
+            response_format=schema,
+            request_type="capability_probe",
+        )
+    except AIClientError as exc:
+        if exc.kind != "bad_request":
+            return (
+                {"ok": False, "supported": None, "error": exc.message},
+                {},
+            )
+        json_mode = _json_mode_probe(client)
+        return (
+            {"ok": False, "supported": False, "error": exc.message},
+            {"structured_output": False, "json_mode": json_mode},
+        )
+    try:
+        parsed = json.loads(result.text)
+    except (TypeError, ValueError):
+        return (
+            {"ok": False, "supported": False, "error": "模型未返回有效 JSON"},
+            {"structured_output": False, "json_mode": False},
+        )
+    if not isinstance(parsed, dict):
+        return (
+            {"ok": False, "supported": False, "error": "模型返回的不是 JSON 对象"},
+            {"structured_output": False, "json_mode": False},
+        )
+    return (
+        {"ok": True, "supported": True, "error": None},
+        {"structured_output": True, "json_mode": True},
+    )
+
+
+def _json_mode_probe(client: OpenAICompatibleClient) -> bool | None:
+    try:
+        result = client.chat(
+            [
+                {
+                    "role": "system",
+                    "content": "Return only a JSON object with the boolean key ok set to true.",
+                },
+                {"role": "user", "content": "Return the JSON object now."},
+            ],
+            temperature=0,
+            max_tokens=64,
+            response_format={"type": "json_object"},
+            request_type="capability_probe",
+        )
+    except AIClientError as exc:
+        if exc.kind == "bad_request":
+            return False
+        return None
+    try:
+        parsed = json.loads(result.text)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(parsed, dict)
+
+
+def _vision_probe(
+    client: OpenAICompatibleClient,
+) -> tuple[bool | None, str | None]:
+    data_url = _probe_images_data_url()
+    try:
+        result = client.chat(
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "What number is shown in this image? Answer with only the number.",
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": data_url},
+                        },
+                    ],
+                }
+            ],
+            temperature=0,
+            max_tokens=32,
+            request_type="capability_probe",
+        )
+    except AIClientError as exc:
+        if exc.kind == "bad_request":
+            return False, exc.message
+        if exc.kind in {
+            "network",
+            "timeout",
+            "server",
+            "auth",
+            "rate_limit",
+            "not_found",
+        }:
+            return None, exc.message
+        return False, exc.message
+    if "42" in result.text.strip():
+        return True, None
+    return False, "模型未识别测试图片中的数字"
+
+
+def test_connection(
+    session: Session,
+    settings: Any,
+    provider: AiProvider,
+    model: AiModel | None,
+    checks: list[str],
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
+    allowed = {"connectivity", "structured_output", "vision"}
+    selected: list[str] = []
+    for check in checks or ["connectivity"]:
+        if check not in allowed:
+            raise BusinessValidationError(f"未知的检查项: {check}")
+        if check not in selected:
+            selected.append(check)
+    if any(check in {"structured_output", "vision"} for check in selected) and model is None:
+        raise BusinessValidationError("结构化输出和视觉检查需要 model_id")
+    if model is not None and model.provider_id != provider.id:
+        raise BusinessValidationError("模型不属于该服务商")
+
+    sink = lambda event: record_usage(
+        session,
+        event,
+        related_entity_type="ai_provider",
+        related_entity_id=provider.id,
+    )
+    client = OpenAICompatibleClient(
+        provider,
+        model,
+        settings=settings,
+        transport=transport,
+        usage_sink=sink,
+    )
+    results: dict[str, Any] = {}
+    capability_updates: dict[str, bool | None] = {}
+
+    if "connectivity" in selected:
+        if model is None:
+            started = time.time()
+            try:
+                client.list_models(request_type="connectivity_test")
+                results["connectivity"] = {
+                    "ok": True,
+                    "latency_ms": int((time.time() - started) * 1000),
+                    "error": None,
+                }
+            except AIClientError as exc:
+                results["connectivity"] = {
+                    "ok": False,
+                    "latency_ms": None,
+                    "error": exc.message,
+                }
+        else:
+            try:
+                result = client.chat(
+                    [{"role": "user", "content": "Reply with OK."}],
+                    temperature=0,
+                    max_tokens=16,
+                    request_type="connectivity_test",
+                )
+                results["connectivity"] = {
+                    "ok": True,
+                    "latency_ms": result.latency_ms,
+                    "error": None,
+                }
+            except AIClientError as exc:
+                results["connectivity"] = {
+                    "ok": False,
+                    "latency_ms": None,
+                    "error": exc.message,
+                }
+
+    if "structured_output" in selected and model is not None:
+        structured, updates = _structured_output_probe(client)
+        results["structured_output"] = structured
+        capability_updates.update(
+            {key: value for key, value in updates.items() if value is not None}
+        )
+
+    if "vision" in selected and model is not None:
+        vision, error = _vision_probe(client)
+        results["vision"] = {
+            "ok": vision is True,
+            "supported": vision,
+            "error": error,
+        }
+        if vision is not None:
+            capability_updates["vision"] = vision
+
+    if model is not None:
+        capabilities = _loads(model.capabilities_json)
+        now = now_ms()
+        for name, supported in capability_updates.items():
+            capabilities[name] = {
+                "supported": supported,
+                "source": "probe",
+                "checked_at": now,
+                "note": "",
+            }
+        model.capabilities_json = json.dumps(capabilities, ensure_ascii=False)
+        model.last_probe_at = now
+        if "connectivity" in results and not results["connectivity"]["ok"]:
+            model.last_probe_status = "failed"
+        elif any(
+            isinstance(result, dict)
+            and result.get("supported") is None
+            and "supported" in result
+            for result in results.values()
+        ):
+            model.last_probe_status = "partial"
+        else:
+            model.last_probe_status = "ok"
+        model.updated_at = now
+
+    now = now_ms()
+    provider.last_test_at = now
+    provider.last_test_status = (
+        "ok" if results and all(item.get("ok") for item in results.values()) else "failed"
+    )
+    provider.last_test_message = (
+        "检查通过"
+        if provider.last_test_status == "ok"
+        else "检查未通过，请查看逐项结果"
+    )
+    provider.updated_at = now
+    session.commit()
+    return {
+        "ok": bool(results)
+        and all(item.get("ok") for item in results.values()),
+        "checks": results,
+        "capabilities_saved": bool(capability_updates),
+    }

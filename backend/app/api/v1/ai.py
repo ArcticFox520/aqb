@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, Depends, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
@@ -59,6 +59,12 @@ class ModelUpdate(BaseModel):
 
 class BindingsUpdate(BaseModel):
     bindings: dict[str, str | None]
+
+
+class AITestRequest(BaseModel):
+    provider_id: str
+    model_id: str | None = None
+    checks: list[str] = Field(default_factory=lambda: ["connectivity"])
 
 
 @router.get("/providers")
@@ -233,3 +239,26 @@ def put_bindings(
 ):
     ai_service.set_bindings(session, body.bindings)
     return success_response(request, ai_service.get_binding_payload(session))
+
+
+@router.post("/test")
+def test_ai(
+    request: Request,
+    body: AITestRequest,
+    session: Session = Depends(get_db),
+):
+    provider = ai_service.get_provider_or_404(session, body.provider_id)
+    model = (
+        ai_service.get_model_or_404(session, body.model_id)
+        if body.model_id
+        else None
+    )
+    result = ai_service.test_connection(
+        session,
+        request.app.state.settings,
+        provider,
+        model,
+        body.checks,
+        transport=getattr(request.app.state, "ai_transport", None),
+    )
+    return success_response(request, result)
