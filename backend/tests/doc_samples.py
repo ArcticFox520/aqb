@@ -39,6 +39,10 @@ def _png_bytes(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
+def _pdf_font(text: str) -> str:
+    return "china-s" if any(ord(char) > 127 for char in text) else "helv"
+
+
 def make_scanned_pdf(path: Path, pages: list[str], font_path: Path) -> Path:
     document = fitz.open()
     for text in pages:
@@ -54,7 +58,9 @@ def make_mixed_pdf(path: Path, text_pages: list[str], scanned_text: str, font_pa
     document = fitz.open()
     for text in text_pages:
         page = document.new_page()
-        page.insert_textbox(fitz.Rect(72, 72, 540, 780), text, fontsize=14, fontname="helv")
+        page.insert_textbox(
+            fitz.Rect(72, 72, 540, 780), text, fontsize=14, fontname=_pdf_font(text)
+        )
     image = make_text_image(scanned_text, font_path)
     page = document.new_page(width=image.width / 2, height=image.height / 2)
     page.insert_image(page.rect, stream=_png_bytes(image))
@@ -67,7 +73,9 @@ def make_text_pdf(path: Path, pages: list[str]) -> Path:
     document = fitz.open()
     for text in pages:
         page = document.new_page()
-        page.insert_textbox(fitz.Rect(72, 72, 540, 780), text, fontsize=14, fontname="helv")
+        page.insert_textbox(
+            fitz.Rect(72, 72, 540, 780), text, fontsize=14, fontname=_pdf_font(text)
+        )
     document.save(path)
     document.close()
     return path
@@ -76,7 +84,9 @@ def make_text_pdf(path: Path, pages: list[str]) -> Path:
 def make_encrypted_pdf(path: Path, text: str = "secret") -> Path:
     document = fitz.open()
     page = document.new_page()
-    page.insert_textbox(fitz.Rect(72, 72, 540, 780), text, fontsize=14, fontname="helv")
+    page.insert_textbox(
+        fitz.Rect(72, 72, 540, 780), text, fontsize=14, fontname=_pdf_font(text)
+    )
     document.save(
         path,
         encryption=fitz.PDF_ENCRYPT_AES_256,

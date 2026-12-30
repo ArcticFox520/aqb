@@ -40,6 +40,7 @@ def settings(tmp_path):
 
 @pytest.fixture
 def engine(settings):
+    import app.models  # noqa: F401  ensure all tables are registered before create_all
     from app.db.base import Base
     from app.db.engine import create_db_engine
 
