@@ -1,7 +1,10 @@
 """Generic background task endpoints."""
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
@@ -84,5 +87,22 @@ def task_retry(request: Request, task_id: str, session: Session = Depends(get_db
 def task_download(request: Request, task_id: str, session: Session = Depends(get_db)):
     from app.services.task_service import get_task_or_404
 
-    get_task_or_404(session, task_id)
-    raise NotFoundError("该任务没有可下载的结果文件")
+    task = get_task_or_404(session, task_id)
+    if task.task_type != "question_export" or not task.result_json:
+        raise NotFoundError("该任务没有可下载的结果文件")
+    try:
+        result = json.loads(task.result_json)
+    except (TypeError, ValueError):
+        raise NotFoundError("该任务没有可下载的结果文件")
+    relative = result.get("file_path") if isinstance(result, dict) else None
+    if not isinstance(relative, str) or not relative:
+        raise NotFoundError("该任务没有可下载的结果文件")
+    exports = request.app.state.settings.exports_dir.resolve()
+    path = (exports / relative).resolve()
+    if not path.is_relative_to(exports) or not path.is_file():
+        raise NotFoundError("导出文件不存在")
+    return FileResponse(
+        path,
+        filename=str(result.get("file_name") or path.name),
+        media_type="application/octet-stream",
+    )

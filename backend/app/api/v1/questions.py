@@ -1,15 +1,27 @@
 """Question CRUD, versions and (later) import/export endpoints."""
 from __future__ import annotations
 
+import json
+import uuid
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
+from app.core.errors import (
+    BusinessValidationError,
+    FileTooLargeError,
+    UnsupportedMediaError,
+)
 from app.core.responses import success_response
-from app.services import question_service
+from app.core.settings_defs import DEFAULT_SETTINGS
+from app.models import BackgroundTask
+from app.services import question_bank_service, question_io, question_service
+from app.services.settings_service import get_settings_map
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
@@ -49,6 +61,67 @@ class QuestionUpdate(BaseModel):
     knowledge_point_ids: list[str] | None = None
     primary_knowledge_point_id: str | None = None
     tag_ids: list[str] | None = None
+
+
+class QuestionExportRequest(BaseModel):
+    format: str = "xlsx"
+    bank_id: str | None = None
+    category_id: str | None = None
+    include_subcategories: bool = True
+    knowledge_point_id: str | None = None
+    tag_id: str | None = None
+    type: str | None = None
+    difficulty: str | None = None
+    review_status: str | None = None
+    status: str | None = None
+    created_via: str | None = None
+    ai_generated: bool | None = None
+    source_document_id: str | None = None
+    q: str | None = None
+    from_ts: int | None = Field(default=None, alias="from")
+    to_ts: int | None = Field(default=None, alias="to")
+    sort: str = "created_at"
+    order: str = "desc"
+
+
+def export_filters(
+    bank_id: str | None = None,
+    category_id: str | None = None,
+    include_subcategories: bool = Query(default=True),
+    knowledge_point_id: str | None = None,
+    tag_id: str | None = None,
+    type: str | None = None,
+    difficulty: str | None = None,
+    review_status: str | None = None,
+    status: str | None = None,
+    created_via: str | None = None,
+    ai_generated: bool | None = Query(default=None),
+    source_document_id: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
+    from_ts: int | None = Query(default=None, alias="from"),
+    to_ts: int | None = Query(default=None, alias="to"),
+    sort: str = Query(default="created_at"),
+    order: str = Query(default="desc"),
+) -> dict[str, Any]:
+    return {
+        "bank_id": bank_id,
+        "category_id": category_id,
+        "include_subcategories": include_subcategories,
+        "knowledge_point_id": knowledge_point_id,
+        "tag_id": tag_id,
+        "question_type": type,
+        "difficulty": difficulty,
+        "review_status": review_status,
+        "status": status,
+        "created_via": created_via,
+        "ai_generated": ai_generated,
+        "source_document_id": source_document_id,
+        "q": q,
+        "from_ts": from_ts,
+        "to_ts": to_ts,
+        "sort": sort,
+        "order": order,
+    }
 
 
 def _detail(session: Session, question) -> dict[str, Any]:
@@ -123,6 +196,95 @@ def create_question(
         created_via="manual",
     )
     return success_response(request, _detail(session, question), status_code=201)
+
+
+@router.post("/import", status_code=202)
+async def import_questions(
+    request: Request,
+    file: UploadFile = File(...),
+    bank_id: str = Form(...),
+    session: Session = Depends(get_db),
+):
+    question_bank_service.get_bank_or_404(session, bank_id)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".json", ".xlsx"}:
+        raise UnsupportedMediaError("导入仅支持 .json 或 .xlsx")
+    content = await file.read()
+    max_mb = int(
+        get_settings_map(session).get(
+            "security.upload_max_file_mb",
+            DEFAULT_SETTINGS["security.upload_max_file_mb"],
+        )
+    )
+    if len(content) > max_mb * 1024 * 1024:
+        raise FileTooLargeError("导入文件过大")
+    settings = request.app.state.settings
+    relative_path = f"question_imports/{uuid.uuid4().hex}{suffix}"
+    target = settings.uploads_dir / relative_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    task = BackgroundTask(
+        task_type="question_import",
+        payload_json=json.dumps(
+            {
+                "bank_id": bank_id,
+                "relative_path": relative_path,
+                "filename": file.filename or f"questions{suffix}",
+            },
+            ensure_ascii=False,
+        ),
+        related_entity_type="bank",
+        related_entity_id=bank_id,
+        max_attempts=1,
+    )
+    session.add(task)
+    session.commit()
+    return success_response(request, {"task_id": task.id}, status_code=202)
+
+
+@router.get("/export")
+def export_questions(
+    request: Request,
+    format: str = Query(default="xlsx"),
+    filters: dict[str, Any] = Depends(export_filters),
+    session: Session = Depends(get_db),
+):
+    try:
+        content, filename, media_type = question_io.export_questions(
+            session, filters, format
+        )
+    except ValueError as exc:
+        raise BusinessValidationError(str(exc)) from exc
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/export", status_code=202)
+def export_questions_async(
+    request: Request,
+    body: QuestionExportRequest,
+    session: Session = Depends(get_db),
+):
+    file_format = body.format.lower()
+    if file_format not in {"xlsx", "json"}:
+        raise BusinessValidationError("导出格式仅支持 xlsx 或 json")
+    filters = body.model_dump(exclude={"format"})
+    filters["question_type"] = filters.pop("type", None)
+    task = BackgroundTask(
+        task_type="question_export",
+        payload_json=json.dumps(
+            {"format": file_format, "filters": filters},
+            ensure_ascii=False,
+        ),
+        related_entity_type="question_export",
+        max_attempts=1,
+    )
+    session.add(task)
+    session.commit()
+    return success_response(request, {"task_id": task.id}, status_code=202)
 
 
 @router.get("/{question_id}")
