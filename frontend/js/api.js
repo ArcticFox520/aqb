@@ -53,8 +53,24 @@ export async function apiPost(path, body) {
   return requestJson(path, options);
 }
 
+export async function apiPut(path, body) {
+  const options = { method: "PUT" };
+  if (body !== undefined) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  return requestJson(path, options);
+}
+
 export async function apiDelete(path) {
   return requestJson(path, { method: "DELETE" });
+}
+
+export async function apiUpload(path, formData) {
+  return requestJson(path, {
+    method: "POST",
+    body: formData,
+  });
 }
 
 export function uploadDocument(file, options = {}, onProgress = () => {}) {

@@ -3,7 +3,11 @@ import { initThemeToggle } from "./theme.js";
 
 const NAV_ITEMS = [
   { href: "/", index: "01", label: "总览" },
-  { href: "/documents", index: "02", label: "资料" },
+  { href: "/banks", index: "02", label: "题库" },
+  { href: "/documents", index: "03", label: "资料" },
+  { href: "/generate", index: "04", label: "生成" },
+  { href: "/generations", index: "05", label: "审核" },
+  { href: "/ai", index: "06", label: "AI 配置" },
 ];
 
 function isActivePath(href, pathname) {
