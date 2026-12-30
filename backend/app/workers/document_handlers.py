@@ -21,7 +21,7 @@ from app.document_parser.types import (
     ParseOutcome,
     ParsedPage,
 )
-from app.models import Document, DocumentPage
+from app.models import BackgroundTask, Document, DocumentPage
 from app.services.settings_service import get_settings_map
 from app.workers.context import (
     PermanentTaskError,
@@ -65,9 +65,26 @@ def _upload_path(settings: Settings, relative_path: str) -> Path | None:
     return path
 
 
+def _owns_task(session: Session, ctx: TaskContext, now: int) -> bool:
+    result = session.execute(
+        update(BackgroundTask)
+        .where(
+            BackgroundTask.id == ctx.task_id,
+            BackgroundTask.status == "running",
+            BackgroundTask.worker_id == ctx.worker_id,
+            BackgroundTask.attempt == ctx.attempt,
+        )
+        .values(updated_at=now)
+    )
+    return result.rowcount == 1
+
+
 def _begin_task(ctx: TaskContext, document_id: str) -> _DocumentSnapshot:
     now = now_ms()
     with ctx.session_factory() as session:
+        if not _owns_task(session, ctx, now):
+            session.rollback()
+            raise TaskCancelled()
         result = session.execute(
             update(Document)
             .where(
@@ -100,7 +117,11 @@ def _begin_task(ctx: TaskContext, document_id: str) -> _DocumentSnapshot:
 
 
 def _mark_document_failed(ctx: TaskContext, message: str) -> None:
+    now = now_ms()
     with ctx.session_factory() as session:
+        if not _owns_task(session, ctx, now):
+            session.rollback()
+            return
         session.execute(
             update(Document)
             .where(
@@ -110,16 +131,20 @@ def _mark_document_failed(ctx: TaskContext, message: str) -> None:
             )
             .values(
                 status="failed",
-                parse_finished_at=now_ms(),
+                parse_finished_at=now,
                 error_message=message,
-                updated_at=now_ms(),
+                updated_at=now,
             )
         )
         session.commit()
 
 
 def _mark_document_cancelled(ctx: TaskContext) -> None:
+    now = now_ms()
     with ctx.session_factory() as session:
+        if not _owns_task(session, ctx, now):
+            session.rollback()
+            return
         session.execute(
             update(Document)
             .where(
@@ -129,15 +154,30 @@ def _mark_document_cancelled(ctx: TaskContext) -> None:
             )
             .values(
                 status="cancelled",
-                parse_finished_at=now_ms(),
+                parse_finished_at=now,
                 error_message="任务已取消",
-                updated_at=now_ms(),
+                updated_at=now,
             )
         )
         session.commit()
 
 
+def _task_dir_identity(name: str) -> tuple[str, int | None]:
+    task_id, separator, suffix = name.rpartition("-")
+    if separator and suffix.isdigit() and len(task_id) == 36:
+        return task_id, int(suffix)
+    return name, None
+
+
 def _cleanup_page_dirs(ctx: TaskContext, settings: Settings, document_id: str) -> None:
+    root = settings.pages_dir / document_id
+    if not root.is_dir():
+        return
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return
+    candidates: list[tuple[Path, str, int | None]] = []
     with ctx.session_factory() as session:
         image_paths = [
             value
@@ -148,21 +188,38 @@ def _cleanup_page_dirs(ctx: TaskContext, settings: Settings, document_id: str) -
             ).all()
             if value
         ]
-    referenced: set[str] = set()
-    for relative_path in image_paths:
-        parts = Path(relative_path).parts
-        if len(parts) >= 3 and parts[0] == "pages" and parts[1] == document_id:
-            referenced.add(parts[2])
-    root = settings.pages_dir / document_id
-    if not root.is_dir():
-        return
-    try:
-        children = list(root.iterdir())
-    except OSError:
-        return
-    for child in children:
-        if child.is_dir() and child.name not in referenced:
+        referenced: set[str] = set()
+        for relative_path in image_paths:
+            parts = Path(relative_path).parts
+            if len(parts) >= 3 and parts[0] == "pages" and parts[1] == document_id:
+                referenced.add(parts[2])
+        for child in children:
+            if child.is_dir() and child.name not in referenced:
+                task_id, attempt = _task_dir_identity(child.name)
+                candidates.append((child, task_id, attempt))
+        task_ids = {task_id for _child, task_id, _attempt in candidates}
+        task_states: dict[str, tuple[str, int]] = {}
+        if task_ids:
+            rows = session.scalars(
+                select(BackgroundTask).where(BackgroundTask.id.in_(task_ids))
+            ).all()
+            task_states = {
+                row.id: (row.status, row.attempt) for row in rows
+            }
+    for child, task_id, attempt in candidates:
+        if task_id == ctx.task_id and attempt == ctx.attempt:
             shutil.rmtree(child, ignore_errors=True)
+            continue
+        state = task_states.get(task_id)
+        if state is None:
+            shutil.rmtree(child, ignore_errors=True)
+            continue
+        status, current_attempt = state
+        if status in {"pending", "running"}:
+            if attempt is not None and attempt < current_attempt:
+                shutil.rmtree(child, ignore_errors=True)
+            continue
+        shutil.rmtree(child, ignore_errors=True)
 
 
 def _parse_options(payload: dict[str, Any], settings_map: dict[str, Any]) -> ParseOptions:
@@ -243,6 +300,9 @@ def _persist_parsed_pages(
 ) -> dict[str, Any]:
     now = now_ms()
     with ctx.session_factory() as session:
+        if not _owns_task(session, ctx, now):
+            session.rollback()
+            raise TaskCancelled()
         guard = session.execute(
             update(Document)
             .where(
@@ -374,8 +434,8 @@ def handle_document_parse(ctx: TaskContext, settings: Settings) -> TaskResult:
         source_path = _upload_path(settings, snapshot.relative_path)
         if source_path is None or not source_path.is_file():
             raise DocumentParseError("原始文件不存在")
-        images_dir = settings.pages_dir / snapshot.id / ctx.task_id
-        images_rel_prefix = f"pages/{snapshot.id}/{ctx.task_id}"
+        images_dir = settings.pages_dir / snapshot.id / f"{ctx.task_id}-{ctx.attempt}"
+        images_rel_prefix = f"pages/{snapshot.id}/{ctx.task_id}-{ctx.attempt}"
 
         def on_page(processed: int, total: int) -> None:
             ctx.check_cancelled()
@@ -471,6 +531,9 @@ def _persist_ocr_pages(
     now = now_ms()
     failed_inputs: list[_OCRPageInput] = []
     with ctx.session_factory() as session:
+        if not _owns_task(session, ctx, now):
+            session.rollback()
+            raise TaskCancelled()
         guard = session.execute(
             update(Document)
             .where(

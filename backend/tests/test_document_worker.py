@@ -4,10 +4,13 @@ import pytest
 from sqlalchemy import select
 
 from app.document_parser.ocr import OCRService
+from app.document_parser.types import ParsedPage, ParseOutcome
 from app.models import BackgroundTask, BackgroundTaskLog, Document, DocumentPage
 from app.services.document_service import create_document_task
 from app.services.settings_service import update_settings
 from app.services.task_service import cancel_task
+from app.workers.context import TaskCancelled, TaskContext
+from app.workers.document_handlers import _cleanup_page_dirs, _persist_parsed_pages
 from app.workers.handlers import build_default_registry
 from app.workers.runner import TaskWorker
 from doc_samples import (
@@ -344,3 +347,95 @@ def test_stale_document_task_does_not_overwrite_newer_task(
         stored = session.get(Document, document["id"])
     assert second_task.status == "succeeded"
     assert stored.status == "parsed"
+
+
+def test_final_page_write_rejects_lost_attempt_ownership(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "race.pdf", ["Attempt fencing needs a real text page."])
+    response = _upload(client, source)
+    document = response.json()["data"]
+    task_id = document["latest_task_id"]
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        task.status = "running"
+        task.worker_id = "worker-a"
+        task.attempt = 1
+        session.commit()
+
+    context = TaskContext(
+        task_id=task_id,
+        payload={"document_id": document["id"]},
+        session_factory=session_factory,
+        worker_id="worker-a",
+        attempt=1,
+    )
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        task.worker_id = "worker-b"
+        task.attempt = 2
+        session.commit()
+
+    outcome = ParseOutcome(
+        total_pages=1,
+        pages=[
+            ParsedPage(
+                page_no=1,
+                extraction_method="text",
+                content_text="stale worker output",
+            )
+        ],
+    )
+    with pytest.raises(TaskCancelled):
+        _persist_parsed_pages(context, settings, outcome, full_parse=True)
+    with session_factory() as session:
+        stored = session.get(Document, document["id"])
+        pages = _pages(session_factory, document["id"])
+    assert stored.status == "queued"
+    assert pages == []
+
+
+def test_page_images_are_scoped_by_task_attempt(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "attempt.pdf", ["Attempt-scoped page image test."])
+    response = _upload(client, source)
+    document = response.json()["data"]
+    assert _worker(session_factory, settings).run_once() is True
+    pages = _pages(session_factory, document["id"])
+    assert pages[0].image_relative_path.startswith(
+        f"pages/{document['id']}/{document['latest_task_id']}-1/"
+    )
+
+
+def test_cleanup_keeps_images_of_another_running_task(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "cleanup.pdf", ["Cleanup guard needs a real text page."])
+    response = _upload(client, source, auto_parse=False)
+    document = response.json()["data"]
+    with session_factory() as session:
+        running_task = BackgroundTask(
+            task_type="document_parse",
+            status="running",
+            worker_id="other-worker",
+            attempt=1,
+            related_entity_type="document",
+            related_entity_id=document["id"],
+            payload_json="{}",
+        )
+        session.add(running_task)
+        session.commit()
+        running_task_id = running_task.id
+    directory = settings.pages_dir / document["id"] / f"{running_task_id}-1"
+    directory.mkdir(parents=True)
+    (directory / "page-0001.png").write_bytes(b"in-progress")
+    context = TaskContext(
+        task_id="cleanup-check",
+        payload={"document_id": document["id"]},
+        session_factory=session_factory,
+        worker_id="cleaner",
+        attempt=1,
+    )
+    _cleanup_page_dirs(context, settings, document["id"])
+    assert directory.is_dir()
