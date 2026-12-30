@@ -16,7 +16,7 @@ from app.models import (
     Question,
     QuestionVersion,
 )
-from app.services import attachment_service
+from app.services import attachment_service, practice_service
 
 
 def _loads(raw: str | None) -> Any:
@@ -182,6 +182,7 @@ def list_gradings(
                     "type": snapshot.get("type"),
                 },
                 "status": grading.status,
+                "is_current": bool(grading.is_current),
                 "method": grading.method,
                 "raw_score": grading.raw_score,
                 "final_score": grading.final_score,
@@ -204,6 +205,7 @@ def list_gradings(
 
 
 def confirm_grading(session: Session, grading: GradingResult) -> dict[str, Any]:
+    ensure_grading_current(grading)
     if grading.status != "pending_confirmation":
         raise ConflictError("只有待确认评分可以确认")
     if grading.raw_score is None:
@@ -218,6 +220,7 @@ def confirm_grading(session: Session, grading: GradingResult) -> dict[str, Any]:
     answer.graded_at = answer.graded_at or now
     answer.updated_at = now
     session.commit()
+    practice_service.refresh_finished_summary(session, answer.session_id)
     return {
         "grading": serialize_grading(grading),
         "adjustments": [
@@ -235,6 +238,7 @@ def confirm_grading(session: Session, grading: GradingResult) -> dict[str, Any]:
 def adjust_grading(
     session: Session, grading: GradingResult, *, score: float, reason: str
 ) -> dict[str, Any]:
+    ensure_grading_current(grading)
     if grading.status == "superseded":
         raise ConflictError("已作废的评分不能改分")
     if not str(reason or "").strip():
@@ -268,6 +272,7 @@ def adjust_grading(
     answer.graded_at = answer.graded_at or now
     answer.updated_at = now
     session.commit()
+    practice_service.refresh_finished_summary(session, answer.session_id)
     return {
         "grading": serialize_grading(grading),
         "adjustments": [
@@ -285,6 +290,7 @@ def adjust_grading(
 def reject_grading(
     session: Session, grading: GradingResult, *, reason: str
 ) -> dict[str, Any]:
+    ensure_grading_current(grading)
     if grading.status != "pending_confirmation":
         raise ConflictError("只有待确认评分可以驳回")
     if not str(reason or "").strip():
@@ -298,6 +304,7 @@ def reject_grading(
     answer = _answer(session, grading)
     answer.updated_at = now
     session.commit()
+    practice_service.refresh_finished_summary(session, answer.session_id)
     return {"grading": serialize_grading(grading), "linked": _linked()}
 
 

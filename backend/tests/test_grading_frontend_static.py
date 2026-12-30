@@ -48,6 +48,8 @@ def test_answer_images_use_real_upload_recognition_and_processing_apis():
     assert "确认识别" in page
     assert "GRADING_STATUS" in page
     assert "ANSWER_STATUS" in page
+    assert "triggerGrade" in page
+    assert "/grade" in page
     assert "保留" in page
     assert "草稿" in page
     assert "已提交" in page
@@ -73,6 +75,8 @@ def test_grading_queue_filters_and_batch_results_are_real():
     assert "题型" in page and "会话" in page
     assert "question_type" in page
     assert "failed" in page and "succeeded" in page
+    assert "is_current" in page
+    assert "历史" in page
 
 
 def test_grading_detail_actions_require_reasons_and_hide_closed_actions():
@@ -97,6 +101,7 @@ def test_grading_detail_actions_require_reasons_and_hide_closed_actions():
     assert "参考答案" in page
     assert "置信度" in page
     assert "ANSWER_MODE" in page
+    assert "历史评分" in page
 
 
 def test_grading_static_assets_served_as_spa(client):

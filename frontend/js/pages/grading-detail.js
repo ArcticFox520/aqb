@@ -457,6 +457,15 @@ export async function renderGradingDetail(container, params, route) {
 
   function renderActions() {
     const grading = detail.grading;
+    if (!grading.is_current) {
+      return el("section", { class: "panel grading-action-panel" }, [
+        el("h3", { text: "历史评分" }),
+        el("p", {
+          class: "small-print",
+          text: "这不是当前评分结果，不能确认、改分、驳回或重新判分；请查看当前结果。",
+        }),
+      ]);
+    }
     const pending = grading.status === "pending_confirmation";
     const rejected = grading.status === "rejected";
     const confirmed = grading.status === "confirmed";

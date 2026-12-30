@@ -78,6 +78,11 @@ def test_practice_session_uses_real_answers_reveal_and_debounced_drafts():
     assert "reveal" in session
     assert "/grading" in session
     assert "/answers/" in session
+    assert "triggerGrade" in session
+    assert "触发 AI 判分" in session
+    assert "/answers/${answerId}/grade" in session
+    assert "尚无评分结果" in answer_ui
+    assert "OBJECTIVE_TYPES" in answer_ui
     assert "停止" not in session
     for question_type in (
         "single_choice",

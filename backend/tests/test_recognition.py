@@ -77,6 +77,7 @@ def test_ocr_recognize_confirm_and_rerecognition_preserves_confirmed_text(
 
     response = _recognize(client, answer_id, "ocr")
     assert response.status_code == 202, response.text
+    assert _recognize(client, answer_id, "ocr").status_code == 409
     task_id = response.json()["data"]["task_id"]
     assert _worker(session_factory, settings).run_once() is True
     with session_factory() as session_db:
@@ -112,6 +113,34 @@ def test_ocr_recognize_confirm_and_rerecognition_preserves_confirmed_text(
     assert answer.recognized_text and answer.recognized_text != "确认后的文本"
     assert answer.answer_text == "确认后的文本"
     assert answer.recognition_status == "recognized"
+
+
+def test_ocr_uses_processed_image_not_original(
+    client, session_factory, settings, tmp_path
+):
+    bank = _bank(client)
+    question = _question(client, bank["id"])
+    session = _session(client, bank["id"], question["id"])
+    answer_id = _answer(client, session["id"], question["id"])
+    font = cjk_font_path()
+    image_path = make_image(tmp_path / "processed.png", "人工智能 OCR 123", font)
+    uploaded = _upload(client, answer_id, image_path.read_bytes())
+    assert uploaded.status_code == 201
+    attachment_id = uploaded.json()["data"][0]["id"]
+    processed = client.put(
+        f"/api/v1/answers/{answer_id}/attachments/{attachment_id}",
+        json={"rotation_degrees": 0, "crop": {"x": 0, "y": 200, "w": 1200, "h": 100}},
+    )
+    assert processed.status_code == 200, processed.text
+    assert processed.json()["data"]["processed_relative_path"]
+
+    response = _recognize(client, answer_id, "ocr")
+    assert response.status_code == 202, response.text
+    assert _worker(session_factory, settings).run_once() is True
+    with session_factory() as session_db:
+        answer = session_db.get(AnswerRecord, answer_id)
+        assert answer.recognition_status == "recognized"
+        assert not (answer.recognized_text or "").strip()
 
 
 def test_vision_recognition_requires_binding_and_uses_ai_task(

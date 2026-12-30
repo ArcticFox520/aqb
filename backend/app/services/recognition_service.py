@@ -82,6 +82,10 @@ def recognize_answer(
     _ensure_draft(answer)
     if method not in {"auto", "ocr", "vision"}:
         raise BusinessValidationError("识别方式只能是 auto/ocr/vision")
+    if answer.recognition_status == "pending" and answer.recognition_task_id:
+        active = session.get(BackgroundTask, answer.recognition_task_id)
+        if active is not None and active.status in {"pending", "running"}:
+            raise ConflictError("已有识别任务正在进行，请等待完成或先取消")
     attachments = _attachments(session, answer, attachment_ids)
     settings_map = get_settings_map(session)
     ocr_available = False

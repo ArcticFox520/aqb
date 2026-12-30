@@ -9,8 +9,14 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
+from app.core.errors import AppError, ConflictError, ErrorCode
 from app.core.responses import success_response
-from app.services import ai_grading_service, attachment_service, recognition_service
+from app.services import (
+    ai_grading_service,
+    answer_service,
+    attachment_service,
+    recognition_service,
+)
 
 router = APIRouter(prefix="/answers", tags=["answers"])
 
@@ -114,6 +120,30 @@ def grade_answer(
 ):
     answer = attachment_service.get_answer_or_404(session, answer_id)
     data = body or GradeRequest()
+    snapshot = answer_service.snapshot_for_answer(session, answer)
+    if snapshot.get("type") in answer_service.OBJECTIVE_TYPES:
+        if answer.status == "draft":
+            raise ConflictError("请先提交答案再判分")
+        current = answer_service.current_grading(session, answer.id)
+        if current is not None:
+            if current.status == "confirmed":
+                raise AppError(
+                    "已确认的评分不能重新判分，只能人工改分",
+                    code=ErrorCode.GRADING_CONFIRMED,
+                    http_status=409,
+                )
+            raise ConflictError("客观题已有待处理评分，不能重新判分")
+        result = answer_service.grade_rule_answer(session, answer)
+        return success_response(
+            request,
+            {
+                "grading_result_id": result.id,
+                "task_id": None,
+                "purpose": "rule",
+                "status": "confirmed",
+            },
+            status_code=200,
+        )
     task, ai_task, purpose = ai_grading_service.trigger_grading(
         session, answer, force=data.force
     )

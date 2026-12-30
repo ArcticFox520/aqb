@@ -927,3 +927,10 @@
 - `POST /grading/{id}/regrade` 只接受当前 `pending_confirmation`/`rejected` 结果；旧当前结果非当前后保留（待确认转 `superseded`，已驳回保留 `rejected`）。`confirmed` 结果只能改分，不能重判或驳回。
 - 图片识别：`POST /answers/{id}/recognize` 的 `auto` 优先本地 OCR；只有 OCR 不可用且 `image_recognition` 模型 `vision.supported=true` 才走视觉 AI。OCR 不创建 `AiTask`，视觉识别创建 `image_recognition` AI 任务；识别结果不覆盖已确认的 `answer_text`，任务失败保留旧文本。
 - 阶段四浏览器验证使用本地假 OpenAI-compatible 服务验证协议和工作流；真实外部模型仍需按正式配置复核。前端在本地 KaTeX 资源未加载时显示安全 LaTeX 源文本（不伪造公式）。
+- 独立审查后的补充实现（2026-12-31）：
+  - `POST /grading/{id}/regrade` 与 `POST /answers/{id}/grade`（`force=true` 对当前 `pending_confirmation`）在创建新任务时立即将旧当前行置为非当前（待确认转 `superseded`），并拒绝同一答案已有 pending/running 判分任务时再建任务；后台判分只接受最新判分任务，绝不覆盖当前 `confirmed` 结果。
+  - `confirm`/`adjust`/`reject` 均要求目标是当前结果（`is_current=1`），历史/非当前结果返回 409；`GET /grades` 列表项增加 `is_current`，前端对历史结果隐藏操作。
+  - 已结束会话的 `summary` 按当前最新作答与当前评分实时重算（包括提交后尚无评分结果/判分失败的待确认数）；确认、改分、驳回、重判和后台判分后刷新缓存。
+  - OCR、视觉识别、AI 图片判分优先使用用户处理后的 `processed` 图片，缺失时回退原图；识别进行中拒绝第二个识别任务，后台识别只写当前识别任务结果。
+  - 客观题图片作答在提交/规则判分前必须提供结构化 `answer_json`；`POST /answers/{id}/grade` 对无当前评分的客观题同步执行规则判分（200），AI 规则/用途仍只用于主观题或图片主观题。
+  - 前端答题页对已提交但无当前评分/判分失败的答案提供“触发 AI 判分”，调用 `POST /answers/{id}/grade` 并显示绑定/错误提示；未绑定的答案不再指向无结果的阅卷队列。

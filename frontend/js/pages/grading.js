@@ -274,7 +274,9 @@ export async function renderGrading(container, _params, route) {
   }
 
   function pendingItems() {
-    return items.filter((item) => item.status === "pending_confirmation");
+    return items.filter(
+      (item) => item.status === "pending_confirmation" && item.is_current !== false,
+    );
   }
 
   function toggleItem(item, checked) {
@@ -297,7 +299,8 @@ export async function renderGrading(container, _params, route) {
 
   function renderItem(item) {
     const statusEntry = STATUS_LABELS[item.status] || [item.status, "idle"];
-    const pending = item.status === "pending_confirmation";
+    const current = item.is_current !== false;
+    const pending = item.status === "pending_confirmation" && current;
     const question = item.question || {};
     const score =
       item.status === "confirmed"
@@ -331,6 +334,7 @@ export async function renderGrading(container, _params, route) {
       ]),
       el("div", { class: "record-side grading-record-side" }, [
         statusChip(statusEntry[0], statusEntry[1]),
+        current ? null : statusChip("历史", "idle"),
         el("strong", { class: "grading-score", text: score }),
         el("a", {
           class: "button button-ghost button-sm",

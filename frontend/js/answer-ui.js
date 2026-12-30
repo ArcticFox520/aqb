@@ -3,6 +3,12 @@ import { statusChip } from "./document-ui.js";
 
 const CHOICE_TYPES = new Set(["single_choice", "multiple_choice", "true_false"]);
 const TEXT_TYPES = new Set(["short_answer", "calculation", "comprehensive"]);
+const OBJECTIVE_TYPES = new Set([
+  "single_choice",
+  "multiple_choice",
+  "true_false",
+  "fill_blank",
+]);
 
 function appendMath(target, text) {
   const source = String(text ?? "");
@@ -84,7 +90,11 @@ export function createAnswerState(question) {
 
 export function hasAnswer(question, state) {
   const type = question.type;
-  if (state.answer_mode !== "text" && state.attachments.length) {
+  if (
+    !OBJECTIVE_TYPES.has(type) &&
+    state.answer_mode !== "text" &&
+    state.attachments.length
+  ) {
     return true;
   }
   if (type === "single_choice") {
@@ -276,23 +286,13 @@ function renderGradingSummary(grading, answerStatus) {
     if (answerStatus === "submitted") {
       return el("div", { class: "answer-result-status" }, [
         statusChip("待确认", "warn"),
-        "已提交，评分结果尚未生成；确认前不计入正式成绩。",
-        el(
-          "a",
-          { class: "button button-primary", href: "/grading", "data-link": "" },
-          ["前往阅卷确认"],
-        ),
+        "已提交，尚无评分结果；请在答题页重新触发 AI 判分。",
       ]);
     }
     if (answerStatus === "grading_failed") {
       return el("div", { class: "answer-result-status is-pending" }, [
         statusChip("判分失败", "warn"),
-        "AI 判分未成功，未生成评分结果；可前往阅卷页面重新判分。",
-        el(
-          "a",
-          { class: "button button-primary", href: "/grading", "data-link": "" },
-          ["前往阅卷确认"],
-        ),
+        "AI 判分未成功，未生成评分结果；可在答题页重新触发判分。",
       ]);
     }
     return null;

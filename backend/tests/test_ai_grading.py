@@ -207,10 +207,19 @@ def test_image_ai_grading_uses_image_purpose_and_vision_payload(
     image = Image.new("RGB", (100, 60), "white")
     path = tmp_path / "graded.png"
     image.save(path, format="PNG")
-    assert client.post(
+    uploaded = client.post(
         f"/api/v1/answers/{answer_id}/attachments",
         files=[("files", ("graded.png", path.read_bytes(), "image/png"))],
-    ).status_code == 201
+    )
+    assert uploaded.status_code == 201
+    attachment_id = uploaded.json()["data"][0]["id"]
+    processed = client.put(
+        f"/api/v1/answers/{answer_id}/attachments/{attachment_id}",
+        json={"rotation_degrees": 90, "compress": {"max_side": 80, "quality": 70}},
+    )
+    assert processed.status_code == 200, processed.text
+    processed_relative = processed.json()["data"]["processed_relative_path"]
+    assert processed_relative
     calls = []
 
     def responder(body):
@@ -232,7 +241,12 @@ def test_image_ai_grading_uses_image_purpose_and_vision_payload(
     assert ai_task.task_type == "image_grading"
     content = calls[0]["messages"][0]["content"]
     assert isinstance(content, list)
-    assert any(part.get("type") == "image_url" for part in content)
+    image_part = next(part for part in content if part.get("type") == "image_url")
+    assert image_part["image_url"]["url"].startswith("data:image/png;base64,")
+    import base64
+
+    sent = base64.b64decode(image_part["image_url"]["url"].split(",", 1)[1])
+    assert sent == (settings.answers_dir / processed_relative).read_bytes()
 
 
 def test_grade_without_binding_returns_40905_and_confirmed_cannot_regrade(

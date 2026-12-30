@@ -55,6 +55,24 @@ def _snapshot_for(session: Session, version_id: str) -> dict[str, Any]:
     return _loads(version.snapshot_json) or {}
 
 
+def snapshot_for_answer(session: Session, answer: AnswerRecord) -> dict[str, Any]:
+    return _snapshot_for(session, answer.question_version_id)
+
+
+def current_grading(session: Session, answer_id: str) -> GradingResult | None:
+    return _current_grading(session, answer_id)
+
+
+def reference_score(session: Session, answer: AnswerRecord) -> float:
+    practice_session = session.get(PracticeSession, answer.session_id)
+    if practice_session is not None:
+        match = _ref_for_question(practice_session, answer.question_id)
+        if match is not None and match[1].get("score") is not None:
+            return float(match[1]["score"])
+    snapshot = snapshot_for_answer(session, answer)
+    return float(snapshot.get("default_score") or 1.0)
+
+
 def _validate_save(
     snapshot: dict[str, Any],
     *,
@@ -300,6 +318,31 @@ def _rule_grade(
     return grading
 
 
+def grade_rule_answer(
+    session: Session,
+    answer: AnswerRecord,
+    *,
+    max_score: float | None = None,
+) -> GradingResult:
+    snapshot = snapshot_for_answer(session, answer)
+    if snapshot.get("type") not in OBJECTIVE_TYPES:
+        raise BusinessValidationError("只有客观题可以规则判分")
+    if _loads(answer.answer_json) is None:
+        raise BusinessValidationError("客观题需要填写结构化答案")
+    if answer.status == "draft":
+        raise ConflictError("请先提交答案再判分")
+    if _current_grading(session, answer.id) is not None:
+        raise ConflictError("该作答已有当前评分")
+    result = _rule_grade(
+        session,
+        answer,
+        snapshot,
+        float(max_score if max_score is not None else reference_score(session, answer)),
+    )
+    session.commit()
+    return result
+
+
 def submit_answers(
     session: Session,
     practice_session: PracticeSession,
@@ -326,6 +369,15 @@ def submit_answers(
             answer = _latest_answer(session, practice_session.id, ref.get("question_id"))
             if answer is not None and answer.status == "draft":
                 targets.append((index, ref, answer))
+    for _index, _ref, answer in targets:
+        snapshot = _snapshot_for(session, answer.question_version_id)
+        if (
+            snapshot.get("type") in OBJECTIVE_TYPES
+            and _loads(answer.answer_json) is None
+        ):
+            raise BusinessValidationError(
+                "客观题图片作答需要填写结构化答案后再提交"
+            )
     results = []
     now = now_ms()
     for index, ref, answer in targets:

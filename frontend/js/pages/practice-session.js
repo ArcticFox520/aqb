@@ -274,6 +274,29 @@ export async function renderPracticeSession(container, params, route) {
     if (navigator) {
       navigator.replaceChildren(buildNavigator());
     }
+    const question = currentQuestion();
+    const state = question ? answers.get(question.question_id) : null;
+    const submitted = Boolean(
+      question?.user?.status && question.user.status !== "draft",
+    );
+    const submitButton = container.querySelector("#practice-submit-button");
+    if (submitButton) {
+      submitButton.disabled =
+        actionBusy ||
+        session.status !== "in_progress" ||
+        !question ||
+        !state ||
+        !hasAnswer(question, state) ||
+        submitted;
+    }
+    const saveButton = container.querySelector("#practice-save-button");
+    if (saveButton) {
+      saveButton.disabled =
+        actionBusy ||
+        session.status !== "in_progress" ||
+        !shouldSave() ||
+        submitted;
+    }
     setSaveIndicator();
     refreshTimer();
   }
@@ -555,6 +578,53 @@ export async function renderPracticeSession(container, params, route) {
     }
   }
 
+  async function triggerGrade(question) {
+    const answerId = question?.user?.answer_record_id;
+    if (!answerId || actionBusy) {
+      return;
+    }
+    actionBusy = true;
+    try {
+      await apiPost(`/answers/${answerId}/grade`, {});
+      feedback = "判分任务已创建；完成后前往阅卷确认。";
+      await refreshSession();
+    } catch (error) {
+      feedback = `重新判分失败：${describeError(error)}`;
+    } finally {
+      actionBusy = false;
+      if (active) {
+        render();
+      }
+    }
+  }
+
+  function renderGradeTrigger(question) {
+    const recordId = question?.user?.answer_record_id;
+    if (!recordId || question?.reveal?.grading) {
+      return null;
+    }
+    const status = question.user?.status;
+    if (!["submitted", "grading_failed"].includes(status)) {
+      return null;
+    }
+    return el("div", { class: "answer-tools" }, [
+      el("button", {
+        class: "button button-primary",
+        type: "button",
+        disabled: actionBusy,
+        on: { click: () => triggerGrade(question) },
+        text: status === "grading_failed" ? "重新触发 AI 判分" : "触发 AI 判分",
+      }),
+      el("span", {
+        class: "small-print",
+      }, [
+        "需要已绑定对应 AI 用途模型；未绑定时请先前往 ",
+        el("a", { class: "link-action", href: "/ai", "data-link": "" }, ["AI 模型配置"]),
+        "。",
+      ]),
+    ]);
+  }
+
   function renderImageEntry(question) {
     const recordId = question.user?.answer_record_id;
     if (recordId) {
@@ -609,6 +679,7 @@ export async function renderPracticeSession(container, params, route) {
           disabled: !editable,
           onChange: () => {
             scheduleSave();
+            refreshChrome();
           },
         }),
       );
@@ -629,6 +700,10 @@ export async function renderPracticeSession(container, params, route) {
     }
     if (question.reveal) {
       card.append(renderQuestionResult(question, question.reveal, question.user?.status));
+    }
+    const gradeTrigger = renderGradeTrigger(question);
+    if (gradeTrigger) {
+      card.append(gradeTrigger);
     }
     if (submitted) {
       card.append(
@@ -680,6 +755,11 @@ export async function renderPracticeSession(container, params, route) {
         text: "结束练习",
       }),
     );
+    const current = currentQuestion();
+    const currentAnswer = current ? answers.get(current.question_id) : null;
+    const currentHasAnswer = Boolean(
+      current && currentAnswer && hasAnswer(current, currentAnswer),
+    );
     return el("div", { class: "session-page" }, [
       feedback ? notice("练习提示", feedback) : null,
       el("div", { class: "session-topline" }, [
@@ -692,6 +772,7 @@ export async function renderPracticeSession(container, params, route) {
           renderQuestionCard(),
           el("div", { class: "session-actions" }, [
             el("button", {
+              id: "practice-save-button",
               class: "button button-ghost",
               type: "button",
               disabled: currentIndex <= 0 || actionBusy,
@@ -721,9 +802,14 @@ export async function renderPracticeSession(container, params, route) {
               text: "保存",
             }),
             el("button", {
+              id: "practice-submit-button",
               class: "button button-primary",
               type: "button",
-              disabled: actionBusy || session.status !== "in_progress" || Boolean(currentQuestion()?.user?.status && currentQuestion().user.status !== "draft"),
+              disabled:
+                !currentHasAnswer ||
+                actionBusy ||
+                session.status !== "in_progress" ||
+                Boolean(currentQuestion()?.user?.status && currentQuestion().user.status !== "draft"),
               on: { click: submitCurrent },
               text: "提交本题",
             }),
@@ -835,6 +921,7 @@ export async function renderPracticeSession(container, params, route) {
                 ])
               : null,
             renderQuestionResult(question, question.reveal, question.user?.status),
+            renderGradeTrigger(question),
           ]),
         ),
       ]),

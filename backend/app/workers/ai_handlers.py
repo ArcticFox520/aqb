@@ -31,9 +31,10 @@ from app.models import (
     DocumentPage,
     GradingResult,
     KnowledgePoint,
+    PracticeSession,
     QuestionVersion,
 )
-from app.services import question_service
+from app.services import practice_service, question_service
 from app.services.ai_task_service import (
     begin_ai_task,
     finish_ai_task,
@@ -799,8 +800,19 @@ def handle_question_generation(ctx: TaskContext, settings: Settings) -> TaskResu
 
 
 def _image_data_url(settings: Settings, attachment: AnswerAttachment) -> str:
-    path = (settings.answers_dir / attachment.original_relative_path).resolve()
-    if not path.is_relative_to(settings.answers_dir.resolve()) or not path.is_file():
+    base = settings.answers_dir.resolve()
+    path = None
+    for relative in (
+        attachment.processed_relative_path,
+        attachment.original_relative_path,
+    ):
+        if not relative:
+            continue
+        candidate = (base / relative).resolve()
+        if candidate.is_relative_to(base) and candidate.is_file():
+            path = candidate
+            break
+    if path is None:
         raise PermanentTaskError("答案图片不存在")
     data = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:{attachment.mime_type};base64,{data}"
@@ -898,6 +910,18 @@ def _handle_ai_grading(
         answer = session.get(AnswerRecord, answer_id)
         if answer is None:
             raise PermanentTaskError("作答记录不存在")
+        latest_task = session.scalar(
+            select(AiTask)
+            .where(
+                AiTask.related_entity_type == "answer_record",
+                AiTask.related_entity_id == answer.id,
+                AiTask.task_type.in_(["text_grading", "image_grading"]),
+            )
+            .order_by(AiTask.created_at.desc(), AiTask.id.desc())
+            .limit(1)
+        )
+        if latest_task is not None and latest_task.id != ai_task_id:
+            raise PermanentTaskError("判分任务已被更新的任务取代")
         old = session.scalar(
             select(GradingResult).where(
                 GradingResult.answer_record_id == answer.id,
@@ -905,6 +929,8 @@ def _handle_ai_grading(
             )
         )
         if old is not None:
+            if old.status == "confirmed":
+                raise PermanentTaskError("已确认的评分不能被后台判分覆盖")
             old.is_current = 0
             if old.status == "pending_confirmation":
                 old.status = "superseded"
@@ -949,6 +975,13 @@ def _handle_ai_grading(
         answer.status = "graded"
         answer.graded_at = now
         answer.updated_at = now
+        session.flush()
+        practice_session = session.get(PracticeSession, answer.session_id)
+        if practice_session is not None and practice_session.status == "finished":
+            practice_session.summary_json = json.dumps(
+                practice_service._summary(session, practice_session),
+                ensure_ascii=False,
+            )
         session.commit()
     summary = {
         "answer_id": answer_id,
@@ -962,12 +995,26 @@ def _handle_ai_grading(
     return TaskResult(status="succeeded", result=summary, progress=100)
 
 
-def _mark_grading_failed(ctx: TaskContext, answer_id: str | None) -> None:
+def _mark_grading_failed(
+    ctx: TaskContext, answer_id: str | None, ai_task_id: str
+) -> None:
     if not answer_id:
         return
     with ctx.session_factory() as session:
         answer = session.get(AnswerRecord, answer_id)
         if answer is None:
+            return
+        latest_task = session.scalar(
+            select(AiTask)
+            .where(
+                AiTask.related_entity_type == "answer_record",
+                AiTask.related_entity_id == answer.id,
+                AiTask.task_type.in_(["text_grading", "image_grading"]),
+            )
+            .order_by(AiTask.created_at.desc(), AiTask.id.desc())
+            .limit(1)
+        )
+        if latest_task is not None and latest_task.id != ai_task_id:
             return
         current = session.scalar(
             select(GradingResult).where(
@@ -997,7 +1044,7 @@ def handle_ai_grading(ctx: TaskContext, settings: Settings) -> TaskResult:
         )
         raise
     except PermanentTaskError as exc:
-        _mark_grading_failed(ctx, ctx.payload.get("answer_id"))
+        _mark_grading_failed(ctx, ctx.payload.get("answer_id"), ai_task_id)
         finish_ai_task(
             ctx,
             ai_task_id,
@@ -1008,7 +1055,7 @@ def handle_ai_grading(ctx: TaskContext, settings: Settings) -> TaskResult:
         raise
     except Exception as exc:
         logger.exception("AI grading failed")
-        _mark_grading_failed(ctx, ctx.payload.get("answer_id"))
+        _mark_grading_failed(ctx, ctx.payload.get("answer_id"), ai_task_id)
         message = str(exc) or exc.__class__.__name__
         finish_ai_task(
             ctx,

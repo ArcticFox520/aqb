@@ -313,6 +313,25 @@ export async function renderAnswerImages(container, params, route) {
     }
   }
 
+  async function triggerGrade() {
+    if (busy || !detail) {
+      return;
+    }
+    busy = true;
+    try {
+      await apiPost(`/answers/${detail.answer.id}/grade`, {});
+      feedback = "判分任务已创建；完成后前往阅卷确认。";
+      await loadDetail({ preserveDraft: true });
+    } catch (error) {
+      feedback = `触发判分失败：${describeError(error)}`;
+    } finally {
+      busy = false;
+      if (active) {
+        render();
+      }
+    }
+  }
+
   async function upload(files) {
     if (busy || !files.length || !isDraft()) {
       return;
@@ -878,6 +897,24 @@ export async function renderAnswerImages(container, params, route) {
       ]),
       el("p", { class: "answer-question-stem", text: question.stem || "（无题干）" }),
       existingGrading(answer),
+      !detail.current_grading && answer.status !== "draft"
+        ? el("div", { class: "answer-tools" }, [
+            el("button", {
+              class: "button button-primary",
+              type: "button",
+              disabled: busy,
+              on: { click: triggerGrade },
+              text: "触发 AI 判分",
+            }),
+            el("span", {
+              class: "small-print",
+            }, [
+              "需要已绑定对应 AI 用途模型；未绑定时请先前往 ",
+              el("a", { class: "link-action", href: "/ai", "data-link": "" }, ["AI 模型配置"]),
+              "。",
+            ]),
+          ])
+        : null,
     ]);
   }
 

@@ -411,7 +411,11 @@ def serialize_session(
     session: Session, practice_session: PracticeSession, *, detail: bool = True
 ) -> dict[str, Any]:
     config = _loads(practice_session.config_json) or {}
-    summary = _loads(practice_session.summary_json)
+    summary = (
+        _summary(session, practice_session)
+        if practice_session.status == "finished"
+        else _loads(practice_session.summary_json)
+    )
     data: dict[str, Any] = {
         "id": practice_session.id,
         "session_type": practice_session.session_type,
@@ -590,16 +594,37 @@ def _summary(session: Session, practice_session: PracticeSession) -> dict[str, A
         if answer_ids
         else []
     )
+    grade_by_answer = {grade.answer_record_id: grade for grade in grades}
     confirmed = [grade for grade in grades if grade.status == "confirmed"]
-    pending = [grade for grade in grades if grade.status == "pending_confirmation"]
+    pending_count = 0
+    for answer in answers:
+        if answer.status == "draft":
+            continue
+        grade = grade_by_answer.get(answer.id)
+        if grade is not None:
+            if grade.status == "pending_confirmation":
+                pending_count += 1
+        elif answer.status in {"submitted", "graded", "grading_failed"}:
+            pending_count += 1
     return {
         "question_count": practice_session.question_count,
         "answered": len([answer for answer in answers if answer.status != "draft"]),
         "confirmed": len(confirmed),
-        "pending_confirmation": len(pending),
+        "pending_confirmation": pending_count,
         "score": round(sum((grade.final_score or 0) for grade in confirmed), 6),
         "max_score": round(sum(grade.max_score for grade in confirmed), 6),
     }
+
+
+def refresh_finished_summary(session: Session, session_id: str) -> None:
+    practice_session = session.get(PracticeSession, session_id)
+    if practice_session is None or practice_session.status != "finished":
+        return
+    practice_session.summary_json = json.dumps(
+        _summary(session, practice_session), ensure_ascii=False
+    )
+    practice_session.updated_at = now_ms()
+    session.commit()
 
 
 def finish_session(

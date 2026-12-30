@@ -7,9 +7,21 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError, ConflictError, ErrorCode
-from app.models import AnswerAttachment, AnswerRecord, GradingResult
-from app.services import ai_service
+from app.core.errors import (
+    AppError,
+    BusinessValidationError,
+    ConflictError,
+    ErrorCode,
+)
+from app.db.base import now_ms
+from app.models import (
+    AiTask,
+    AnswerAttachment,
+    AnswerRecord,
+    GradingResult,
+    QuestionVersion,
+)
+from app.services import ai_service, practice_service
 from app.services.ai_task_service import create_ai_task
 
 
@@ -30,6 +42,33 @@ def _current_grading(session: Session, answer_id: str) -> GradingResult | None:
     )
 
 
+def _loads(raw: str | None) -> Any:
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _snapshot(session: Session, answer: AnswerRecord) -> dict[str, Any]:
+    version = session.get(QuestionVersion, answer.question_version_id)
+    if version is None:
+        raise ConflictError("作答对应的题目版本不存在")
+    return _loads(version.snapshot_json) or {}
+
+
+def _active_grading_task(session: Session, answer_id: str) -> AiTask | None:
+    return session.scalar(
+        select(AiTask).where(
+            AiTask.related_entity_type == "answer_record",
+            AiTask.related_entity_id == answer_id,
+            AiTask.task_type.in_(["text_grading", "image_grading"]),
+            AiTask.status.in_(["pending", "running"]),
+        ).limit(1)
+    )
+
+
 def trigger_grading(
     session: Session,
     answer: AnswerRecord,
@@ -38,6 +77,19 @@ def trigger_grading(
 ) -> tuple[Any, Any, str]:
     if answer.status == "draft":
         raise ConflictError("请先提交答案再判分")
+    snapshot = _snapshot(session, answer)
+    question_type = snapshot.get("type")
+    if question_type in {
+        "single_choice",
+        "multiple_choice",
+        "true_false",
+        "fill_blank",
+    }:
+        if _loads(answer.answer_json) is None:
+            raise BusinessValidationError("客观题图片作答需要填写结构化答案后再提交")
+        raise BusinessValidationError("客观题使用规则判分，不创建 AI 判分任务")
+    if _active_grading_task(session, answer.id) is not None:
+        raise ConflictError("该作答已有判分任务正在进行")
     current = _current_grading(session, answer.id)
     if current is not None:
         if current.status == "confirmed":
@@ -68,6 +120,16 @@ def trigger_grading(
                 http_status=409,
                 data={"purpose": purpose, "capability": "vision"},
             )
+    if current is not None:
+        now = now_ms()
+        current.is_current = 0
+        if current.status == "pending_confirmation":
+            current.status = "superseded"
+        current.updated_at = now
+        answer.status = "submitted"
+        answer.graded_at = None
+        answer.updated_at = now
+        session.flush()
     payload = {
         "answer_id": answer.id,
         "question_id": answer.question_id,
@@ -83,4 +145,5 @@ def trigger_grading(
         related_entity_id=answer.id,
         max_attempts=1,
     )
+    practice_service.refresh_finished_summary(session, answer.session_id)
     return background, ai_task, purpose

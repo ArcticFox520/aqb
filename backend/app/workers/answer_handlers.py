@@ -31,11 +31,17 @@ from app.workers.registry import HandlerRegistry
 
 
 def _mark_failed(
-    session_factory, answer_id: str, attachment_ids: list[str], error: str
+    session_factory,
+    answer_id: str,
+    attachment_ids: list[str],
+    error: str,
+    task_id: str,
 ) -> None:
     with session_factory() as session:
         answer = session.get(AnswerRecord, answer_id)
         if answer is not None:
+            if answer.recognition_task_id != task_id:
+                return
             answer.recognition_status = "failed"
             answer.updated_at = now_ms()
             for attachment in session.scalars(
@@ -75,10 +81,16 @@ def _load_answer(
 
 def _image_path(settings: Settings, attachment: AnswerAttachment):
     base = settings.answers_dir.resolve()
-    path = (base / attachment.original_relative_path).resolve()
-    if not path.is_relative_to(base) or not path.is_file():
-        raise PermanentTaskError("答案图片文件不存在")
-    return path
+    for relative in (
+        attachment.processed_relative_path,
+        attachment.original_relative_path,
+    ):
+        if not relative:
+            continue
+        path = (base / relative).resolve()
+        if path.is_relative_to(base) and path.is_file():
+            return path
+    raise PermanentTaskError("答案图片文件不存在")
 
 
 def _apply_results(
@@ -91,6 +103,8 @@ def _apply_results(
     task_id: str,
     confidences: list[float | None] | None = None,
 ) -> str:
+    if answer.recognition_task_id != task_id:
+        raise PermanentTaskError("识别任务已被更新的任务取代")
     now = now_ms()
     confidences = confidences or [None] * len(attachments)
     for attachment, text, confidence in zip(attachments, texts, confidences):
@@ -127,7 +141,11 @@ def _handle_ocr(
         raise
     except Exception as exc:
         _mark_failed(
-            ctx.session_factory, answer_id, attachment_ids, str(exc) or "OCR 识别失败"
+            ctx.session_factory,
+            answer_id,
+            attachment_ids,
+            str(exc) or "OCR 识别失败",
+            ctx.task_id,
         )
         raise PermanentTaskError("OCR 识别失败，已保留旧文本") from exc
     with ctx.session_factory() as session:
@@ -209,12 +227,16 @@ def _handle_vision(
     except TaskCancelled:
         raise
     except (AIClientError, NotFoundError, PermanentTaskError) as exc:
-        _mark_failed(ctx.session_factory, answer_id, attachment_ids, str(exc))
+        _mark_failed(
+            ctx.session_factory, answer_id, attachment_ids, str(exc), ctx.task_id
+        )
         raise PermanentTaskError(
             getattr(exc, "message", None) or str(exc) or "视觉识别失败"
         ) from exc
     except Exception as exc:
-        _mark_failed(ctx.session_factory, answer_id, attachment_ids, str(exc))
+        _mark_failed(
+            ctx.session_factory, answer_id, attachment_ids, str(exc), ctx.task_id
+        )
         raise PermanentTaskError("视觉识别失败，已保留旧文本") from exc
     summary = {"method": "vision", "characters": len(recognized)}
     if not finish_ai_task(
