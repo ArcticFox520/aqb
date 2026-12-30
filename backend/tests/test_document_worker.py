@@ -395,6 +395,46 @@ def test_final_page_write_rejects_lost_attempt_ownership(
     assert pages == []
 
 
+def test_final_page_write_yields_to_cancel_request(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "cancel-race.pdf", ["Cancel must win final page commit."])
+    response = _upload(client, source)
+    document = response.json()["data"]
+    task_id = document["latest_task_id"]
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        task.status = "running"
+        task.worker_id = "worker-a"
+        task.attempt = 1
+        task.cancel_requested = 1
+        session.commit()
+    context = TaskContext(
+        task_id=task_id,
+        payload={"document_id": document["id"]},
+        session_factory=session_factory,
+        worker_id="worker-a",
+        attempt=1,
+    )
+    outcome = ParseOutcome(
+        total_pages=1,
+        pages=[
+            ParsedPage(
+                page_no=1,
+                extraction_method="text",
+                content_text="cancelled page output",
+            )
+        ],
+    )
+    with pytest.raises(TaskCancelled):
+        _persist_parsed_pages(context, settings, outcome, full_parse=True)
+    with session_factory() as session:
+        stored = session.get(Document, document["id"])
+        pages = _pages(session_factory, document["id"])
+    assert stored.status == "queued"
+    assert pages == []
+
+
 def test_page_images_are_scoped_by_task_attempt(
     client, session_factory, settings, tmp_path
 ):

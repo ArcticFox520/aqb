@@ -65,16 +65,19 @@ def _upload_path(settings: Settings, relative_path: str) -> Path | None:
     return path
 
 
-def _owns_task(session: Session, ctx: TaskContext, now: int) -> bool:
-    result = session.execute(
-        update(BackgroundTask)
-        .where(
+def _owns_task(
+    session: Session, ctx: TaskContext, now: int, *, require_no_cancel: bool = False
+) -> bool:
+    conditions = [
             BackgroundTask.id == ctx.task_id,
             BackgroundTask.status == "running",
             BackgroundTask.worker_id == ctx.worker_id,
             BackgroundTask.attempt == ctx.attempt,
-        )
-        .values(updated_at=now)
+    ]
+    if require_no_cancel:
+        conditions.append(BackgroundTask.cancel_requested == 0)
+    result = session.execute(
+        update(BackgroundTask).where(*conditions).values(updated_at=now)
     )
     return result.rowcount == 1
 
@@ -300,7 +303,7 @@ def _persist_parsed_pages(
 ) -> dict[str, Any]:
     now = now_ms()
     with ctx.session_factory() as session:
-        if not _owns_task(session, ctx, now):
+        if not _owns_task(session, ctx, now, require_no_cancel=True):
             session.rollback()
             raise TaskCancelled()
         guard = session.execute(
@@ -531,7 +534,7 @@ def _persist_ocr_pages(
     now = now_ms()
     failed_inputs: list[_OCRPageInput] = []
     with ctx.session_factory() as session:
-        if not _owns_task(session, ctx, now):
+        if not _owns_task(session, ctx, now, require_no_cancel=True):
             session.rollback()
             raise TaskCancelled()
         guard = session.execute(
