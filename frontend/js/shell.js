@@ -9,6 +9,7 @@ const NAV_ITEMS = [
   { href: "/generations", index: "05", label: "审核" },
   { href: "/ai", index: "06", label: "AI 配置" },
   { href: "/practice", index: "07", label: "练习" },
+  { href: "/grading", index: "08", label: "阅卷" },
 ];
 
 function isActivePath(href, pathname) {

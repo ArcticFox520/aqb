@@ -280,3 +280,34 @@ def test_batch_confirm_is_per_item_and_reports_failures(
         rows = session_db.query(GradingResult).order_by(GradingResult.attempt_no).all()
         assert all(row.status == "confirmed" for row in rows)
         assert session_db.query(GradingAdjustment).count() == 0
+
+
+def test_grading_list_filters_question_type(client, session_factory, settings):
+    bank = _bank(client)
+    calculation = client.post(
+        "/api/v1/questions",
+        json={
+            "bank_id": bank["id"],
+            "type": "calculation",
+            "stem": "计算题目",
+            "reference_answer": "参考答案",
+            "default_score": 5,
+        },
+    ).json()["data"]
+    subjective = _question(client, bank["id"], "主观题目")
+    with FakeOpenAI(lambda body: json_content(_grading_payload(score=3))) as fake:
+        _configure(client, fake)
+        _make_pending(
+            client,
+            session_factory,
+            settings,
+            bank,
+            [calculation, subjective],
+        )
+    listing = client.get(
+        "/api/v1/grades", params={"question_type": "calculation"}
+    )
+    assert listing.status_code == 200
+    data = listing.json()["data"]
+    assert data["total"] == 1
+    assert data["items"][0]["question"]["type"] == "calculation"

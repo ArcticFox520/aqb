@@ -73,6 +73,14 @@ export async function apiUpload(path, formData) {
   });
 }
 
+export function uploadAnswerImages(answerId, files) {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file, file.name);
+  }
+  return apiUpload(`/answers/${answerId}/attachments`, form);
+}
+
 export function uploadDocument(file, options = {}, onProgress = () => {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

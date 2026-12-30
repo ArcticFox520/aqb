@@ -13,6 +13,7 @@ from app.models import (
     AnswerRecord,
     GradingAdjustment,
     GradingResult,
+    Question,
     QuestionVersion,
 )
 from app.services import attachment_service
@@ -123,6 +124,7 @@ def list_gradings(
     answer_record_id: str | None = None,
     status: str | None = None,
     method: str | None = None,
+    question_type: str | None = None,
     created_from: int | None = None,
     created_to: int | None = None,
     page: int = 1,
@@ -143,6 +145,12 @@ def list_gradings(
         conditions.append(GradingResult.status == status)
     if method:
         conditions.append(GradingResult.method == method)
+    if question_type:
+        conditions.append(
+            GradingResult.question_id.in_(
+                select(Question.id).where(Question.type == question_type)
+            )
+        )
     if created_from is not None:
         conditions.append(GradingResult.created_at >= created_from)
     if created_to is not None:
