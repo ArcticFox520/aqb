@@ -3,7 +3,7 @@
 **项目：** AI 智能题库系统（局域网部署）
 **文档版本：** V1.0（用户已确认按推荐方案执行）
 **依据：** `AGENT.md` 全部章节；当前工作区 `D:\FOX\VScode\题库`。
-**状态：** 阶段一已实施，结果见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)。本文档其余部分保留为初始设计与六阶段计划。
+**状态：** 阶段一已合并到 `main`，阶段二已实施并等待验收；报告见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)、[`docs/phase-reports/phase-2.md`](phase-reports/phase-2.md)。本文档其余部分保留为初始设计与六阶段计划。
 
 ---
 
@@ -16,10 +16,10 @@
 | Git 仓库 | 无（阶段一初始化） |
 | Python | 3.14.11（当前仅此版本；pip 可用） |
 | Node.js / npm | 未安装（前端不依赖构建工具，无需 Node） |
-| Tesseract OCR | 未安装（需要在阶段二前安装/部署，见可行性文档） |
+| Tesseract OCR | 阶段二通过 `tesserocr` wheel（内置 Tesseract 5.5.4）与 `docfgp-languages` 提供；系统 CLI 可选 |
 | 已装关键 Python 包 | 仅检测到 `pymupdf`；项目依赖尚未安装 |
 
-**结论：** 项目为空，可以从头开发；环境存在两个明确前置项（Python 依赖安装、Tesseract OCR 安装）。
+**结论：** 项目为空，可以从头开发；阶段二起 OCR 依赖由 Python 包提供，不再需要系统 Tesseract 安装。
 
 ---
 
@@ -193,6 +193,8 @@ data/
 6. 资料 API 与前端：资料管理页、解析详情页、上传/进度/预览、重新解析。
 7. 测试：用库生成真实可解析的 PDF（文本/扫描）、DOCX、PPTX、XLSX、图片样本；损坏文件、加密 PDF、超大、类型不符；部分失败；任务重试/取消；OCR 存在/缺失两种环境。
 8. 文档与阶段报告。
+
+**阶段二详细 TDD 计划：** [`docs/superpowers/plans/2026-12-30-phase2-documents.md`](superpowers/plans/2026-12-30-phase2-documents.md)。
 
 **验收：** 上传真实资料后可看到正确解析内容与任务状态；部分失败与重试可用；OCR 安装说明明确。
 

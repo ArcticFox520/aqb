@@ -97,14 +97,14 @@
 - 服务默认绑定自动探测的局域网 IPv4（可由 `--host` / `AQB_HOST` 指定）；`0.0.0.0` 需显式配置。
 - 客户端 IP 必须命中 `security.allowed_cidrs`，否则 403（loopback 始终允许，便于本机调试）。
 - 浏览器写请求：若存在 `Origin` 头，必须同源或命中 `security.cors_origins`，否则 403；JSON 写请求要求 `Content-Type: application/json`，上传要求 multipart。
-- 限流按客户端 IP（`security.rate_limit`）；超限 429。
+- 限流按客户端 IP（`security.rate_limit`）；超限 429。静态资源与资料页面图（`GET .../pages/{page_no}/image`）不计入 API 限流额度。
 - 上传：扩展名白名单 + 魔数/解析校验；文件名不参与存储路径；路径拼接必须做解析后目录约束，防路径穿越。
 - `data/database`、`data/uploads`、`data/backups`、`data/keys` 不通过静态文件服务公开，只经 API 受控读取。
 - API Key 永不返回；错误信息和日志不得包含明文密钥。
 
 ### 0.8 已确认/待确认口径
 
-本 API 文档采用以下口径，需用户确认：
+本 API 文档采用以下口径（已确认）：
 
 1. **客观题规则判分自动确认**（D-GRADE-01）：`method='rule'` 的结果创建即 `confirmed`、`final_score=raw_score`；AI 判分结果必须 `pending_confirmation` → 用户 `confirm` 或 `adjust` 后才计入正式成绩。
 2. **统计中的「正确」**：客观题 `final_score >= max_score` 为正确；主观题 `final_score / max_score >= stats.subjective_correct_ratio`（默认 0.6）为正确。正确率 = 正确数 / 已确认作答题数；得分率 = 已确认得分合计 / 已确认满分合计。**二者分开展示，不混用。**
@@ -369,9 +369,17 @@
 ```
 
 - 202：`{task_id}`。`auto_parse=true` 上传时自动入队。
-- 文档已 `parsing` 且 `force=false` → 409；损坏/加密/超大在任务日志与 `documents.status='failed'` 中给出明确原因。加密 PDF 直接说明需要无密码文件（不提供解密能力）。
+- 文档已有进行中的解析/OCR 任务且 `force=false` → 409；`force=true` 会取消旧任务后入队。损坏/加密/超大在任务日志与 `documents.status='failed'` 中给出明确原因。加密 PDF 直接说明需要无密码文件（不提供解密能力）。
 - 解析规则：PDF 优先提取文本层，文本层为空/极少（阈值可配）才 OCR；扫描页渲染为页面图并 OCR；支持部分页失败（`partially_parsed`）；每页状态持久化，不因单页失败丢失整篇任务状态。DOCX 按分页符切逻辑页（无分页符为 1 页），PPTX 幻灯片、XLSX 工作表、图片各为一页。
-- OCR 依赖本机 Tesseract；未安装时 `/system/health` 报 OCR 不可用，OCR 任务明确失败并提示安装与语言包，不使用假数据。
+- OCR 默认使用 `tesserocr` wheel 内置的 Tesseract 库和 `docfgp-languages` 的 `chi_sim`/`eng` 数据；也可通过 `ocr.tesseract_cmd`/`AQB_TESSERACT_CMD` 指向外部 Tesseract CLI。引擎或语言包缺失时 `/system/health` 报 OCR 不可用，OCR 任务明确失败并提示安装与语言包，不使用假数据。
+
+`POST /documents/{id}/ocr` 请求：
+
+```json
+{"pages": [1, 2], "ocr_languages": "chi_sim+eng"}
+```
+
+- 202：`{task_id}`；未传 `pages` 时对已有页面图全部重新 OCR。没有可 OCR 的页面图片、或已有进行中的任务 → 409。
 
 ---
 
@@ -891,11 +899,11 @@
 
 ---
 
-## 12. 待确认事项
+## 12. 已确认事项
 
-| 编号 | 事项 | 建议 |
+| 编号 | 事项 | 确认结果 |
 |---|---|---|
-| D-GRADE-01 | 客观题规则判分自动确认（仅 AI 结果需确认） | 建议采用 |
-| D-STAT-01 | 统计「正确」口径：客观题满分正确；主观题得分率 ≥ 0.6 正确（可调）；同时单独展示得分率 | 建议采用 |
-| D-API-01 | 新增的扩展接口与后台任务接口 | 建议采用 |
-| D-API-02 | 恢复为同步管理操作并进入维护模式（非后台任务） | 建议采用 |
+| D-GRADE-01 | 客观题规则判分自动确认（仅 AI 结果需确认） | 已采用 |
+| D-STAT-01 | 统计「正确」口径：客观题满分正确；主观题得分率 ≥ 0.6 正确（可调）；同时单独展示得分率 | 已采用 |
+| D-API-01 | 新增的扩展接口与后台任务接口 | 已采用 |
+| D-API-02 | 恢复为同步管理操作并进入维护模式（非后台任务） | 已采用 |

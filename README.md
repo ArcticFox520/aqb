@@ -4,8 +4,9 @@
 
 ## 当前进度
 
-- **阶段一（项目初始化与基础架构）已实现**，等待验收；报告见 [`docs/phase-reports/phase-1.md`](docs/phase-reports/phase-1.md)。
-- 阶段二起（资料上传解析、AI 生成、练习与阅卷、考试统计、备份）尚未开始。
+- **阶段一（项目初始化与基础架构）已完成并合并到 `main`**；报告见 [`docs/phase-reports/phase-1.md`](docs/phase-reports/phase-1.md)。
+- **阶段二（资料管理与文档解析）已实现，等待验收**；当前开发分支为 `phase-2-documents`，报告见 [`docs/phase-reports/phase-2.md`](docs/phase-reports/phase-2.md)。
+- 阶段三起（AI 生成、练习与阅卷、考试统计、备份）尚未开始。
 - 需求依据：`AGENT.md`（与本项目配套的需求冻结文档）。
 - 设计文档：[实施计划](docs/00-implementation-plan.md)、[数据库 Schema](docs/01-database-schema.md)、[API Schema](docs/02-api-schema.md)、[前端页面与组件](docs/03-frontend-pages-components.md)、[可行性与冲突分析](docs/04-feasibility-conflicts.md)。
 
@@ -13,7 +14,7 @@
 
 - Python 3.14（当前验证版本 3.14.11）。
 - Windows 或 Linux；启动脚本提供 PowerShell 与批处理两种。
-- **Tesseract OCR 5.x + 语言数据 `chi_sim`、`eng`**：阶段二起用于扫描 PDF 与图片识别。当前环境尚未安装，阶段二开始前必须安装；可通过 `AQB_TESSERACT_CMD` 或系统设置 `ocr.tesseract_cmd` 指定路径。
+- **OCR 引擎与语言数据**：默认安装 `tesserocr` 与 `docfgp-languages` 后即可使用内置 Tesseract 5.x 库和 `chi_sim`/`eng` 数据，无需单独安装系统 Tesseract。若部署机已有系统 Tesseract CLI（需包含 `chi_sim`、`eng` 语言包），可通过 `AQB_TESSERACT_CMD` 或系统设置 `ocr.tesseract_cmd` 指定。
 - 无需 Node.js；前端为原生 ES Modules，资源全部本地托管。
 
 ## 首次安装
@@ -51,7 +52,7 @@ $env:AQB_AUTO_MIGRATE = "true"
 ..\.venv\Scripts\python.exe -m app.run --host 127.0.0.1 --port 8000
 ```
 
-打开终端输出的地址即可使用当前阶段的仪表盘。API 前缀为 `/api/v1`；`/api/v1/system/health`、`/api/v1/system/info`、`/api/v1/dashboard`、`/api/v1/settings`、`/api/v1/tasks` 已可用。OpenAPI JSON 位于 `/openapi.json`（阶段六会补齐本地离线 API 文档 UI）。
+打开终端输出的地址即可使用总览与资料页面。API 前缀为 `/api/v1`；系统、设置、后台任务与 `/api/v1/documents` 系列资料接口已可用。OpenAPI JSON 位于 `/openapi.json`（阶段六会补齐本地离线 API 文档 UI）。
 
 停止使用 `Ctrl+C`；启动器会一并停止 Worker。
 
@@ -61,13 +62,13 @@ $env:AQB_AUTO_MIGRATE = "true"
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-阶段一自动化测试覆盖配置、统一响应/异常、数据库 PRAGMA 与 31 表模型、Alembic 迁移与种子、设置校验、系统与仪表盘 API、任务队列/Worker、访问控制/限流、启动流程与前端静态资源。
+当前自动化测试覆盖阶段一基础与阶段二资料解析：配置、统一响应/异常、数据库 PRAGMA 与 31 表模型、Alembic 迁移与种子、设置校验、系统/仪表盘/任务 API、访问控制/限流、上传校验、PDF/DOCX/PPTX/XLSX/图片解析、OCR、解析任务状态与取消/重试、文档 API、前端静态资源与真实浏览器流程。
 
 ## 目录
 
 ```text
 backend/
-  app/            API、服务、模型、AI/解析/阅卷等模块的预留位置
+  app/            API、服务、模型、document_parser（解析/OCR）、AI/阅卷等模块
   migrations/     Alembic 迁移（initial_schema）
   tests/          pytest 自动化测试
 frontend/         原生 HTML/CSS/JS、Saira 字体（OFL）与本地静态资源
@@ -76,7 +77,7 @@ docs/             设计文档、阶段报告、后续阶段计划
 data/             运行时数据（数据库、上传、备份、日志、密钥；已忽略）
 ```
 
-阶段一已创建全部 31 张业务表（29 张冻结表 + 2 张经确认的后台任务表）、默认设置种子与任务队列骨架。
+阶段一已创建全部 31 张业务表（29 张冻结表 + 2 张经确认的后台任务表）、默认设置种子与任务队列骨架；阶段二复用既有表结构，没有新增数据库迁移，默认设置增加 `ocr.text_threshold_chars`（共 25 个）。
 
 ## 数据与密钥
 
@@ -89,4 +90,5 @@ data/             运行时数据（数据库、上传、备份、日志、密�
 - 本系统按需求**不提供账号、登录或访问密码**。同一局域网内能够访问本服务的设备，可能拥有较高的数据操作权限（包括确认评分、改分、删除、恢复备份，以及修改系统设置——如网络白名单、AI 地址和 OCR 可执行文件路径）。请只在可信局域网中运行，并通过网段白名单和防火墙尽量缩小可访问范围。
 - 服务默认绑定自动探测的私有 IPv4，并受 `security.allowed_cidrs` 白名单限制；`0.0.0.0` 必须显式配置。
 - 已实现浏览器请求来源校验、按 IP 限流、请求体大小限制、安全响应头（CSP 等）、文件上传上限配置、路径隔离与 API 错误/日志脱敏基础。
+- API 限流仍作用于 JSON/写请求；静态资源与资料页面图（GET）为页面正常渲染所需，不计入 API 限流额度。上传、AI 与其余 API 仍按 `security.rate_limit` 限流。
 - 无账号意味着多个设备共享同一份学习和题库数据，操作无法归属到个人；这是当前需求的明确取舍。

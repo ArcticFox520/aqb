@@ -23,7 +23,7 @@
 | 命名 | 表名、字段名用 snake_case；唯一索引、普通索引单独命名 |
 | 计数表 | `alembic_version`（Alembic 自用）不计入业务表 |
 
-**业务表数量：** 29 张冻结表 + 2 张后台任务队列表 = **31 张**（见 D-DB-01，待确认）。
+**业务表数量：** 29 张冻结表 + 2 张后台任务队列表 = **31 张**（见 D-DB-01，已确认）。
 
 ---
 
@@ -31,7 +31,7 @@
 
 以下决策直接决定字段设计，需用户确认或否决。
 
-### D-DB-01 新增 2 张后台任务表（待确认）
+### D-DB-01 新增 2 张后台任务表（已确认）
 
 冻结清单只有 `ai_tasks` / `ai_task_logs`，但规范 3.4 要求后台任务至少覆盖文档解析、OCR、AI 任务、阅卷、导入导出、备份，并支持排队、取消、重试、执行日志。仅靠 `ai_tasks` 无法同时表达「通用队列」和「AI 请求记录」。
 
@@ -60,7 +60,7 @@
 
 AI 结果初始为 `pending_confirmation`；用户确认或人工改分后才成为正式成绩。人工改分写入 `grading_adjustments` 审计表，原始 AI 分数保留在 `raw_score`。
 
-**待确认 D-GRADE-01：** 客观题本地规则判分结果直接 `confirmed`（正式成绩），主观题 AI 判分与全部图片 AI 判分必须人工确认。若要求所有结果一律确认，则取消「规则结果自动确认」，但练习统计会大量停留在待确认状态。
+**已确认 D-GRADE-01：** 客观题本地规则判分结果直接 `confirmed`（正式成绩），主观题 AI 判分与全部图片 AI 判分必须人工确认。若要求所有结果一律确认，则取消「规则结果自动确认」，但练习统计会大量停留在待确认状态。
 
 ### D-DB-05 AI 题目审核门禁
 
@@ -539,7 +539,7 @@ AI 生成的题目直接落入 `questions`，但 `review_status='pending_review'
 
 规则：
 
-- 规则判分：`method='rule'`、`status='confirmed'`、`final_score=raw_score`（D-GRADE-01，待确认）。
+- 规则判分：`method='rule'`、`status='confirmed'`、`final_score=raw_score`（D-GRADE-01，已确认）。
 - AI 判分：`status='pending_confirmation'`、`final_score=NULL`，等待用户确认或改分。
 - 已 `confirmed` 的结果不允许重新 AI 判分（返回 409）；改分通过 `grading_adjustments` 审计。
 - `pending_confirmation` / `rejected` 可重新判分：新建一行，旧行 `is_current=0`、`status='superseded'`。
@@ -704,7 +704,7 @@ AI 生成的题目直接落入 `questions`，但 `review_status='pending_review'
 | `review.strategy` | 见下方示例 | 复习策略 |
 | `review.include_exams` | `false` | 考试成绩是否更新复习调度 |
 | `stats.timezone` | `"Asia/Shanghai"` | 统计日期时区 |
-| `stats.subjective_correct_ratio` | `0.6` | 主观题「正确」的得分率阈值（待确认，见 API 文档） |
+| `stats.subjective_correct_ratio` | `0.6` | 主观题「正确」的得分率阈值（已确认，见 API 文档） |
 | `backup.retention_count` | `20` | 保留备份数量 |
 | `backup.auto_enabled` | `false` | 自动备份开关 |
 | `backup.auto_interval_hours` | `24` | 自动备份间隔 |
@@ -818,7 +818,7 @@ AI 生成的题目直接落入 `questions`，但 `review_status='pending_review'
 
 索引：`stat_date`（唯一）。
 
-### 3.8 后台任务（新增表，D-DB-01 待确认）
+### 3.8 后台任务（新增表，D-DB-01 已确认）
 
 #### 30. background_tasks
 
