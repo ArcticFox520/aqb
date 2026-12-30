@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.document_parser.ocr import OCRService
 from app.document_parser.types import ParsedPage, ParseOutcome
+from app.db.base import now_ms
 from app.models import BackgroundTask, BackgroundTaskLog, Document, DocumentPage
 from app.services.document_service import create_document_task
 from app.services.settings_service import update_settings
@@ -12,6 +13,7 @@ from app.services.task_service import cancel_task
 from app.workers.context import TaskCancelled, TaskContext
 from app.workers.document_handlers import _cleanup_page_dirs, _persist_parsed_pages
 from app.workers.handlers import build_default_registry
+from app.workers.queue import reclaim_expired_tasks
 from app.workers.runner import TaskWorker
 from doc_samples import (
     cjk_font_path,
@@ -291,14 +293,14 @@ def test_cancel_running_parse_marks_document_cancelled(
     task_id = document["latest_task_id"]
     started = threading.Event()
     release = threading.Event()
-    original = OCRService.recognize
+    original = OCRService.recognize_with_timeout
 
-    def slow_recognize(self, image_path):
+    def slow_recognize(self, image_path, timeout_seconds=None):
         started.set()
         release.wait(timeout=5)
-        return original(self, image_path)
+        return original(self, image_path, timeout_seconds=timeout_seconds)
 
-    monkeypatch.setattr(OCRService, "recognize", slow_recognize)
+    monkeypatch.setattr(OCRService, "recognize_with_timeout", slow_recognize)
     worker = _worker(session_factory, settings)
     thread = threading.Thread(target=worker.run_once)
     thread.start()
@@ -479,3 +481,106 @@ def test_cleanup_keeps_images_of_another_running_task(
     )
     _cleanup_page_dirs(context, settings, document["id"])
     assert directory.is_dir()
+
+
+def test_pending_cancel_marks_document_cancelled(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "pending-cancel.pdf", ["Pending task cancel status test."])
+    response = _upload(client, source)
+    document = response.json()["data"]
+    task_id = document["latest_task_id"]
+    cancel = client.post(f"/api/v1/tasks/{task_id}/cancel")
+    assert cancel.status_code == 200
+    stored_document = client.get(f"/api/v1/documents/{document['id']}").json()["data"]
+    with session_factory() as session:
+        stored_task = session.get(BackgroundTask, task_id)
+    assert stored_task.status == "cancelled"
+    assert stored_document["status"] == "cancelled"
+
+
+def test_lease_expiry_terminal_state_reconciles_document(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "lease-failed.pdf", ["Lease expiry failure status test."])
+    document = _upload(client, source).json()["data"]
+    with session_factory() as session:
+        task = session.get(BackgroundTask, document["latest_task_id"])
+        task.status = "running"
+        task.worker_id = "dead-worker"
+        task.attempt = 1
+        task.max_attempts = 1
+        task.started_at = now_ms()
+        task.lease_expires_at = now_ms() - 1
+        stored_document = session.get(Document, document["id"])
+        stored_document.status = "parsing"
+        session.commit()
+    assert reclaim_expired_tasks(session_factory) >= 1
+    with session_factory() as session:
+        task = session.get(BackgroundTask, document["latest_task_id"])
+        stored_document = session.get(Document, document["id"])
+    assert task.status == "failed"
+    assert stored_document.status == "failed"
+    assert stored_document.parse_finished_at is not None
+
+
+def test_lease_requeue_reconciles_document_to_queued(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "lease-requeue.pdf", ["Lease expiry requeue status test."])
+    document = _upload(client, source).json()["data"]
+    with session_factory() as session:
+        task = session.get(BackgroundTask, document["latest_task_id"])
+        task.status = "running"
+        task.worker_id = "dead-worker"
+        task.attempt = 1
+        task.max_attempts = 3
+        task.started_at = now_ms()
+        task.lease_expires_at = now_ms() - 1
+        stored_document = session.get(Document, document["id"])
+        stored_document.status = "parsing"
+        session.commit()
+    assert reclaim_expired_tasks(session_factory) >= 1
+    with session_factory() as session:
+        task = session.get(BackgroundTask, document["latest_task_id"])
+        stored_document = session.get(Document, document["id"])
+    assert task.status == "pending"
+    assert task.attempt == 2
+    assert stored_document.status == "queued"
+    assert stored_document.parse_started_at is None
+
+
+def test_failed_reocr_preserves_existing_page_content(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "preserve.pdf", ["Existing text must survive a failed OCR rerun."])
+    document = _upload(client, source).json()["data"]
+    assert _worker(session_factory, settings).run_once() is True
+    before = _pages(session_factory, document["id"])[0]
+    before_status = before.status
+    before_method = before.extraction_method
+    before_text = before.content_text
+    before_confidence = before.ocr_confidence
+    assert before_status == "succeeded", (before.status, before.error_message)
+
+    _set_setting(
+        session_factory,
+        "ocr.tesseract_cmd",
+        str(tmp_path / "missing-tesseract.exe"),
+    )
+    response = client.post(
+        f"/api/v1/documents/{document['id']}/ocr", json={"pages": [1]}
+    )
+    assert response.status_code == 202
+    task_id = response.json()["data"]["task_id"]
+    assert _worker(session_factory, settings).run_once() is True
+    after = _pages(session_factory, document["id"])[0]
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        stored_document = session.get(Document, document["id"])
+    assert task.status == "failed"
+    assert stored_document.status == "parsed"
+    assert after.status == before_status
+    assert after.extraction_method == before_method
+    assert after.content_text == before_text
+    assert after.ocr_confidence == before_confidence

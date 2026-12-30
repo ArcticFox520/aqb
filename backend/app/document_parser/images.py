@@ -1,11 +1,12 @@
 """Image document parser (one image is one logical page)."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from PIL import Image
 
-from app.document_parser.ocr import OCRService
+from app.document_parser.ocr import OCRProcessingError, OCRService, OCRUnavailableError
 from app.document_parser.types import (
     OnPage,
     ParsedPage,
@@ -13,6 +14,8 @@ from app.document_parser.types import (
     ParseOutcome,
     select_pages,
 )
+
+logger = logging.getLogger("aqb.document_parser.images")
 
 
 def parse_image(
@@ -29,7 +32,7 @@ def parse_image(
     try:
         with Image.open(source) as image:
             width, height = image.size
-        recognized = ocr.recognize(source)
+        recognized = ocr.recognize_with_timeout(source)
         text = recognized.text.strip()
         page = ParsedPage(
             page_no=1,
@@ -42,14 +45,25 @@ def parse_image(
             height=height,
             char_count=len(text),
         )
-    except Exception as exc:
+    except (OCRUnavailableError, OCRProcessingError) as exc:
+        message = str(exc)
         page = ParsedPage(
             page_no=1,
             status="failed",
             image_relative_path=relative_path,
             width=width,
             height=height,
-            error_message=f"图片解析失败: {exc}",
+            error_message=f"图片解析失败: {message}",
+        )
+    except Exception as exc:
+        logger.warning("image parse failed: %s", exc)
+        page = ParsedPage(
+            page_no=1,
+            status="failed",
+            image_relative_path=relative_path,
+            width=width,
+            height=height,
+            error_message="图片文件损坏或无法识别",
         )
     if on_page is not None:
         on_page(1, 1)

@@ -372,6 +372,8 @@
 - 文档已有进行中的解析/OCR 任务且 `force=false` → 409；`force=true` 会取消旧任务后入队。损坏/加密/超大在任务日志与 `documents.status='failed'` 中给出明确原因。加密 PDF 直接说明需要无密码文件（不提供解密能力）。
 - 解析规则：PDF 优先提取文本层，文本层为空/极少（阈值可配）才 OCR；扫描页渲染为页面图并 OCR；支持部分页失败（`partially_parsed`）；每页状态持久化，不因单页失败丢失整篇任务状态。DOCX 按分页符切逻辑页（无分页符为 1 页），PPTX 幻灯片、XLSX 工作表、图片各为一页。
 - OCR 默认使用 `tesserocr` wheel 内置的 Tesseract 库和 `docfgp-languages` 的 `chi_sim`/`eng` 数据；也可通过 `ocr.tesseract_cmd`/`AQB_TESSERACT_CMD` 指向外部 Tesseract CLI。引擎或语言包缺失时 `/system/health` 报 OCR 不可用，OCR 任务明确失败并提示安装与语言包，不使用假数据。
+- 解析/OCR 约束：PDF 页数上限 2000；单页渲染超过 40MP 或边长超过 16000 像素时该页明确失败；单次 OCR 在独立子进程中执行并受 120 秒超时约束；单个解析/OCR 任务最长 30 分钟。超时与超限均返回明确错误，不写入虚假文本。
+- 重新 OCR 失败时保留该页已有内容、提取方式和状态，只在任务日志/结果中记录失败页；只有成功的 OCR 才更新页面。全部选中页失败时任务失败，资料状态按现有页面内容重新计算。
 
 `POST /documents/{id}/ocr` 请求：
 

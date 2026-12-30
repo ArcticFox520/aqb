@@ -8,9 +8,12 @@ backend available for deployments that install the native engine themselves.
 from __future__ import annotations
 
 import logging
+import json
 import os
 import shutil
 import subprocess
+import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -25,6 +28,8 @@ if TYPE_CHECKING:  # pragma: no cover
 logger = logging.getLogger("aqb.ocr")
 
 DEFAULT_LANGUAGES = str(DEFAULT_SETTINGS.get("ocr.languages", "chi_sim+eng"))
+DEFAULT_OCR_CALL_TIMEOUT_SECONDS = 120
+_CLI_LOCK = threading.Lock()
 
 
 class OCRUnavailableError(Exception):
@@ -166,11 +171,18 @@ def _unavailable_message(
 
 
 class OCRService:
-    def __init__(self, backend: _Backend, languages: str, max_image_side: int) -> None:
+    def __init__(
+        self,
+        backend: _Backend,
+        languages: str,
+        max_image_side: int,
+        timeout_seconds: float = 0,
+    ) -> None:
         self._backend = backend
         self.language_setting = languages
         self.languages = _parse_languages(languages)
         self.max_image_side = max_image_side
+        self.timeout_seconds = timeout_seconds
         self._diagnostics: OCRDiagnostics | None = None
 
     @classmethod
@@ -180,7 +192,35 @@ class OCRService:
             max_side = int(settings_map.get("ocr.max_image_side", 4000))
         except (TypeError, ValueError):
             max_side = 4000
-        return cls(_resolve_backend(settings_map, app_settings), languages, max_side)
+        return cls(
+            _resolve_backend(settings_map, app_settings),
+            languages,
+            max_side,
+            timeout_seconds=DEFAULT_OCR_CALL_TIMEOUT_SECONDS,
+        )
+
+    def export_config(self) -> dict[str, Any]:
+        return {
+            "backend": {
+                "kind": self._backend.kind,
+                "executable": self._backend.executable,
+                "tessdata_path": self._backend.tessdata_path,
+                "configured_command": self._backend.configured_command,
+            },
+            "languages": self.language_setting,
+            "max_image_side": self.max_image_side,
+            "timeout_seconds": self.timeout_seconds,
+        }
+
+    @classmethod
+    def from_config(cls, config: dict[str, Any]) -> "OCRService":
+        backend = _Backend(**config["backend"])
+        return cls(
+            backend,
+            str(config.get("languages", DEFAULT_LANGUAGES)),
+            int(config.get("max_image_side", 4000)),
+            timeout_seconds=float(config.get("timeout_seconds", 0)),
+        )
 
     def diagnose(self, *, refresh: bool = False) -> OCRDiagnostics:
         if self._diagnostics is not None and not refresh:
@@ -334,13 +374,73 @@ class OCRService:
         try:
             image = self._prepare_image(Path(image_path))
         except Exception as exc:
-            raise OCRProcessingError(f"无法读取 OCR 页面图片: {exc}") from exc
+            logger.warning("could not read OCR image: %s", exc)
+            raise OCRProcessingError("无法读取 OCR 页面图片") from exc
 
         if diagnostics.backend == "tesserocr":
             return self._recognize_tesserocr(image)
         if diagnostics.backend == "cli":
             return self._recognize_cli(image)
         raise OCRUnavailableError(diagnostics.message or "OCR 不可用")
+
+    def recognize_with_timeout(
+        self, image_path: Path, timeout_seconds: float | None = None
+    ) -> OCRResult:
+        timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
+        if not timeout or timeout <= 0:
+            return self.recognize(image_path)
+        package_root = str(Path(__file__).resolve().parents[2])
+        env = os.environ.copy()
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = (
+            package_root if not existing else package_root + os.pathsep + existing
+        )
+        command = [
+            sys.executable,
+            "-m",
+            "app.document_parser.ocr_process",
+            "--image",
+            str(image_path),
+            "--config",
+            json.dumps(self.export_config(), ensure_ascii=False),
+        ]
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=package_root,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise OCRProcessingError(f"OCR 超过 {int(timeout)} 秒上限") from exc
+        except OSError as exc:
+            raise OCRProcessingError(f"无法启动 OCR 子进程: {exc}") from exc
+        if completed.returncode != 0:
+            details = (completed.stderr or completed.stdout or "").strip().splitlines()
+            logger.warning(
+                "OCR subprocess failed with code %s: %s",
+                completed.returncode,
+                details[-1] if details else "no output",
+            )
+            raise OCRProcessingError("OCR 子进程处理失败")
+        try:
+            payload = json.loads(completed.stdout.strip().splitlines()[-1])
+        except (json.JSONDecodeError, IndexError) as exc:
+            raise OCRProcessingError("OCR 子进程返回了无效结果") from exc
+        if not payload.get("ok"):
+            message = str(payload.get("message") or "OCR 失败")
+            if payload.get("kind") == "unavailable":
+                raise OCRUnavailableError(message)
+            raise OCRProcessingError(message)
+        confidence = payload.get("confidence")
+        return OCRResult(
+            text=str(payload.get("text") or ""),
+            confidence=float(confidence) if confidence is not None else None,
+            backend=str(payload.get("backend") or "tesserocr"),
+        )
 
     def _recognize_tesserocr(self, image: Image.Image) -> OCRResult:
         try:
@@ -365,24 +465,29 @@ class OCRService:
         except ImportError as exc:
             raise OCRUnavailableError("pytesseract 未安装") from exc
 
-        pytesseract.pytesseract.tesseract_cmd = self._backend.executable
         config = ""
         if self._backend.tessdata_path:
             config = f'--tessdata-dir "{self._backend.tessdata_path}"'
-        try:
-            text = pytesseract.image_to_string(
-                image, lang=self.language_setting, config=config
-            )
-            data = pytesseract.image_to_data(
-                image,
-                lang=self.language_setting,
-                config=config,
-                output_type=pytesseract.Output.DICT,
-            )
-        except pytesseract.TesseractNotFoundError as exc:
-            raise OCRUnavailableError("Tesseract 可执行文件不可用") from exc
-        except Exception as exc:
-            raise OCRProcessingError(f"Tesseract CLI OCR 失败: {exc}") from exc
+        with _CLI_LOCK:
+            pytesseract.pytesseract.tesseract_cmd = self._backend.executable
+            try:
+                text = pytesseract.image_to_string(
+                    image,
+                    lang=self.language_setting,
+                    config=config,
+                    timeout=self.timeout_seconds,
+                )
+                data = pytesseract.image_to_data(
+                    image,
+                    lang=self.language_setting,
+                    config=config,
+                    output_type=pytesseract.Output.DICT,
+                    timeout=self.timeout_seconds,
+                )
+            except pytesseract.TesseractNotFoundError as exc:
+                raise OCRUnavailableError("Tesseract 可执行文件不可用") from exc
+            except Exception as exc:
+                raise OCRProcessingError(f"Tesseract CLI OCR 失败: {exc}") from exc
         return OCRResult(
             text=text or "",
             confidence=_confidence_from_data(data),

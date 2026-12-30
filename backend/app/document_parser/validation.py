@@ -27,6 +27,10 @@ def sanitize_original_filename(filename: str | None) -> str:
     raw = "".join(char for char in raw if char.isprintable()).strip().strip(".")
     if not raw:
         return "upload"
+    if len(raw) > 255:
+        stem, separator, extension = raw.rpartition(".")
+        if separator and stem and len(extension) < 250:
+            return stem[: 255 - len(extension) - 1] + "." + extension
     return raw[:255]
 
 

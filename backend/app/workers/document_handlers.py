@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,9 @@ from app.workers.context import (
 from app.workers.registry import HandlerRegistry
 
 logger = logging.getLogger("aqb.workers.document")
+
+MAX_PARSE_SECONDS = 30 * 60
+MAX_OCR_SECONDS = 30 * 60
 
 
 @dataclass(frozen=True)
@@ -439,9 +443,12 @@ def handle_document_parse(ctx: TaskContext, settings: Settings) -> TaskResult:
             raise DocumentParseError("原始文件不存在")
         images_dir = settings.pages_dir / snapshot.id / f"{ctx.task_id}-{ctx.attempt}"
         images_rel_prefix = f"pages/{snapshot.id}/{ctx.task_id}-{ctx.attempt}"
+        deadline = time.monotonic() + MAX_PARSE_SECONDS
 
         def on_page(processed: int, total: int) -> None:
             ctx.check_cancelled()
+            if time.monotonic() > deadline:
+                raise DocumentParseError("解析超过 30 分钟上限，任务已终止")
             if total:
                 ctx.set_progress(max(1, min(95, int(processed / total * 95))))
 
@@ -483,7 +490,12 @@ def _load_ocr_pages(
     raw_pages = payload.get("pages")
     if raw_pages is not None and not isinstance(raw_pages, list):
         raise ValueError("pages 必须是页面编号数组")
-    requested = sorted({int(page) for page in raw_pages}) if raw_pages else None
+    if raw_pages is None:
+        requested = None
+    else:
+        if not raw_pages:
+            raise ValueError("pages 不能为空")
+        requested = sorted({int(page) for page in raw_pages})
     with ctx.session_factory() as session:
         if requested is None:
             rows = list(
@@ -555,12 +567,6 @@ def _persist_ocr_pages(
                 failed_inputs.append(page_input)
                 continue
             if result is None:
-                page.status = "failed"
-                page.extraction_method = None
-                page.content_text = None
-                page.ocr_confidence = None
-                page.char_count = 0
-                page.error_message = error or "OCR 失败"
                 failed_inputs.append(page_input)
             else:
                 text = result.text.strip()
@@ -607,15 +613,21 @@ def handle_document_ocr(ctx: TaskContext, settings: Settings) -> TaskResult:
         ctx.log("info", "开始重新 OCR", {"pages": [page.page_no for page in pages]})
         ocr = OCRService.from_settings(settings_map, settings)
         updates: list[tuple[_OCRPageInput, OCRResult | None, str | None]] = []
+        deadline = time.monotonic() + MAX_OCR_SECONDS
         for processed, page_input in enumerate(pages, start=1):
             ctx.check_cancelled()
+            if time.monotonic() > deadline:
+                for remaining in pages[processed - 1 :]:
+                    updates.append((remaining, None, "OCR 超过 30 分钟上限"))
+                ctx.log("error", "OCR 超过 30 分钟上限，剩余页面未处理")
+                break
             result: OCRResult | None = None
             error: str | None = None
             try:
                 image_path = _upload_path(settings, page_input.image_relative_path)
                 if image_path is None or not image_path.is_file():
                     raise DocumentParseError("页面图片不存在")
-                result = ocr.recognize(image_path)
+                result = ocr.recognize_with_timeout(image_path)
             except Exception as exc:
                 error = str(exc) or "OCR 失败"
             updates.append((page_input, result, error))
@@ -629,12 +641,19 @@ def handle_document_ocr(ctx: TaskContext, settings: Settings) -> TaskResult:
                 {"pages": [page.page_no for page in failed_inputs]},
             )
         ctx.log("info", "重新 OCR 完成", summary)
-        failed = [page for page_input, result, error in updates if result is None]
+        failed = [page_input for page_input, result, error in updates if result is None]
         if failed and len(failed) == len(updates):
-            raise PermanentTaskError(summary["error_message"] or "全部页面 OCR 失败")
+            raise PermanentTaskError("所选页面 OCR 均失败")
+        result_payload = dict(summary)
+        if failed:
+            result_payload["ocr_failures"] = [
+                {"page_no": page_input.page_no, "error": error or "OCR 失败"}
+                for page_input, result, error in updates
+                if result is None
+            ]
         return TaskResult(
             status="partial" if failed else "succeeded",
-            result=summary,
+            result=result_payload,
             progress=100,
         )
     except TaskCancelled:

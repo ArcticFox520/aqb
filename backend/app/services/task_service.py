@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ConflictError, NotFoundError
 from app.db.base import now_ms
 from app.models import AiTask, BackgroundTask, BackgroundTaskLog, Document
+from app.services.document_state import reconcile_document_task
 
 
 def _parse(raw: str | None) -> Any:
@@ -144,6 +145,15 @@ def cancel_task(session: Session, task_id: str) -> BackgroundTask:
             )
         )
         if result.rowcount == 1:
+            task = session.get(BackgroundTask, task_id)
+            if task is not None:
+                reconcile_document_task(
+                    session,
+                    task,
+                    task_status="cancelled",
+                    error_message="任务已取消",
+                    now=now,
+                )
             session.add(
                 BackgroundTaskLog(task_id=task_id, level="warning", message="任务已取消")
             )

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import now_ms as current_ms
 from app.models import BackgroundTask, BackgroundTaskLog
+from app.services.document_state import reconcile_document_task
 
 VALID_TASK_TYPES = {
     "document_parse",
@@ -160,6 +161,8 @@ def reclaim_expired_tasks(
         ).all()
         for task in candidates:
             if task.cancel_requested:
+                new_status = "cancelled"
+                new_message = "执行租约已过期且任务已请求取消"
                 statement = (
                     update(BackgroundTask)
                     .where(
@@ -177,12 +180,14 @@ def reclaim_expired_tasks(
                         lease_expires_at=None,
                         heartbeat_at=None,
                         error_code="lease_expired",
-                        error_message="执行租约已过期且任务已请求取消",
+                        error_message=new_message,
                     )
                 )
                 log_message = "租约过期，任务已取消"
                 level = "warning"
             elif task.attempt < task.max_attempts:
+                new_status = "pending"
+                new_message = "执行租约已过期，任务已重新排队"
                 statement = (
                     update(BackgroundTask)
                     .where(
@@ -201,12 +206,14 @@ def reclaim_expired_tasks(
                         heartbeat_at=None,
                         started_at=None,
                         error_code="lease_expired",
-                        error_message="执行租约已过期，任务已重新排队",
+                        error_message=new_message,
                     )
                 )
                 log_message = "租约过期，任务重新排队"
                 level = "warning"
             else:
+                new_status = "failed"
+                new_message = "执行租约已过期且已达到最大尝试次数"
                 statement = (
                     update(BackgroundTask)
                     .where(
@@ -224,13 +231,20 @@ def reclaim_expired_tasks(
                         lease_expires_at=None,
                         heartbeat_at=None,
                         error_code="lease_expired",
-                        error_message="执行租约已过期且已达到最大尝试次数",
+                        error_message=new_message,
                     )
                 )
                 log_message = "租约过期且达到最大尝试次数，任务失败"
                 level = "error"
             result = session.execute(statement)
             if result.rowcount == 1:
+                reconcile_document_task(
+                    session,
+                    task,
+                    task_status=new_status,
+                    error_message=new_message,
+                    now=now,
+                )
                 session.add(
                     BackgroundTaskLog(
                         task_id=task.id,

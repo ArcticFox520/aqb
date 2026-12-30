@@ -1,10 +1,15 @@
+import subprocess
 from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from app.core.settings_defs import DEFAULT_SETTINGS
-from app.document_parser.ocr import OCRService, OCRUnavailableError
+from app.document_parser.ocr import (
+    OCRProcessingError,
+    OCRService,
+    OCRUnavailableError,
+)
 
 
 def _settings_map(**overrides):
@@ -82,3 +87,14 @@ def test_health_reports_ocr_available(client):
 
 def test_ocr_text_threshold_setting_default():
     assert DEFAULT_SETTINGS["ocr.text_threshold_chars"] == 20
+
+
+def test_ocr_subprocess_timeout_is_clear(settings, tmp_path, monkeypatch):
+    service = OCRService.from_settings(_settings_map(), settings)
+
+    def timed_out(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs.get("timeout"))
+
+    monkeypatch.setattr("app.document_parser.ocr.subprocess.run", timed_out)
+    with pytest.raises(OCRProcessingError, match="超过 1 秒上限"):
+        service.recognize_with_timeout(tmp_path / "too-slow.png", timeout_seconds=1)

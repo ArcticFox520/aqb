@@ -1,12 +1,13 @@
 from dataclasses import dataclass
 
+import pymupdf as fitz
 import pytest
 
 from app.core.settings_defs import DEFAULT_SETTINGS
 from app.document_parser.images import parse_image
 from app.document_parser.ocr import OCRService, OCRUnavailableError
 from app.document_parser.office import parse_docx, parse_pptx, parse_xlsx
-from app.document_parser.pdf import parse_pdf
+from app.document_parser.pdf import MAX_PDF_PAGES, parse_pdf
 from app.document_parser.pipeline import parse_document
 from app.document_parser.types import (
     DocumentParseError,
@@ -104,6 +105,41 @@ def test_parse_pdf_encrypted_and_corrupt_raise(tmp_path, settings):
         )
 
 
+def test_pdf_page_count_above_limit_is_rejected(tmp_path, settings):
+    source = tmp_path / "too-many-pages.pdf"
+    document = fitz.open()
+    for _ in range(MAX_PDF_PAGES + 1):
+        document.new_page()
+    document.save(source)
+    document.close()
+    with pytest.raises(DocumentParseError, match="页数超过上限"):
+        parse_pdf(
+            source,
+            images_dir=tmp_path / "images",
+            images_rel_prefix="pages/doc/task",
+            options=ParseOptions(),
+            ocr=_ocr(settings),
+        )
+
+
+def test_pdf_oversized_page_fails_without_rendering(tmp_path, settings):
+    source = tmp_path / "oversized-page.pdf"
+    document = fitz.open()
+    page = document.new_page(width=5000, height=5000)
+    page.insert_text((20, 40), "oversized page", fontsize=20)
+    document.save(source)
+    document.close()
+    outcome = parse_pdf(
+        source,
+        images_dir=tmp_path / "images",
+        images_rel_prefix="pages/doc/task",
+        options=ParseOptions(),
+        ocr=_ocr(settings),
+    )
+    assert outcome.pages[0].status == "failed"
+    assert "页面尺寸过大" in (outcome.pages[0].error_message or "")
+
+
 def test_parse_pdf_page_selection_and_invalid_range(tmp_path, settings):
     source = make_text_pdf(
         tmp_path / "three.pdf",
@@ -137,6 +173,9 @@ def test_parse_pdf_ocr_failure_keeps_page_error(tmp_path, settings):
     class FailingOCR:
         def recognize(self, image_path):
             raise OCRUnavailableError("Tesseract 未安装")
+
+        def recognize_with_timeout(self, image_path):
+            return self.recognize(image_path)
 
     source = make_mixed_pdf(
         tmp_path / "mixed.pdf",

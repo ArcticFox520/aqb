@@ -23,6 +23,13 @@ def test_sanitize_original_filename(raw, expected):
     assert sanitize_original_filename(raw) == expected
 
 
+def test_sanitize_original_filename_preserves_extension_when_truncating():
+    filename = "a" * 300 + ".pdf"
+    sanitized = sanitize_original_filename(filename)
+    assert len(sanitized) == 255
+    assert sanitized.endswith(".pdf")
+
+
 def test_detect_extension_is_case_insensitive():
     assert detect_extension("Document.PDF") == "pdf"
     assert detect_extension("no-extension") == ""
