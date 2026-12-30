@@ -69,6 +69,28 @@ def start_practice(
     )
 
 
+@router.post("/preview")
+def preview_practice(
+    request: Request,
+    body: PracticeStartRequest,
+    session: Session = Depends(get_db),
+):
+    return success_response(
+        request,
+        practice_service.preview_session(
+            session,
+            mode=body.mode,
+            bank_id=body.bank_id,
+            category_ids=body.category_ids,
+            knowledge_point_ids=body.knowledge_point_ids,
+            types=body.types,
+            difficulties=body.difficulties,
+            count=body.count,
+            question_ids=body.question_ids,
+        ),
+    )
+
+
 @router.get("/sessions")
 def list_practice_sessions(
     request: Request,

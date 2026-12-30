@@ -262,6 +262,107 @@ def create_session(
     return practice_session
 
 
+def preview_session(
+    session: Session,
+    *,
+    mode: str,
+    bank_id: str | None = None,
+    category_ids: list[str] | None = None,
+    knowledge_point_ids: list[str] | None = None,
+    types: list[str] | None = None,
+    difficulties: list[str] | None = None,
+    count: int = 20,
+    question_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Return real candidate counts without creating a session."""
+    if mode not in PRACTICE_MODES:
+        raise BusinessValidationError("不支持的练习模式")
+    if not 1 <= int(count) <= 500:
+        raise BusinessValidationError("count 必须在 1 到 500 之间")
+    if bank_id:
+        question_bank_service.get_bank_or_404(session, bank_id)
+    requested_ids = list(dict.fromkeys(str(item) for item in question_ids or []))
+    category_ids = [str(item) for item in category_ids or []]
+    knowledge_point_ids = [str(item) for item in knowledge_point_ids or []]
+    types = [str(item) for item in types or []]
+    difficulties = [str(item) for item in difficulties or []]
+
+    def unavailable(reason: str, requested: int = 0) -> dict[str, Any]:
+        return {
+            "mode": mode,
+            "available": 0,
+            "requested": requested,
+            "missing": 0,
+            "enabled": False,
+            "reason": reason,
+        }
+
+    if mode == "knowledge" and not knowledge_point_ids:
+        return unavailable("请选择知识点")
+    if mode == "difficulty" and not difficulties:
+        return unavailable("请选择难度")
+    if mode == "type" and not types:
+        return unavailable("请选择题型")
+    if mode == "custom" and not requested_ids:
+        return unavailable("请选择题目")
+    query = _candidate_query(
+        session,
+        bank_id=bank_id,
+        category_ids=category_ids,
+        knowledge_point_ids=knowledge_point_ids,
+        types=types,
+        difficulties=difficulties,
+        mode=mode,
+    )
+    if mode == "custom":
+        available = int(
+            session.scalar(
+                select(func.count()).select_from(
+                    query.where(Question.id.in_(requested_ids)).subquery()
+                )
+            )
+            or 0
+        )
+        missing = len(requested_ids) - available
+        reason = None
+        if available == 0:
+            reason = "所选题目均不可用"
+        elif missing:
+            reason = f"有 {missing} 道题不可用，请重新选择"
+        return {
+            "mode": mode,
+            "available": available,
+            "requested": len(requested_ids),
+            "missing": missing,
+            "enabled": missing == 0,
+            "reason": reason,
+        }
+    available = int(
+        session.scalar(
+            select(func.count()).select_from(query.subquery())
+        )
+        or 0
+    )
+    reason = None
+    if available == 0:
+        if mode == "wrong":
+            reason = "暂无未掌握的错题"
+        elif mode == "favorite":
+            reason = "暂无收藏题目"
+        else:
+            reason = "当前条件下没有可用题目"
+    elif available < int(count):
+        reason = f"可用 {available} 题，请将数量调整为不超过 {available}"
+    return {
+        "mode": mode,
+        "available": available,
+        "requested": int(count),
+        "missing": 0,
+        "enabled": available >= int(count) and available > 0,
+        "reason": reason,
+    }
+
+
 def get_session_or_404(session: Session, session_id: str) -> PracticeSession:
     practice_session = session.get(PracticeSession, session_id)
     if practice_session is None:
