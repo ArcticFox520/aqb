@@ -9,7 +9,8 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app.core.errors import NotFoundError
+from app.api.v1.generation import GenerationRequest
+from app.core.errors import BusinessValidationError, NotFoundError
 from app.core.settings_defs import DEFAULT_SETTINGS
 from app.core.responses import success_response
 from app.services.document_service import (
@@ -26,6 +27,7 @@ from app.services.document_service import (
     trigger_document_parse,
 )
 from app.services.document_upload import remove_stored_upload, save_upload_file
+from app.services import generation_service
 from app.services.settings_service import get_settings_map
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -222,3 +224,32 @@ def document_page_image(
         raise NotFoundError("该页面没有可用的预览图")
     media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return FileResponse(path, media_type=media_type)
+
+
+@router.post("/{document_id}/generate", status_code=202)
+def document_generate(
+    request: Request,
+    document_id: str,
+    body: GenerationRequest,
+    session: Session = Depends(get_db),
+):
+    if body.document_id and body.document_id != document_id:
+        raise BusinessValidationError("document_id 必须与路径一致")
+    background, ai_task = generation_service.create_generation_task(
+        session,
+        bank_id=body.bank_id,
+        document_id=document_id,
+        knowledge_point_ids=body.knowledge_point_ids,
+        category_id=body.category_id,
+        count=body.count,
+        question_types=body.question_types,
+        difficulty=body.difficulty,
+        model_id=body.model_id,
+        instructions=body.instructions,
+        auto_extract_knowledge=body.auto_extract_knowledge,
+    )
+    return success_response(
+        request,
+        {"generation_id": ai_task.id, "task_id": background.id},
+        status_code=202,
+    )

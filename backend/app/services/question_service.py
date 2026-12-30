@@ -721,6 +721,31 @@ def get_question_for_restore(session: Session, question_id: str) -> Question:
     return question
 
 
+def validate_existing_question(session: Session, question: Question) -> dict[str, Any]:
+    current = _question_values(session, question)
+    return _normalize(
+        session,
+        bank_id=current["bank_id"],
+        category_id=current["category_id"],
+        question_type=current["type"],
+        stem=current["stem"],
+        options=current["options"],
+        answer=current["answer_json"],
+        reference_answer=current["reference_answer"],
+        explanation=current["explanation"],
+        difficulty=current["difficulty"],
+        default_score=current["default_score"],
+        scoring_rubric=current["scoring_rubric"],
+        knowledge_point_ids=current["knowledge_point_ids"],
+        primary_knowledge_point_id=current["primary_knowledge_point_id"],
+        tag_ids=current["tag_ids"],
+        source_document_id=current["source_document_id"],
+        source_page_numbers=current["source_page_numbers"],
+        source_excerpt=current["source_excerpt"],
+        source_snapshot=current["source_snapshot"],
+    )
+
+
 def _relations_for(
     session: Session, question_ids: list[str]
 ) -> tuple[dict[str, list[str]], dict[str, str | None], dict[str, list[str]]]:

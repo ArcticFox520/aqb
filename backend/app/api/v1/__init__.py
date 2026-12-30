@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1 import ai, banks, documents, knowledge, questions, system, tasks
+from app.api.v1 import ai, banks, documents, generation, knowledge, questions, system, tasks
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(system.router)
@@ -10,3 +10,4 @@ api_router.include_router(ai.router)
 api_router.include_router(knowledge.router)
 api_router.include_router(banks.router)
 api_router.include_router(questions.router)
+api_router.include_router(generation.router)

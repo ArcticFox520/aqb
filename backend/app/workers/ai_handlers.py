@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.ai.client import AIClientError, OpenAICompatibleClient
 from app.ai.prompts import (
     build_knowledge_chunks,
+    build_generation_source,
+    generation_messages,
     knowledge_extraction_messages,
     parse_json_object,
 )
@@ -22,7 +24,9 @@ from app.models import (
     AiModel,
     Document,
     DocumentPage,
+    KnowledgePoint,
 )
+from app.services import question_service
 from app.services.ai_task_service import (
     begin_ai_task,
     finish_ai_task,
@@ -371,8 +375,428 @@ def handle_knowledge_extraction(ctx: TaskContext, settings: Settings) -> TaskRes
         raise PermanentTaskError(message) from exc
 
 
+def _source_pages(raw: str | None) -> list[int]:
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return [item for item in value if isinstance(item, int)] if isinstance(value, list) else []
+
+
+def _auto_extract_knowledge_ids(
+    ctx: TaskContext,
+    client: OpenAICompatibleClient,
+    *,
+    bank_id: str,
+    document_id: str,
+    ai_task_id: str,
+    chunk_limit: int,
+    response_format: dict[str, Any] | None,
+) -> list[str]:
+    with ctx.session_factory() as session:
+        if session.get(Document, document_id) is None:
+            return []
+        pages = [
+            (page.page_no, page.content_text or "")
+            for page in session.scalars(
+                select(DocumentPage)
+                .where(
+                    DocumentPage.document_id == document_id,
+                    DocumentPage.status == "succeeded",
+                    DocumentPage.content_text.is_not(None),
+                )
+                .order_by(DocumentPage.page_no)
+            ).all()
+        ]
+    chunks = build_knowledge_chunks(pages, chunk_limit)
+    ids: list[str] = []
+    for index, chunk in enumerate(chunks, start=1):
+        ctx.check_cancelled()
+        kwargs: dict[str, Any] = {
+            "temperature": 0.2,
+            "request_type": "knowledge_extraction",
+        }
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        try:
+            result = client.chat(
+                knowledge_extraction_messages(chunk, None), **kwargs
+            )
+        except AIClientError as exc:
+            log_ai_task(
+                ctx,
+                ai_task_id,
+                "warning",
+                f"自动知识点提取第 {index} 个分块失败，将直接基于资料正文生成",
+                {"error": exc.message},
+            )
+            continue
+        try:
+            payload = parse_json_object(result.text)
+        except ValueError:
+            log_ai_task(
+                ctx,
+                ai_task_id,
+                "warning",
+                f"自动知识点提取第 {index} 个分块返回无效 JSON",
+            )
+            continue
+        raw_points = payload.get("knowledge_points")
+        if not isinstance(raw_points, list):
+            continue
+        chunk_pages = set(chunk.page_numbers)
+        with ctx.session_factory() as session:
+            document = session.get(Document, document_id)
+            if document is None or document.deleted_at is not None:
+                return ids
+            for item in raw_points:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or "").strip()
+                if not name:
+                    continue
+                page_numbers = item.get("page_numbers")
+                if page_numbers is None or page_numbers == []:
+                    page_numbers = sorted(chunk_pages)
+                if not isinstance(page_numbers, list) or not all(
+                    isinstance(value, int) and value in chunk_pages
+                    for value in page_numbers
+                ):
+                    continue
+                point, _created = upsert_extracted_knowledge_point(
+                    session,
+                    bank_id=bank_id,
+                    ai_task_id=ai_task_id,
+                    document=document,
+                    name=name,
+                    description=item.get("description"),
+                    page_numbers=sorted(set(page_numbers)),
+                    source_excerpt=item.get("source_excerpt"),
+                )
+                ids.append(point.id)
+    return list(dict.fromkeys(ids))
+
+
+def _handle_question_generation(
+    ctx: TaskContext, settings: Settings, ai_task_id: str
+) -> TaskResult:
+    with ctx.session_factory() as session:
+        ai_task = session.get(AiTask, ai_task_id)
+        if ai_task is None or ai_task.background_task_id != ctx.task_id:
+            raise PermanentTaskError("AI 任务记录不存在")
+    payload = ctx.payload
+    bank_id = payload.get("bank_id")
+    if not isinstance(bank_id, str) or not bank_id:
+        raise PermanentTaskError("题目生成缺少 bank_id")
+    requested = int(payload.get("count") or 10)
+    types = [str(item) for item in (payload.get("question_types") or [])]
+    difficulty = str(payload.get("difficulty") or "medium")
+    selected_kp_ids = [
+        str(item) for item in (payload.get("knowledge_point_ids") or [])
+    ]
+    document_id = payload.get("document_id")
+    document_id = document_id if isinstance(document_id, str) else None
+    provider, model = _model_context(ctx, ai_task)
+    begin_ai_task(ctx, ai_task_id)
+    usage_sink = _usage_sink(ctx, ai_task_id)
+    client = OpenAICompatibleClient(
+        provider,
+        model,
+        settings=settings,
+        usage_sink=usage_sink,
+        request_type="question_generation",
+    )
+    settings_map = _settings_map(ctx)
+    max_chars = int(
+        settings_map.get("ai.chunk_max_chars", DEFAULT_SETTINGS["ai.chunk_max_chars"])
+    )
+    response_format = _response_format_for(model)
+    auto_extracted_ids: list[str] = []
+    if payload.get("auto_extract_knowledge") and not selected_kp_ids and document_id:
+        auto_extracted_ids = _auto_extract_knowledge_ids(
+            ctx,
+            client,
+            bank_id=bank_id,
+            document_id=document_id,
+            ai_task_id=ai_task_id,
+            chunk_limit=max_chars,
+            response_format=response_format,
+        )
+        if auto_extracted_ids:
+            selected_kp_ids = auto_extracted_ids
+            log_ai_task(
+                ctx,
+                ai_task_id,
+                "info",
+                "已自动提取知识点，将基于知识点生成题目",
+                {"knowledge_point_ids": auto_extracted_ids},
+            )
+    with ctx.session_factory() as session:
+        document = session.get(Document, document_id) if document_id else None
+        if document_id and (document is None or document.deleted_at is not None):
+            raise PermanentTaskError("资料不存在或已删除")
+        kp_rows: list[KnowledgePoint] = []
+        if selected_kp_ids:
+            kp_rows = list(
+                session.scalars(
+                    select(KnowledgePoint)
+                    .where(KnowledgePoint.id.in_(selected_kp_ids))
+                    .order_by(KnowledgePoint.name)
+                ).all()
+            )
+            if len(kp_rows) != len(set(selected_kp_ids)):
+                raise PermanentTaskError("所选知识点不存在")
+            if any(row.deleted_at is not None or row.status != "active" for row in kp_rows):
+                raise PermanentTaskError("所选知识点不可用")
+        source_document_id = document_id
+        if not source_document_id and kp_rows:
+            document_ids = {
+                row.source_document_id
+                for row in kp_rows
+                if row.source_document_id
+            }
+            if len(document_ids) == 1:
+                candidate = session.get(Document, next(iter(document_ids)))
+                if candidate is not None and candidate.deleted_at is None:
+                    source_document_id = candidate.id
+        knowledge_points = [
+            {
+                "id": row.id,
+                "name": row.name,
+                "description": row.description,
+                "source_page_numbers": _source_pages(row.source_page_numbers_json),
+                "source_excerpt": row.source_excerpt,
+            }
+            for row in kp_rows
+        ]
+        pages: list[tuple[int, str]] = []
+        if not knowledge_points and document is not None:
+            pages = [
+                (page.page_no, page.content_text or "")
+                for page in session.scalars(
+                    select(DocumentPage)
+                    .where(
+                        DocumentPage.document_id == document.id,
+                        DocumentPage.status == "succeeded",
+                        DocumentPage.content_text.is_not(None),
+                    )
+                    .order_by(DocumentPage.page_no)
+                ).all()
+            ]
+    source_text, allowed_pages, truncated = build_generation_source(
+        pages=pages,
+        knowledge_points=knowledge_points,
+        max_chars=max_chars,
+    )
+    if not source_text:
+        raise PermanentTaskError("没有可用于生成的来源内容")
+    messages = generation_messages(
+        source_text=source_text,
+        allowed_pages=allowed_pages,
+        knowledge_point_ids=selected_kp_ids,
+        count=requested,
+        question_types=types,
+        difficulty=difficulty,
+        instructions=payload.get("instructions"),
+        truncated=truncated,
+    )
+    log_ai_task(
+        ctx,
+        ai_task_id,
+        "info",
+        "开始生成题目",
+        {
+            "requested": requested,
+            "bank_id": bank_id,
+            "document_id": document_id,
+            "knowledge_point_ids": selected_kp_ids,
+            "question_types": types,
+            "difficulty": difficulty,
+            "allowed_pages": allowed_pages,
+            "truncated": truncated,
+            "response_format": response_format,
+        },
+    )
+    kwargs: dict[str, Any] = {
+        "temperature": 0.3,
+        "request_type": "question_generation",
+    }
+    if response_format is not None:
+        kwargs["response_format"] = response_format
+    try:
+        result = client.chat(messages, **kwargs)
+    except AIClientError as exc:
+        raise PermanentTaskError(exc.message) from exc
+    ctx.check_cancelled()
+    try:
+        parsed = parse_json_object(result.text)
+    except ValueError as exc:
+        raise PermanentTaskError(str(exc)) from exc
+    raw_questions = parsed.get("questions")
+    if not isinstance(raw_questions, list):
+        raise PermanentTaskError("AI 返回缺少 questions 数组")
+
+    created = 0
+    skipped: list[dict[str, Any]] = []
+    seen_stems: set[str] = set()
+    for index, item in enumerate(raw_questions, start=1):
+        ctx.check_cancelled()
+        if created >= requested:
+            break
+        if not isinstance(item, dict):
+            skipped.append({"index": index, "reason": "题目不是对象"})
+            continue
+        question_type = str(item.get("type") or "")
+        if question_type not in types:
+            skipped.append(
+                {"index": index, "reason": f"题型不在请求范围内: {question_type}"}
+            )
+            continue
+        stem = str(item.get("stem") or "").strip()
+        if not stem:
+            skipped.append({"index": index, "reason": "题干为空"})
+            continue
+        stem_key = " ".join(stem.split()).casefold()
+        if stem_key in seen_stems:
+            skipped.append({"index": index, "reason": "题干重复"})
+            continue
+        raw_kp_ids = item.get("knowledge_point_ids") or []
+        if not isinstance(raw_kp_ids, list):
+            skipped.append({"index": index, "reason": "knowledge_point_ids 不是数组"})
+            continue
+        returned_ids = [str(value) for value in raw_kp_ids]
+        if not selected_kp_ids:
+            if returned_ids:
+                skipped.append(
+                    {"index": index, "reason": "未提供知识点时不能引用知识点"}
+                )
+                continue
+        elif any(value not in selected_kp_ids for value in returned_ids):
+            skipped.append({"index": index, "reason": "引用了未选择的知识点"})
+            continue
+        raw_pages = item.get("page_numbers", item.get("source_page_numbers", []))
+        if raw_pages is None:
+            raw_pages = []
+        if not isinstance(raw_pages, list) or not all(
+            isinstance(value, int) and not isinstance(value, bool)
+            for value in raw_pages
+        ):
+            skipped.append({"index": index, "reason": "来源页码不是整数数组"})
+            continue
+        if any(value not in allowed_pages for value in raw_pages):
+            skipped.append({"index": index, "reason": "来源页码不在允许范围内"})
+            continue
+        payload_for_question = {
+            "bank_id": bank_id,
+            "category_id": payload.get("category_id"),
+            "type": question_type,
+            "stem": stem,
+            "options": item.get("options"),
+            "answer_json": item.get("answer_json"),
+            "reference_answer": item.get("reference_answer"),
+            "explanation": item.get("explanation"),
+            "difficulty": item.get("difficulty") or difficulty,
+            "default_score": item.get("default_score", 1.0),
+            "scoring_rubric": item.get("scoring_rubric"),
+            "knowledge_point_ids": returned_ids,
+            "primary_knowledge_point_id": returned_ids[0] if returned_ids else None,
+            "tag_ids": [],
+            "source_document_id": source_document_id,
+            "source_page_numbers": raw_pages,
+            "source_excerpt": item.get("source_excerpt"),
+        }
+        try:
+            with ctx.session_factory() as session:
+                question_service.create_question(
+                    session,
+                    payload_for_question,
+                    review_status="pending_review",
+                    created_via="ai",
+                    ai_generated=True,
+                    ai_task_id=ai_task_id,
+                    change_type="ai_generate",
+                )
+        except Exception as exc:
+            skipped.append(
+                {
+                    "index": index,
+                    "reason": getattr(exc, "message", None) or str(exc) or "校验失败",
+                }
+            )
+            continue
+        created += 1
+        seen_stems.add(stem_key)
+        ctx.set_progress(max(1, min(95, int(created / max(1, requested) * 95))))
+    if created == 0:
+        raise PermanentTaskError(
+            skipped[0]["reason"] if skipped else "AI 未返回有效题目"
+        )
+    status = "succeeded" if created >= requested else "partial"
+    summary = {
+        "requested": requested,
+        "generated": created,
+        "skipped": skipped,
+        "auto_extract_knowledge": bool(payload.get("auto_extract_knowledge")),
+        "auto_extracted": len(auto_extracted_ids),
+        "truncated_source": truncated,
+    }
+    if not finish_ai_task(
+        ctx,
+        ai_task_id,
+        status=status,
+        result=summary,
+        result_count=created,
+    ):
+        raise TaskCancelled()
+    log_ai_task(ctx, ai_task_id, "info", "题目生成完成", summary)
+    return TaskResult(status=status, result=summary, progress=100)
+
+
+def handle_question_generation(ctx: TaskContext, settings: Settings) -> TaskResult:
+    ai_task_id = ctx.payload.get("ai_task_id")
+    if not isinstance(ai_task_id, str) or not ai_task_id:
+        raise PermanentTaskError("AI 任务缺少 ai_task_id")
+    try:
+        return _handle_question_generation(ctx, settings, ai_task_id)
+    except TaskCancelled:
+        finish_ai_task(
+            ctx,
+            ai_task_id,
+            status="cancelled",
+            error_code="cancelled",
+            error_message="任务已取消",
+        )
+        raise
+    except PermanentTaskError as exc:
+        finish_ai_task(
+            ctx,
+            ai_task_id,
+            status="failed",
+            error_code="failed",
+            error_message=str(exc),
+        )
+        raise
+    except Exception as exc:
+        logger.exception("question generation failed")
+        message = str(exc) or exc.__class__.__name__
+        finish_ai_task(
+            ctx,
+            ai_task_id,
+            status="failed",
+            error_code="failed",
+            error_message=message,
+        )
+        raise PermanentTaskError(message) from exc
+
+
 def register_ai_handlers(registry: HandlerRegistry, settings: Settings) -> None:
     registry.register(
         "knowledge_extraction",
         lambda ctx: handle_knowledge_extraction(ctx, settings),
+    )
+    registry.register(
+        "question_generation",
+        lambda ctx: handle_question_generation(ctx, settings),
     )
