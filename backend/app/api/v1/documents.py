@@ -1,23 +1,46 @@
 """Document upload, listing and deletion endpoints."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+import mimetypes
+
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
+from app.core.errors import NotFoundError
 from app.core.settings_defs import DEFAULT_SETTINGS
 from app.core.responses import success_response
 from app.services.document_service import (
     create_document_from_upload,
     delete_document,
     get_document_detail,
+    get_document_page_or_404,
     list_documents,
+    list_document_pages,
+    resolve_page_image_path,
     serialize_document,
+    serialize_page,
+    trigger_document_ocr,
+    trigger_document_parse,
 )
 from app.services.document_upload import remove_stored_upload, save_upload_file
 from app.services.settings_service import get_settings_map
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+
+
+class DocumentParseRequest(BaseModel):
+    force: bool = False
+    force_ocr: bool = False
+    pages: list[int] | None = None
+    ocr_languages: str | None = None
+
+
+class DocumentOcrRequest(BaseModel):
+    pages: list[int] | None = None
+    ocr_languages: str | None = None
 
 
 @router.post("", status_code=201)
@@ -114,3 +137,88 @@ def document_delete(
 ):
     delete_document(session, document_id)
     return success_response(request, {"deleted": True})
+
+
+@router.post("/{document_id}/parse")
+def document_parse(
+    request: Request,
+    document_id: str,
+    payload: DocumentParseRequest | None = Body(default=None),
+    session: Session = Depends(get_db),
+):
+    data = payload or DocumentParseRequest()
+    task = trigger_document_parse(
+        session,
+        document_id,
+        force=data.force,
+        force_ocr=data.force_ocr,
+        pages=data.pages,
+        ocr_languages=data.ocr_languages,
+    )
+    return success_response(request, {"task_id": task.id}, status_code=202)
+
+
+@router.post("/{document_id}/ocr")
+def document_ocr(
+    request: Request,
+    document_id: str,
+    payload: DocumentOcrRequest | None = Body(default=None),
+    session: Session = Depends(get_db),
+):
+    data = payload or DocumentOcrRequest()
+    task = trigger_document_ocr(
+        session,
+        document_id,
+        force=False,
+        pages=data.pages,
+        ocr_languages=data.ocr_languages,
+    )
+    return success_response(request, {"task_id": task.id}, status_code=202)
+
+
+@router.get("/{document_id}/pages")
+def document_pages(
+    request: Request,
+    document_id: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=200),
+    session: Session = Depends(get_db),
+):
+    rows, total = list_document_pages(
+        session, document_id, page=page, page_size=page_size
+    )
+    return success_response(
+        request,
+        {
+            "items": [serialize_page(row, document_id) for row in rows],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        },
+    )
+
+
+@router.get("/{document_id}/pages/{page_no}")
+def document_page_detail(
+    request: Request,
+    document_id: str,
+    page_no: int,
+    session: Session = Depends(get_db),
+):
+    page = get_document_page_or_404(session, document_id, page_no)
+    return success_response(request, serialize_page(page, document_id))
+
+
+@router.get("/{document_id}/pages/{page_no}/image")
+def document_page_image(
+    request: Request,
+    document_id: str,
+    page_no: int,
+    session: Session = Depends(get_db),
+):
+    page = get_document_page_or_404(session, document_id, page_no)
+    path = resolve_page_image_path(request.app.state.settings, page)
+    if path is None:
+        raise NotFoundError("该页面没有可用的预览图")
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return FileResponse(path, media_type=media_type)

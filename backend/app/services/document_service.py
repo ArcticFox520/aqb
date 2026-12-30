@@ -2,15 +2,22 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import (
+    BusinessValidationError,
+    ConflictError,
+    NotFoundError,
+)
+from app.core.settings_defs import DEFAULT_SETTINGS
 from app.db.base import now_ms
-from app.models import BackgroundTask, Document, QuestionBank
+from app.models import BackgroundTask, Document, DocumentPage, QuestionBank
 from app.services.document_upload import StoredUpload
+from app.services.settings_service import get_settings_map
 from app.services.task_service import cancel_task, serialize_task
 
 ACTIVE_TASK_STATUSES = ("pending", "running")
@@ -221,6 +228,193 @@ def create_document_from_upload(
         session.rollback()
         raise
     return document, task
+
+
+def _default_ocr_languages(session: Session) -> str:
+    try:
+        return str(get_settings_map(session).get("ocr.languages", DEFAULT_SETTINGS["ocr.languages"]))
+    except Exception:
+        return str(DEFAULT_SETTINGS["ocr.languages"])
+
+
+def _normalize_pages(document: Document, pages: list[int] | None) -> list[int] | None:
+    if pages is None:
+        return None
+    if not pages:
+        raise BusinessValidationError("请选择至少一页")
+    selected = sorted({int(page) for page in pages})
+    if document.page_count and any(
+        page < 1 or page > document.page_count for page in selected
+    ):
+        raise BusinessValidationError(f"页面范围无效：文档共 {document.page_count} 页")
+    return selected
+
+
+def _prepare_active_tasks(
+    session: Session, document: Document, *, force: bool
+) -> Document:
+    active = active_document_tasks(session, document.id)
+    if not active:
+        return document
+    if not force:
+        raise ConflictError(
+            "资料正在解析中",
+            data={"task_id": active[0].id, "status": active[0].status},
+        )
+    for task in active:
+        try:
+            cancel_task(session, task.id)
+        except ConflictError:
+            pass
+    session.expire_all()
+    return get_document_or_404(session, document.id)
+
+
+def trigger_document_parse(
+    session: Session,
+    document_id: str,
+    *,
+    force: bool = False,
+    force_ocr: bool = False,
+    pages: list[int] | None = None,
+    ocr_languages: str | None = None,
+) -> BackgroundTask:
+    document = get_document_or_404(session, document_id)
+    selected = _normalize_pages(document, pages)
+    document = _prepare_active_tasks(session, document, force=force)
+    languages = ocr_languages or _default_ocr_languages(session)
+    task = create_document_task(
+        session,
+        document,
+        task_type="document_parse",
+        config={
+            "force": bool(force),
+            "force_ocr": bool(force_ocr),
+            "pages": selected,
+            "ocr_languages": languages,
+        },
+    )
+    session.commit()
+    return task
+
+
+def trigger_document_ocr(
+    session: Session,
+    document_id: str,
+    *,
+    force: bool = False,
+    pages: list[int] | None = None,
+    ocr_languages: str | None = None,
+) -> BackgroundTask:
+    document = get_document_or_404(session, document_id)
+    selected = _normalize_pages(document, pages)
+    if selected is None:
+        has_images = session.scalar(
+            select(func.count())
+            .select_from(DocumentPage)
+            .where(
+                DocumentPage.document_id == document_id,
+                DocumentPage.image_relative_path.is_not(None),
+            )
+        )
+        if not has_images:
+            raise ConflictError("没有可 OCR 的页面图片")
+    else:
+        rows = list(
+            session.scalars(
+                select(DocumentPage).where(
+                    DocumentPage.document_id == document_id,
+                    DocumentPage.page_no.in_(selected),
+                )
+            ).all()
+        )
+        if len(rows) != len(selected):
+            raise BusinessValidationError("指定的页面不存在")
+        if any(not row.image_relative_path for row in rows):
+            raise ConflictError("所选的页面没有可 OCR 的页面图片")
+    document = _prepare_active_tasks(session, document, force=force)
+    languages = ocr_languages or _default_ocr_languages(session)
+    task = create_document_task(
+        session,
+        document,
+        task_type="ocr",
+        config={"pages": selected, "ocr_languages": languages},
+    )
+    session.commit()
+    return task
+
+
+def serialize_page(page: DocumentPage, document_id: str) -> dict[str, Any]:
+    return {
+        "page_no": page.page_no,
+        "status": page.status,
+        "extraction_method": page.extraction_method,
+        "content_text": page.content_text,
+        "char_count": page.char_count,
+        "ocr_confidence": page.ocr_confidence,
+        "image_url": (
+            f"/api/v1/documents/{document_id}/pages/{page.page_no}/image"
+            if page.image_relative_path
+            else None
+        ),
+        "width": page.width,
+        "height": page.height,
+        "error_message": page.error_message,
+        "updated_at": page.updated_at,
+    }
+
+
+def list_document_pages(
+    session: Session,
+    document_id: str,
+    *,
+    page: int = 1,
+    page_size: int = 100,
+) -> tuple[list[DocumentPage], int]:
+    get_document_or_404(session, document_id)
+    total = int(
+        session.scalar(
+            select(func.count())
+            .select_from(DocumentPage)
+            .where(DocumentPage.document_id == document_id)
+        )
+        or 0
+    )
+    rows = list(
+        session.scalars(
+            select(DocumentPage)
+            .where(DocumentPage.document_id == document_id)
+            .order_by(DocumentPage.page_no)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+    )
+    return rows, total
+
+
+def get_document_page_or_404(
+    session: Session, document_id: str, page_no: int
+) -> DocumentPage:
+    get_document_or_404(session, document_id)
+    page = session.scalar(
+        select(DocumentPage).where(
+            DocumentPage.document_id == document_id,
+            DocumentPage.page_no == page_no,
+        )
+    )
+    if page is None:
+        raise NotFoundError("页面不存在")
+    return page
+
+
+def resolve_page_image_path(settings, page: DocumentPage) -> Path | None:
+    if not page.image_relative_path:
+        return None
+    base = settings.uploads_dir.resolve()
+    path = (base / page.image_relative_path).resolve()
+    if not path.is_relative_to(base) or not path.is_file():
+        return None
+    return path
 
 
 def delete_document(session: Session, document_id: str) -> None:

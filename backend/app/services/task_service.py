@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, NotFoundError
 from app.db.base import now_ms
-from app.models import AiTask, BackgroundTask, BackgroundTaskLog
+from app.models import AiTask, BackgroundTask, BackgroundTaskLog, Document
 
 
 def _parse(raw: str | None) -> Any:
@@ -187,6 +187,20 @@ def retry_task(session: Session, task_id: str) -> BackgroundTask:
         raise ConflictError(
             "只有失败或已取消的任务可以重试", data={"status": old.status}
         )
+    document = None
+    if old.related_entity_type == "document" and old.task_type in {"document_parse", "ocr"}:
+        document = (
+            session.get(Document, old.related_entity_id)
+            if old.related_entity_id
+            else None
+        )
+        if document is None or document.deleted_at is not None:
+            raise ConflictError("资料不存在或已删除，不能重试", data={"task_id": old.id})
+        if document.latest_task_id != old.id:
+            raise ConflictError(
+                "该资料已有更新的任务，请使用资料解析接口重试",
+                data={"latest_task_id": document.latest_task_id},
+            )
     new = BackgroundTask(
         task_type=old.task_type,
         payload_json=old.payload_json,
@@ -199,6 +213,12 @@ def retry_task(session: Session, task_id: str) -> BackgroundTask:
     )
     session.add(new)
     session.flush()
+    if document is not None:
+        document.latest_task_id = new.id
+        document.status = "queued"
+        document.error_message = None
+        document.parse_started_at = None
+        document.parse_finished_at = None
     session.add(
         BackgroundTaskLog(
             task_id=old.id,
