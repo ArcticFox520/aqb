@@ -154,7 +154,8 @@ def submit_practice_answers(
     result = answer_service.submit_answers(
         session, practice_session, data.question_ids
     )
-    return success_response(request, result)
+    has_tasks = any(item.get("task_id") for item in result.get("results", []))
+    return success_response(request, result, status_code=202 if has_tasks else 200)
 
 
 @router.post("/sessions/{session_id}/pause")

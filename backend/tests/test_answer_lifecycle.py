@@ -117,7 +117,7 @@ def test_answer_drafts_submit_rule_grading_and_reanswer_history(client, session_
     assert results[fill["id"]]["score"] == 1.0
     assert results[subjective["id"]]["status"] == "submitted"
     assert results[subjective["id"]]["grading_status"] == "pending"
-    assert "task_id" not in results[subjective["id"]]
+    assert results[subjective["id"]]["task_id"] is None
 
     detail = client.get(f"/api/v1/practice/sessions/{session_id}").json()["data"]
     reveal = {item["question_id"]: item["reveal"] for item in detail["questions"]}

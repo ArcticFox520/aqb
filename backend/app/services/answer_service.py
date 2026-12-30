@@ -7,7 +7,13 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import BusinessValidationError, ConflictError, NotFoundError
+from app.core.errors import (
+    AppError,
+    BusinessValidationError,
+    ConflictError,
+    ErrorCode,
+    NotFoundError,
+)
 from app.db.base import now_ms
 from app.models import (
     AnswerRecord,
@@ -329,10 +335,21 @@ def submit_answers(
         answer.submitted_at = now
         answer.updated_at = now
         grading = None
+        grading_task = None
         if question_type in OBJECTIVE_TYPES and _loads(answer.answer_json) is not None:
             grading = _rule_grade(
                 session, answer, snapshot, float(ref.get("score") or 1.0)
             )
+        else:
+            try:
+                from app.services import ai_grading_service
+
+                grading_task, _ai_task, _purpose = ai_grading_service.trigger_grading(
+                    session, answer, force=False
+                )
+            except AppError as exc:
+                if exc.code != ErrorCode.MODEL_CAPABILITY:
+                    raise
         results.append(
             {
                 "question_id": answer.question_id,
@@ -341,6 +358,7 @@ def submit_answers(
                 "grading_status": "confirmed" if grading is not None else "pending",
                 "score": grading.final_score if grading is not None else None,
                 "max_score": float(ref.get("score") or 1.0),
+                "task_id": grading_task.id if grading_task is not None else None,
             }
         )
         practice_session.current_index = max(0, index)

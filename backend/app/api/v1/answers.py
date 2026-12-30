@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.core.responses import success_response
-from app.services import attachment_service, recognition_service
+from app.services import ai_grading_service, attachment_service, recognition_service
 
 router = APIRouter(prefix="/answers", tags=["answers"])
 
@@ -32,6 +32,10 @@ class RecognizeRequest(BaseModel):
 
 class RecognitionConfirmRequest(BaseModel):
     text: str
+
+
+class GradeRequest(BaseModel):
+    force: bool = False
 
 
 @router.get("/{answer_id}")
@@ -98,6 +102,25 @@ def confirm_answer_recognition(
     answer = recognition_service.confirm_recognition(session, answer, text=body.text)
     return success_response(
         request, attachment_service.serialize_answer(session, answer)
+    )
+
+
+@router.post("/{answer_id}/grade", status_code=202)
+def grade_answer(
+    request: Request,
+    answer_id: str,
+    body: GradeRequest | None = None,
+    session: Session = Depends(get_db),
+):
+    answer = attachment_service.get_answer_or_404(session, answer_id)
+    data = body or GradeRequest()
+    task, ai_task, purpose = ai_grading_service.trigger_grading(
+        session, answer, force=data.force
+    )
+    return success_response(
+        request,
+        {"task_id": task.id, "ai_task_id": ai_task.id, "purpose": purpose},
+        status_code=202,
     )
 
 
