@@ -6,11 +6,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app.core.errors import UnavailableError
+from app.core.errors import BusinessValidationError, ConflictError, UnavailableError
 from app.core.responses import success_response
 from app.core.secrets import SecretError
 from app.models import AiProvider
-from app.services import ai_service
+from app.services import ai_service, ai_task_service, knowledge_service
+from app.services.document_service import get_document_or_404
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -65,6 +66,15 @@ class AITestRequest(BaseModel):
     provider_id: str
     model_id: str | None = None
     checks: list[str] = Field(default_factory=lambda: ["connectivity"])
+
+
+class KnowledgeExtractionRequest(BaseModel):
+    document_id: str
+    bank_id: str
+    model_id: str | None = None
+    instructions: str | None = None
+    page_from: int | None = None
+    page_to: int | None = None
 
 
 @router.get("/providers")
@@ -262,3 +272,144 @@ def test_ai(
         transport=getattr(request.app.state, "ai_transport", None),
     )
     return success_response(request, result)
+
+
+@router.post("/knowledge-extraction", status_code=202)
+def knowledge_extraction(
+    request: Request,
+    body: KnowledgeExtractionRequest,
+    session: Session = Depends(get_db),
+):
+    document = get_document_or_404(session, body.document_id)
+    if document.parsed_page_count <= 0:
+        raise ConflictError("资料尚未解析，至少需要一页成功解析")
+    knowledge_service.get_bank_or_404(session, body.bank_id)
+    if body.page_from is not None and body.page_from < 1:
+        raise BusinessValidationError("page_from 必须大于 0")
+    if body.page_to is not None and body.page_to < 1:
+        raise BusinessValidationError("page_to 必须大于 0")
+    if (
+        body.page_from is not None
+        and body.page_to is not None
+        and body.page_from > body.page_to
+    ):
+        raise BusinessValidationError("page_from 不能大于 page_to")
+    if document.page_count and (
+        (body.page_from or 0) > document.page_count
+        or (body.page_to or 0) > document.page_count
+    ):
+        raise BusinessValidationError("页面范围超出资料页数")
+    provider, model = ai_service.resolve_model_for_purpose(
+        session, "knowledge_extraction", body.model_id
+    )
+    background, ai_task = knowledge_service.create_knowledge_extraction_task(
+        session,
+        document=document,
+        bank_id=body.bank_id,
+        provider=provider,
+        model=model,
+        instructions=body.instructions,
+        page_from=body.page_from,
+        page_to=body.page_to,
+    )
+    return success_response(
+        request,
+        {"task_id": background.id, "ai_task_id": ai_task.id},
+        status_code=202,
+    )
+
+
+@router.get("/tasks")
+def ai_tasks(
+    request: Request,
+    task_type: str | None = None,
+    status: str | None = None,
+    document_id: str | None = None,
+    related_entity_type: str | None = None,
+    related_entity_id: str | None = None,
+    from_ts: int | None = Query(default=None, alias="from"),
+    to_ts: int | None = Query(default=None, alias="to"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+    session: Session = Depends(get_db),
+):
+    tasks, total = ai_task_service.list_ai_tasks(
+        session,
+        task_type=task_type,
+        status=status,
+        document_id=document_id,
+        related_entity_type=related_entity_type,
+        related_entity_id=related_entity_id,
+        from_ts=from_ts,
+        to_ts=to_ts,
+        page=page,
+        page_size=page_size,
+    )
+    return success_response(
+        request,
+        {
+            "items": [ai_task_service.serialize_ai_task(task) for task in tasks],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        },
+    )
+
+
+@router.get("/tasks/{task_id}")
+def ai_task_detail(
+    request: Request, task_id: str, session: Session = Depends(get_db)
+):
+    task = ai_task_service.get_ai_task_or_404(session, task_id)
+    return success_response(
+        request, ai_task_service.serialize_ai_task(task, detail=True)
+    )
+
+
+@router.get("/tasks/{task_id}/logs")
+def ai_task_logs(
+    request: Request,
+    task_id: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=500),
+    session: Session = Depends(get_db),
+):
+    items, total = ai_task_service.list_ai_task_logs(
+        session, task_id, page=page, page_size=page_size
+    )
+    return success_response(
+        request,
+        {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        },
+    )
+
+
+@router.get("/usage")
+def ai_usage(
+    request: Request,
+    provider_id: str | None = None,
+    model_id: str | None = None,
+    request_type: str | None = None,
+    status: str | None = None,
+    from_ts: int | None = Query(default=None, alias="from"),
+    to_ts: int | None = Query(default=None, alias="to"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+    session: Session = Depends(get_db),
+):
+    data = ai_task_service.list_ai_usage(
+        session,
+        provider_id=provider_id,
+        model_id=model_id,
+        request_type=request_type,
+        status=status,
+        from_ts=from_ts,
+        to_ts=to_ts,
+        page=page,
+        page_size=page_size,
+    )
+    return success_response(request, data)

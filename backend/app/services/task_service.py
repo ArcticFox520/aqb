@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ConflictError, NotFoundError
 from app.db.base import now_ms
 from app.models import AiTask, BackgroundTask, BackgroundTaskLog, Document
+from app.services.ai_task_service import reconcile_ai_task_for_background
 from app.services.document_state import reconcile_document_task
 
 
@@ -154,6 +155,13 @@ def cancel_task(session: Session, task_id: str) -> BackgroundTask:
                     error_message="任务已取消",
                     now=now,
                 )
+                reconcile_ai_task_for_background(
+                    session,
+                    task,
+                    task_status="cancelled",
+                    error_message="任务已取消",
+                    now=now,
+                )
             session.add(
                 BackgroundTaskLog(task_id=task_id, level="warning", message="任务已取消")
             )
@@ -211,6 +219,56 @@ def retry_task(session: Session, task_id: str) -> BackgroundTask:
                 "该资料已有更新的任务，请使用资料解析接口重试",
                 data={"latest_task_id": document.latest_task_id},
             )
+    old_ai = session.scalar(
+        select(AiTask).where(AiTask.background_task_id == old.id)
+    )
+    if old_ai is not None:
+        new_ai = AiTask(
+            task_type=old_ai.task_type,
+            status="pending",
+            provider_id=old_ai.provider_id,
+            model_id=old_ai.model_id,
+            provider_name=old_ai.provider_name,
+            model_name=old_ai.model_name,
+            document_id=old_ai.document_id,
+            related_entity_type=old_ai.related_entity_type,
+            related_entity_id=old_ai.related_entity_id,
+            params_json=old_ai.params_json,
+            result_count=0,
+        )
+        session.add(new_ai)
+        session.flush()
+        old_payload = _parse(old.payload_json) or {}
+        old_payload.pop("ai_task_id", None)
+        new = BackgroundTask(
+            task_type=old.task_type,
+            payload_json=json.dumps(
+                {"ai_task_id": new_ai.id, **old_payload},
+                ensure_ascii=False,
+            ),
+            related_entity_type="ai_task",
+            related_entity_id=new_ai.id,
+            priority=old.priority,
+            max_attempts=old.max_attempts,
+            timeout_seconds=old.timeout_seconds,
+            retry_of_task_id=old.id,
+        )
+        session.add(new)
+        session.flush()
+        new_ai.background_task_id = new.id
+        session.add(
+            BackgroundTaskLog(
+                task_id=old.id,
+                level="info",
+                message="已创建重试任务",
+                details_json=json.dumps(
+                    {"new_task_id": new.id, "new_ai_task_id": new_ai.id},
+                    ensure_ascii=False,
+                ),
+            )
+        )
+        session.commit()
+        return new
     new = BackgroundTask(
         task_type=old.task_type,
         payload_json=old.payload_json,
