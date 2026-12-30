@@ -3,7 +3,7 @@
 **项目：** AI 智能题库系统（局域网部署）
 **文档版本：** V1.0（用户已确认按推荐方案执行）
 **依据：** `AGENT.md` 全部章节；当前工作区 `D:\FOX\VScode\题库`。
-**状态：** 阶段一、阶段二已通过验收并合并到 `main`；阶段三尚未开始。报告见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)、[`docs/phase-reports/phase-2.md`](phase-reports/phase-2.md)。本文档其余部分保留为初始设计与六阶段计划。
+**状态：** 阶段一、阶段二已通过验收并合并到 `main`；阶段三正在实施，计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](superpowers/plans/2026-12-30-phase3-ai-generation.md)。报告见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)、[`docs/phase-reports/phase-2.md`](phase-reports/phase-2.md)。本文档其余部分保留为初始设计与六阶段计划。
 
 ---
 

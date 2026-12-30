@@ -6,7 +6,7 @@
 
 - **阶段一（项目初始化与基础架构）已完成并合并到 `main`**；报告见 [`docs/phase-reports/phase-1.md`](docs/phase-reports/phase-1.md)。
 - **阶段二（资料管理与文档解析）已完成、通过验收并合并到 `main`**；报告见 [`docs/phase-reports/phase-2.md`](docs/phase-reports/phase-2.md)。
-- 阶段三起（AI 生成、练习与阅卷、考试统计、备份）尚未开始。
+- **阶段三（AI 接入与题库生成）正在实施**；当前开发分支为 `phase-3-ai-generation`，实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)。阶段四起（练习、阅卷、考试统计、备份）尚未开始。
 - 设计文档：[实施计划](docs/00-implementation-plan.md)、[数据库 Schema](docs/01-database-schema.md)、[API Schema](docs/02-api-schema.md)、[前端页面与组件](docs/03-frontend-pages-components.md)、[可行性与冲突分析](docs/04-feasibility-conflicts.md)。
 
 ## 环境要求
