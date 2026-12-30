@@ -1,12 +1,12 @@
-"""Built-in task handlers.
-
-Later phases register document, AI, grading, import/export and backup handlers
-here. Phase 1 ships the queue and worker without business handlers.
-"""
+"""Built-in task handlers."""
 from __future__ import annotations
 
+from app.core.config import Settings, get_settings
+from app.workers.document_handlers import register_document_handlers
 from app.workers.registry import HandlerRegistry
 
 
-def build_default_registry() -> HandlerRegistry:
-    return HandlerRegistry()
+def build_default_registry(settings: Settings | None = None) -> HandlerRegistry:
+    registry = HandlerRegistry()
+    register_document_handlers(registry, settings or get_settings())
+    return registry

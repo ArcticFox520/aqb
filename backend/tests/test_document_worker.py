@@ -1,0 +1,346 @@
+import threading
+
+import pytest
+from sqlalchemy import select
+
+from app.document_parser.ocr import OCRService
+from app.models import BackgroundTask, BackgroundTaskLog, Document, DocumentPage
+from app.services.document_service import create_document_task
+from app.services.settings_service import update_settings
+from app.services.task_service import cancel_task
+from app.workers.handlers import build_default_registry
+from app.workers.runner import TaskWorker
+from doc_samples import (
+    cjk_font_path,
+    make_mixed_pdf,
+    make_scanned_pdf,
+    make_text_pdf,
+)
+
+
+def _font():
+    font = cjk_font_path()
+    if font is None:
+        pytest.skip("需要中文字体生成扫描 PDF 样本")
+    return font
+
+
+def _upload(client, source, *, auto_parse=True):
+    return client.post(
+        "/api/v1/documents",
+        files={"file": (source.name, source.read_bytes(), "application/octet-stream")},
+        data={"auto_parse": "true" if auto_parse else "false"},
+    )
+
+
+def _worker(session_factory, settings):
+    return TaskWorker(
+        session_factory,
+        build_default_registry(settings),
+        settings,
+        worker_id="document-test-worker",
+    )
+
+
+def _new_task(session_factory, document_id, task_type, config):
+    with session_factory() as session:
+        document = session.get(Document, document_id)
+        task = create_document_task(
+            session, document, task_type=task_type, config=config
+        )
+        session.commit()
+        return task.id
+
+
+def _set_setting(session_factory, key, value):
+    with session_factory() as session:
+        update_settings(session, {key: value})
+
+
+def _pages(session_factory, document_id):
+    with session_factory() as session:
+        return list(
+            session.scalars(
+                select(DocumentPage)
+                .where(DocumentPage.document_id == document_id)
+                .order_by(DocumentPage.page_no)
+            ).all()
+        )
+
+
+def test_registry_registers_document_handlers(settings):
+    registry = build_default_registry(settings)
+    assert {"document_parse", "ocr"}.issubset(set(registry.registered_types()))
+
+
+def test_auto_parse_text_pdf_persists_pages(client, session_factory, settings, tmp_path):
+    source = make_text_pdf(
+        tmp_path / "notes.pdf",
+        [
+            "Chapter one text is long enough for direct extraction.",
+            "Chapter two text is also long enough for direct extraction.",
+        ],
+    )
+    response = _upload(client, source)
+    assert response.status_code == 201
+    document = response.json()["data"]
+    task_id = document["latest_task_id"]
+
+    assert _worker(session_factory, settings).run_once() is True
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        stored = session.get(Document, document["id"])
+        pages = list(
+            session.scalars(
+                select(DocumentPage)
+                .where(DocumentPage.document_id == document["id"])
+                .order_by(DocumentPage.page_no)
+            ).all()
+        )
+        logs = list(
+            session.scalars(
+                select(BackgroundTaskLog).where(BackgroundTaskLog.task_id == task_id)
+            ).all()
+        )
+    assert task.status == "succeeded"
+    assert stored.status == "parsed"
+    assert stored.page_count == 2
+    assert stored.parsed_page_count == 2
+    assert stored.ocr_page_count == 0
+    assert [page.page_no for page in pages] == [1, 2]
+    assert all(page.status == "succeeded" for page in pages)
+    assert all(page.extraction_method == "text" for page in pages)
+    assert "Chapter one" in (pages[0].content_text or "")
+    assert logs
+
+
+def test_scanned_pdf_ocr_succeeds(client, session_factory, settings, tmp_path):
+    font = _font()
+    source = make_scanned_pdf(tmp_path / "scan.pdf", ["人工智能 OCR 123"], font)
+    response = _upload(client, source)
+    task_id = response.json()["data"]["latest_task_id"]
+    document_id = response.json()["data"]["id"]
+
+    assert _worker(session_factory, settings).run_once() is True
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        stored = session.get(Document, document_id)
+        page = session.scalar(
+            select(DocumentPage).where(DocumentPage.document_id == document_id)
+        )
+    assert task.status == "succeeded"
+    assert stored.status == "parsed"
+    assert stored.ocr_page_count == 1
+    assert page.status == "succeeded"
+    assert page.extraction_method == "ocr"
+    assert "人工智能" in (page.content_text or "")
+    assert page.ocr_confidence is not None
+
+
+def test_mixed_pdf_with_missing_ocr_is_partial(
+    client, session_factory, settings, tmp_path
+):
+    _set_setting(session_factory, "ocr.tesseract_cmd", str(tmp_path / "missing-tesseract.exe"))
+    source = make_mixed_pdf(
+        tmp_path / "mixed.pdf",
+        ["Text pages stay available when OCR is missing."],
+        "人工智能 OCR",
+        _font(),
+    )
+    response = _upload(client, source)
+    document = response.json()["data"]
+    task_id = document["latest_task_id"]
+    assert _worker(session_factory, settings).run_once() is True
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        stored = session.get(Document, document["id"])
+        pages = _pages(session_factory, document["id"])
+        logs = list(
+            session.scalars(
+                select(BackgroundTaskLog).where(BackgroundTaskLog.task_id == task_id)
+            ).all()
+        )
+    assert task.status == "partial"
+    assert stored.status == "partially_parsed"
+    assert stored.page_count == 2
+    assert stored.parsed_page_count == 1
+    assert [page.status for page in pages] == ["succeeded", "failed"]
+    assert pages[1].error_message
+    assert any("失败" in log.message or "OCR" in log.message for log in logs)
+
+
+def test_all_scanned_pdf_without_ocr_fails_then_recovers(
+    client, session_factory, settings, tmp_path
+):
+    _set_setting(session_factory, "ocr.tesseract_cmd", str(tmp_path / "missing-tesseract.exe"))
+    source = make_scanned_pdf(tmp_path / "scan.pdf", ["人工智能 OCR 123"], _font())
+    response = _upload(client, source)
+    document = response.json()["data"]
+    first_task_id = document["latest_task_id"]
+    assert _worker(session_factory, settings).run_once() is True
+    with session_factory() as session:
+        first_task = session.get(BackgroundTask, first_task_id)
+        stored = session.get(Document, document["id"])
+    assert first_task.status == "failed"
+    assert stored.status == "failed"
+    assert stored.parsed_page_count == 0
+
+    _set_setting(session_factory, "ocr.tesseract_cmd", "")
+    second_task_id = _new_task(
+        session_factory,
+        document["id"],
+        "document_parse",
+        {"force": True, "force_ocr": False, "pages": None, "ocr_languages": "chi_sim+eng"},
+    )
+    assert _worker(session_factory, settings).run_once() is True
+    with session_factory() as session:
+        second_task = session.get(BackgroundTask, second_task_id)
+        stored = session.get(Document, document["id"])
+    assert second_task.status == "succeeded"
+    assert stored.status == "parsed"
+
+
+def test_force_ocr_reprocesses_text_pages(client, session_factory, settings, tmp_path):
+    source = make_text_pdf(tmp_path / "text.pdf", ["Text page for forced OCR verification."])
+    response = _upload(client, source)
+    document = response.json()["data"]
+    worker = _worker(session_factory, settings)
+    assert worker.run_once() is True
+    task_id = _new_task(
+        session_factory,
+        document["id"],
+        "document_parse",
+        {"force": True, "force_ocr": True, "pages": None, "ocr_languages": "chi_sim+eng"},
+    )
+    assert worker.run_once() is True
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        page = session.scalar(
+            select(DocumentPage).where(DocumentPage.document_id == document["id"])
+        )
+    assert task.status == "succeeded"
+    assert page.extraction_method == "ocr"
+
+
+def test_page_subset_parse_creates_pending_pages(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(
+        tmp_path / "three.pdf",
+        [
+            "First page text has more than twenty characters.",
+            "Second page text has more than twenty characters.",
+            "Third page text has more than twenty characters.",
+        ],
+    )
+    response = _upload(client, source, auto_parse=False)
+    document = response.json()["data"]
+    task_id = _new_task(
+        session_factory,
+        document["id"],
+        "document_parse",
+        {"force": False, "force_ocr": False, "pages": [2], "ocr_languages": "chi_sim+eng"},
+    )
+    assert _worker(session_factory, settings).run_once() is True
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        stored = session.get(Document, document["id"])
+    pages = _pages(session_factory, document["id"])
+    assert task.status == "succeeded"
+    assert stored.status == "partially_parsed"
+    assert stored.page_count == 3
+    assert [page.status for page in pages] == ["pending", "succeeded", "pending"]
+    assert "Second page" in (pages[1].content_text or "")
+
+
+def test_ocr_task_updates_existing_page(client, session_factory, settings, tmp_path):
+    source = make_text_pdf(tmp_path / "text.pdf", ["Text page available for a re-OCR task."])
+    response = _upload(client, source)
+    document = response.json()["data"]
+    worker = _worker(session_factory, settings)
+    assert worker.run_once() is True
+    task_id = _new_task(
+        session_factory,
+        document["id"],
+        "ocr",
+        {"pages": [1], "ocr_languages": "chi_sim+eng"},
+    )
+    assert worker.run_once() is True
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        stored = session.get(Document, document["id"])
+        page = session.scalar(
+            select(DocumentPage).where(DocumentPage.document_id == document["id"])
+        )
+    assert task.status == "succeeded"
+    assert stored.status == "parsed"
+    assert stored.ocr_page_count == 1
+    assert page.extraction_method == "ocr"
+    assert page.image_relative_path
+
+
+def test_cancel_running_parse_marks_document_cancelled(
+    client, session_factory, settings, tmp_path, monkeypatch
+):
+    source = make_scanned_pdf(tmp_path / "scan.pdf", ["人工智能 OCR 123"], _font())
+    response = _upload(client, source)
+    document = response.json()["data"]
+    task_id = document["latest_task_id"]
+    started = threading.Event()
+    release = threading.Event()
+    original = OCRService.recognize
+
+    def slow_recognize(self, image_path):
+        started.set()
+        release.wait(timeout=5)
+        return original(self, image_path)
+
+    monkeypatch.setattr(OCRService, "recognize", slow_recognize)
+    worker = _worker(session_factory, settings)
+    thread = threading.Thread(target=worker.run_once)
+    thread.start()
+    try:
+        assert started.wait(timeout=5)
+        with session_factory() as session:
+            cancel_task(session, task_id)
+    finally:
+        release.set()
+        thread.join(timeout=10)
+    assert not thread.is_alive()
+    with session_factory() as session:
+        task = session.get(BackgroundTask, task_id)
+        stored = session.get(Document, document["id"])
+    assert task.status == "cancelled"
+    assert stored.status == "cancelled"
+
+
+def test_stale_document_task_does_not_overwrite_newer_task(
+    client, session_factory, settings, tmp_path
+):
+    source = make_text_pdf(tmp_path / "text.pdf", ["Stale guard needs a real text PDF page."])
+    response = _upload(client, source)
+    document = response.json()["data"]
+    first_task_id = document["latest_task_id"]
+    second_task_id = _new_task(
+        session_factory,
+        document["id"],
+        "document_parse",
+        {"force": True, "force_ocr": False, "pages": None, "ocr_languages": "chi_sim+eng"},
+    )
+    worker = _worker(session_factory, settings)
+    assert worker.run_once() is True
+    with session_factory() as session:
+        first_task = session.get(BackgroundTask, first_task_id)
+        second_task = session.get(BackgroundTask, second_task_id)
+        stored = session.get(Document, document["id"])
+    assert first_task.status == "cancelled"
+    assert second_task.status == "pending"
+    assert stored.status == "queued"
+    assert _pages(session_factory, document["id"]) == []
+
+    assert worker.run_once() is True
+    with session_factory() as session:
+        second_task = session.get(BackgroundTask, second_task_id)
+        stored = session.get(Document, document["id"])
+    assert second_task.status == "succeeded"
+    assert stored.status == "parsed"

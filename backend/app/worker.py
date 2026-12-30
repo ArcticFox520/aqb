@@ -35,7 +35,7 @@ def main() -> int:
         with session_scope(session_factory) as session:
             seed_default_settings(session)
 
-        registry = build_default_registry()
+        registry = build_default_registry(settings)
         stop_event = threading.Event()
 
         def _stop(signum, frame) -> None:
