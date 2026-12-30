@@ -13,6 +13,7 @@ from app.core.settings_defs import QUESTION_TYPES
 from app.db.base import now_ms
 from app.models import (
     AnswerRecord,
+    AnswerAttachment,
     Category,
     Favorite,
     GradingResult,
@@ -350,6 +351,17 @@ def serialize_session(
         ).all()
     }
     answer_ids = [answer.id for answer in answers.values()]
+    attachments: dict[str, list[Any]] = {}
+    if answer_ids:
+        for attachment in session.scalars(
+            select(AnswerAttachment)
+            .where(
+                AnswerAttachment.answer_record_id.in_(answer_ids),
+                AnswerAttachment.deleted_at.is_(None),
+            )
+            .order_by(AnswerAttachment.sort_order, AnswerAttachment.created_at)
+        ).all():
+            attachments.setdefault(attachment.answer_record_id, []).append(attachment)
     current_gradings = {
         grading.answer_record_id: grading
         for grading in (
@@ -396,7 +408,20 @@ def serialize_session(
                 "answer_text": answer.answer_text if answer else None,
                 "answer_json": _loads(answer.answer_json) if answer else None,
                 "recognition_status": answer.recognition_status if answer else "none",
-                "attachments": [],
+                "attachments": (
+                    [
+                        {
+                            "id": attachment.id,
+                            "sort_order": attachment.sort_order,
+                            "original_filename": attachment.original_filename,
+                            "recognition_status": attachment.recognition_status,
+                            "processed": attachment.processed_relative_path is not None,
+                        }
+                        for attachment in attachments.get(answer.id, [])
+                    ]
+                    if answer
+                    else []
+                ),
             },
             "reveal": reveal,
         }
