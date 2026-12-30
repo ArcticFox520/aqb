@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.core.responses import success_response
-from app.services import attachment_service
+from app.services import attachment_service, recognition_service
 
 router = APIRouter(prefix="/answers", tags=["answers"])
 
@@ -23,6 +23,15 @@ class AttachmentProcessRequest(BaseModel):
 
 class AttachmentReorderRequest(BaseModel):
     attachment_ids: list[str]
+
+
+class RecognizeRequest(BaseModel):
+    attachment_ids: list[str] | None = None
+    method: str = "auto"
+
+
+class RecognitionConfirmRequest(BaseModel):
+    text: str
 
 
 @router.get("/{answer_id}")
@@ -53,6 +62,42 @@ async def upload_answer_attachments(
         request,
         [attachment_service.serialize_attachment(item) for item in attachments],
         status_code=201,
+    )
+
+
+@router.post("/{answer_id}/recognize", status_code=202)
+def recognize_answer(
+    request: Request,
+    answer_id: str,
+    body: RecognizeRequest,
+    session: Session = Depends(get_db),
+):
+    answer = attachment_service.get_answer_or_404(session, answer_id)
+    task, _ai_task, effective = recognition_service.recognize_answer(
+        session,
+        answer,
+        attachment_ids=body.attachment_ids,
+        method=body.method,
+        settings=request.app.state.settings,
+    )
+    return success_response(
+        request,
+        {"task_id": task.id, "method": effective},
+        status_code=202,
+    )
+
+
+@router.post("/{answer_id}/recognition/confirm")
+def confirm_answer_recognition(
+    request: Request,
+    answer_id: str,
+    body: RecognitionConfirmRequest,
+    session: Session = Depends(get_db),
+):
+    answer = attachment_service.get_answer_or_404(session, answer_id)
+    answer = recognition_service.confirm_recognition(session, answer, text=body.text)
+    return success_response(
+        request, attachment_service.serialize_answer(session, answer)
     )
 
 
