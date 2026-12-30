@@ -183,6 +183,47 @@ def test_error_responses_have_request_id(settings, client, session):
     assert second.headers["X-Request-ID"] == second.json()["request_id"]
 
 
+def test_rate_limit_does_not_count_static_assets(client, session):
+    update_settings(
+        session,
+        {
+            "security.rate_limit": {
+                "enabled": True,
+                "default_per_minute": 2,
+                "ai_per_minute": 2,
+                "upload_per_minute": 2,
+            }
+        },
+    )
+    _invalidate(client)
+    for _ in range(5):
+        assert client.get("/css/tokens.css").status_code == 200
+    assert client.get("/api/v1/system/info").status_code == 200
+    assert client.get("/api/v1/system/info").status_code == 200
+    assert client.get("/api/v1/system/info").status_code == 429
+
+
+def test_rate_limit_does_not_count_page_image_requests(client, session):
+    update_settings(
+        session,
+        {
+            "security.rate_limit": {
+                "enabled": True,
+                "default_per_minute": 2,
+                "ai_per_minute": 2,
+                "upload_per_minute": 2,
+            }
+        },
+    )
+    _invalidate(client)
+    for _ in range(5):
+        response = client.get("/api/v1/documents/missing/pages/1/image")
+        assert response.status_code == 404
+    assert client.get("/api/v1/system/info").status_code == 200
+    assert client.get("/api/v1/system/info").status_code == 200
+    assert client.get("/api/v1/system/info").status_code == 429
+
+
 def test_settings_cache_failure_returns_503_envelope(client):
     class BrokenCache:
         def get(self):

@@ -388,8 +388,25 @@ class RateLimitMiddleware:
             return "ai"
         return "default"
 
+    @staticmethod
+    def _exempt(scope) -> bool:
+        """Static files and rendered page images are not API operations."""
+        path = scope.get("path", "")
+        method = scope.get("method", "GET").upper()
+        if not path.startswith("/api/"):
+            return True
+        return (
+            method in {"GET", "HEAD"}
+            and path.startswith("/api/v1/documents/")
+            and "/pages/" in path
+            and path.endswith("/image")
+        )
+
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        if self._exempt(scope):
             await self.app(scope, receive, send)
             return
         try:
