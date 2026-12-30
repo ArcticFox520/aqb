@@ -6,7 +6,7 @@
 
 - **阶段一（项目初始化与基础架构）已完成并合并到 `main`**；报告见 [`docs/phase-reports/phase-1.md`](docs/phase-reports/phase-1.md)。
 - **阶段二（资料管理与文档解析）已完成、通过验收并合并到 `main`**；报告见 [`docs/phase-reports/phase-2.md`](docs/phase-reports/phase-2.md)。
-- **阶段三（AI 接入与题库生成）已完成、通过用户验收并合并到 `main`（2026-12-30，合并提交 `e809495`）**；阶段四（练习、图片作答与 AI 阅卷）开始实施。实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段报告见 [`docs/phase-reports/phase-3.md`](docs/phase-reports/phase-3.md)。
+- **阶段三（AI 接入与题库生成）已完成、通过用户验收并合并到 `main`（2026-12-30，合并提交 `e809495`）**；阶段四（练习、图片作答与 AI 阅卷）已创建计划，等待执行方式确认。阶段三实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段报告见 [`docs/phase-reports/phase-3.md`](docs/phase-reports/phase-3.md)；阶段四计划见 [`docs/superpowers/plans/2026-12-30-phase4-practice-grading.md`](docs/superpowers/plans/2026-12-30-phase4-practice-grading.md)。
 - 设计文档：[实施计划](docs/00-implementation-plan.md)、[数据库 Schema](docs/01-database-schema.md)、[API Schema](docs/02-api-schema.md)、[前端页面与组件](docs/03-frontend-pages-components.md)、[可行性与冲突分析](docs/04-feasibility-conflicts.md)。
 
 阶段三已实现：OpenAI-compatible 服务商/模型配置与 Fernet 密钥保护、连通性/结构化输出/视觉能力探测、六类用途绑定、AI 用量与任务日志、知识点提取、AI 题目生成与人工审核（待审核门禁）、题库/分类/标签/知识点管理、题目 CRUD/版本/恢复/来源快照、JSON/XLSX 导入导出，以及 `/ai`、`/generate`、`/generations`、`/banks`、`/questions/:id` 前端页面。本环境的端到端验证使用本地假 OpenAI-compatible 服务；真实外部模型的协议、鉴权、限流和能力差异未在本环境验证，正式部署时仍需用真实配置复核。
