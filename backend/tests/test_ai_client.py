@@ -260,6 +260,8 @@ def test_ai_test_runs_connectivity_structured_and_vision_and_saves_capabilities(
     assert detail["capabilities"]["structured_output"]["supported"] is False
     assert detail["capabilities"]["json_mode"]["supported"] is True
     assert detail["capabilities"]["vision"]["supported"] is True
+    provider_detail = client.get("/api/v1/ai/providers").json()["data"]["items"][0]
+    assert provider_detail["last_test_status"] == "ok"
     with session_factory() as session:
         stored = session.get(AiUsageLog, session.query(AiUsageLog).first().id)
         assert stored is not None

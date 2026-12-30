@@ -802,16 +802,19 @@ def test_connection(
         model.updated_at = now
 
     now = now_ms()
-    provider.last_test_at = now
-    provider.last_test_status = (
-        "ok" if results and all(item.get("ok") for item in results.values()) else "failed"
-    )
-    provider.last_test_message = (
-        "检查通过"
-        if provider.last_test_status == "ok"
-        else "检查未通过，请查看逐项结果"
-    )
-    provider.updated_at = now
+    connectivity_result = results.get("connectivity")
+    if connectivity_result is not None or model is None:
+        provider_ok = (
+            bool(connectivity_result.get("ok"))
+            if connectivity_result is not None
+            else bool(results) and all(item.get("ok") for item in results.values())
+        )
+        provider.last_test_at = now
+        provider.last_test_status = "ok" if provider_ok else "failed"
+        provider.last_test_message = (
+            "连接检查通过" if provider_ok else "检查未通过，请查看逐项结果"
+        )
+        provider.updated_at = now
     session.commit()
     return {
         "ok": bool(results)
