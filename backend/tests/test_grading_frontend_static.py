@@ -46,6 +46,8 @@ def test_answer_images_use_real_upload_recognition_and_processing_apis():
     assert "旋转" in page and "裁剪" in page and "压缩" in page
     assert "未确认" in page
     assert "确认识别" in page
+    assert "GRADING_STATUS" in page
+    assert "ANSWER_STATUS" in page
     assert "保留" in page
     assert "草稿" in page
     assert "已提交" in page
@@ -94,6 +96,7 @@ def test_grading_detail_actions_require_reasons_and_hide_closed_actions():
     assert "阶段五" in page or "linked" in page
     assert "参考答案" in page
     assert "置信度" in page
+    assert "ANSWER_MODE" in page
 
 
 def test_grading_static_assets_served_as_spa(client):

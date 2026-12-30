@@ -17,6 +17,7 @@ const STATUS_LABELS = {
   superseded: ["已作废", "idle"],
 };
 const METHOD_LABELS = { ai: "AI 判分", rule: "规则判分" };
+const ANSWER_MODE = { text: "文字", image: "图片", mixed: "图文混合" };
 
 function sectionTitle(title, eyebrow) {
   return el("div", { class: "section-title" }, [
@@ -321,7 +322,7 @@ export async function renderGrading(container, _params, route) {
         }),
         el("span", {
           class: "record-meta",
-          text: `${questionTypeLabel(question.type)} · ${METHOD_LABELS[item.method] || item.method} · ${formatTime(item.created_at)}`,
+          text: `${questionTypeLabel(question.type)} · ${ANSWER_MODE[item.answer_mode] || "作答"} · ${METHOD_LABELS[item.method] || item.method} · ${formatTime(item.created_at)}`,
         }),
         el("span", {
           class: "record-meta",

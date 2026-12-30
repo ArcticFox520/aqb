@@ -235,6 +235,7 @@
 }
 
 .grading-record {
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: flex-start;
   gap: var(--space-3);
 }
@@ -250,6 +251,7 @@
 .grading-record-title {
   color: var(--ink);
   text-decoration: none;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -493,10 +495,11 @@
   }
 
   .grading-record {
-    flex-wrap: wrap;
+    grid-template-columns: auto minmax(0, 1fr);
   }
 
   .grading-record-side {
+    grid-column: 1 / -1;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;

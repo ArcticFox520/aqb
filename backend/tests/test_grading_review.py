@@ -311,3 +311,4 @@ def test_grading_list_filters_question_type(client, session_factory, settings):
     data = listing.json()["data"]
     assert data["total"] == 1
     assert data["items"][0]["question"]["type"] == "calculation"
+    assert data["items"][0]["answer_mode"] == "text"

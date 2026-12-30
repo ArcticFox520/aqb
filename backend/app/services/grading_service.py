@@ -176,6 +176,7 @@ def list_gradings(
                 "answer_record_id": grading.answer_record_id,
                 "question_id": grading.question_id,
                 "session_id": answer.session_id if answer is not None else None,
+                "answer_mode": answer.answer_mode if answer is not None else None,
                 "question": {
                     "stem": snapshot.get("stem"),
                     "type": snapshot.get("type"),

@@ -217,6 +217,7 @@ export async function renderPractice(container, _params, route) {
   }
 
   function renderPreview() {
+    refreshStartButton();
     const host = container.querySelector("#practice-preview");
     if (!host) {
       return;
@@ -257,6 +258,13 @@ export async function renderPractice(container, _params, route) {
         : el("p", { class: "small-print", text: "可用性与真实题目数量一致。" }),
     ]);
     host.append(content);
+  }
+
+  function refreshStartButton() {
+    const button = container.querySelector("#practice-start-button");
+    if (button) {
+      button.disabled = starting || previewLoading || !preview?.enabled;
+    }
   }
 
   async function loadBankFilters() {
@@ -587,6 +595,7 @@ export async function renderPractice(container, _params, route) {
       el("div", { id: "practice-preview" }),
       el("div", { class: "practice-launch-actions" }, [
         el("button", {
+          id: "practice-start-button",
           class: "button button-primary",
           type: "button",
           disabled: starting || previewLoading || !preview?.enabled,

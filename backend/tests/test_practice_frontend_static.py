@@ -51,6 +51,8 @@ def test_practice_center_modes_and_real_api_contract():
     assert "可用" in practice
     assert "禁用" in practice or "不可" in practice or "不足" in practice
     assert "预览" in practice or "检查" in practice
+    assert "practice-start-button" in practice
+    assert "refreshStartButton" in practice
     assert "未掌握" in practice or "错题" in practice
     assert "收藏" in practice
 

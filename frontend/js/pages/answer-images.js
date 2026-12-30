@@ -12,6 +12,18 @@ const RECOGNITION_STATUS = {
   confirmed: ["已确认", "ok"],
   failed: ["识别失败", "warn"],
 };
+const ANSWER_STATUS = {
+  draft: "草稿",
+  submitted: "已提交",
+  graded: "已评分",
+  grading_failed: "判分失败",
+};
+const GRADING_STATUS = {
+  pending_confirmation: "待确认",
+  confirmed: "已确认",
+  rejected: "已驳回",
+  superseded: "已作废",
+};
 const TASK_TERMINAL = new Set(["succeeded", "partial", "failed", "cancelled"]);
 
 function sectionTitle(title, eyebrow) {
@@ -586,8 +598,8 @@ export async function renderAnswerImages(container, params, route) {
                 }
               }
             },
-            text: "恢复原图",
           },
+          text: "恢复原图",
         }),
         el("button", {
           class: "button button-ghost",
@@ -862,7 +874,7 @@ export async function renderAnswerImages(container, params, route) {
       sectionTitle("题目与作答", "// ANSWER"),
       el("div", { class: "answer-info-head" }, [
         el("span", { class: "small-print", text: `${questionTypeLabel(question.type)} · ${answer.answer_mode}` }),
-        el("span", { class: "small-print", text: `作答状态：${answer.status === "draft" ? "草稿" : "已提交"}` }),
+        el("span", { class: "small-print", text: `作答状态：${ANSWER_STATUS[answer.status] || answer.status}` }),
       ]),
       el("p", { class: "answer-question-stem", text: question.stem || "（无题干）" }),
       existingGrading(answer),
@@ -878,7 +890,7 @@ export async function renderAnswerImages(container, params, route) {
       return null;
     }
     return el("div", { class: "answer-grading-snippet" }, [
-      el("span", { class: "small-print", text: `当前评分：${grading.status}` }),
+      el("span", { class: "small-print", text: `当前评分：${GRADING_STATUS[grading.status] || grading.status}` }),
       el("span", { class: "small-print", text: `${grading.final_score ?? grading.raw_score ?? "—"} / ${grading.max_score ?? "—"}` }),
       el("a", { class: "link-action", href: `/grading/${grading.id}`, "data-link": "" }, ["查看阅卷详情"]),
     ]);

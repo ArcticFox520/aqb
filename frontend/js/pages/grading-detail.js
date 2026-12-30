@@ -13,6 +13,13 @@ const STATUS_LABELS = {
 };
 const METHOD_LABELS = { ai: "AI 判分", rule: "规则判分" };
 const TYPE_LABELS = Object.fromEntries(QUESTION_TYPES);
+const ANSWER_STATUS = {
+  draft: "草稿",
+  submitted: "已提交",
+  graded: "已评分",
+  grading_failed: "判分失败",
+};
+const ANSWER_MODE = { text: "文字", image: "图片", mixed: "图文混合" };
 
 function sectionTitle(title, eyebrow) {
   return el("div", { class: "section-title" }, [
@@ -221,7 +228,7 @@ export async function renderGradingDetail(container, params, route) {
     const attachments = detail.attachments || [];
     const children = [
       sectionTitle("作答", "// ANSWER"),
-      el("p", { class: "small-print", text: `作答方式：${answer.answer_mode} · 状态：${answer.status}` }),
+      el("p", { class: "small-print", text: `作答方式：${ANSWER_MODE[answer.answer_mode] || answer.answer_mode} · 状态：${ANSWER_STATUS[answer.status] || answer.status}` }),
     ];
     if (answer.answer_text) {
       children.push(
@@ -295,7 +302,7 @@ export async function renderGradingDetail(container, params, route) {
           el("span", { text: "置信度" }),
         ]),
         el("div", { class: "grading-score-cell" }, [
-          el("strong", { text: grading.provider_name || "—" }),
+          el("strong", { text: grading.model_name || "—" }),
           el("span", { text: "模型" }),
         ]),
       ]),
