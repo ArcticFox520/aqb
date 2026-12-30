@@ -6,10 +6,10 @@
 
 - **阶段一（项目初始化与基础架构）已完成并合并到 `main`**；报告见 [`docs/phase-reports/phase-1.md`](docs/phase-reports/phase-1.md)。
 - **阶段二（资料管理与文档解析）已完成、通过验收并合并到 `main`**；报告见 [`docs/phase-reports/phase-2.md`](docs/phase-reports/phase-2.md)。
-- **阶段三（AI 接入与题库生成）实现与自动化测试完成，等待真实模型验收**；当前开发分支为 `phase-3-ai-generation`，尚未合并到 `main`。实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段报告见 [`docs/phase-reports/phase-3.md`](docs/phase-reports/phase-3.md)。阶段四起（练习、阅卷、考试统计、备份）尚未开始。
+- **阶段三（AI 接入与题库生成）已完成、通过用户验收并合并到 `main`（2026-12-30，合并提交 `e809495`）**；阶段四（练习、图片作答与 AI 阅卷）开始实施。实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段报告见 [`docs/phase-reports/phase-3.md`](docs/phase-reports/phase-3.md)。
 - 设计文档：[实施计划](docs/00-implementation-plan.md)、[数据库 Schema](docs/01-database-schema.md)、[API Schema](docs/02-api-schema.md)、[前端页面与组件](docs/03-frontend-pages-components.md)、[可行性与冲突分析](docs/04-feasibility-conflicts.md)。
 
-阶段三已实现：OpenAI-compatible 服务商/模型配置与 Fernet 密钥保护、连通性/结构化输出/视觉能力探测、六类用途绑定、AI 用量与任务日志、知识点提取、AI 题目生成与人工审核（待审核门禁）、题库/分类/标签/知识点管理、题目 CRUD/版本/恢复/来源快照、JSON/XLSX 导入导出，以及 `/ai`、`/generate`、`/generations`、`/banks`、`/questions/:id` 前端页面。真实外部模型验收仍需用户提供可用的 OpenAI-compatible 配置；测试使用本地假 OpenAI-compatible 服务验证协议与工作流，不把假服务结果当作真实模型验收。
+阶段三已实现：OpenAI-compatible 服务商/模型配置与 Fernet 密钥保护、连通性/结构化输出/视觉能力探测、六类用途绑定、AI 用量与任务日志、知识点提取、AI 题目生成与人工审核（待审核门禁）、题库/分类/标签/知识点管理、题目 CRUD/版本/恢复/来源快照、JSON/XLSX 导入导出，以及 `/ai`、`/generate`、`/generations`、`/banks`、`/questions/:id` 前端页面。本环境的端到端验证使用本地假 OpenAI-compatible 服务；真实外部模型的协议、鉴权、限流和能力差异未在本环境验证，正式部署时仍需用真实配置复核。
 
 ## 环境要求
 
@@ -83,7 +83,7 @@ data/             运行时数据（数据库、上传、备份、日志、密�
 ## 数据与密钥
 
 - 运行时数据默认在项目根目录 `data/`：`database/app.db`、`uploads/`、`backups/`、`logs/`。
-- API Key 加密主密钥设计在 `data/keys/master.key`（或 `AQB_ENCRYPTION_KEY`），独立于数据库；备份不包含主密钥。阶段三接入 AI 时实现。
+- API Key 加密主密钥设计在 `data/keys/master.key`（或 `AQB_ENCRYPTION_KEY`），独立于数据库；备份不包含主密钥。阶段三已实现。
 - 数据库、上传、备份与密钥目录不通过静态文件服务公开。
 
 ## 安全说明（请阅读）
