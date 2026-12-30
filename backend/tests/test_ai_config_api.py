@@ -128,3 +128,17 @@ def test_binding_rejects_unknown_or_disabled_models(client):
         json={"bindings": {"question_generation": model["id"]}},
     )
     assert disabled.status_code in {400, 409}
+
+
+def test_ai_test_with_corrupt_master_key_returns_storage_unavailable(
+    client, settings
+):
+    provider = _create_provider(client).json()["data"]
+    model = _create_model(client, provider["id"]).json()["data"]
+    (settings.keys_dir / "master.key").write_bytes(b"not-a-fernet-key")
+    tested = client.post(
+        "/api/v1/ai/test",
+        json={"provider_id": provider["id"], "model_id": model["id"]},
+    )
+    assert tested.status_code == 503
+    assert tested.json()["code"] == 50301

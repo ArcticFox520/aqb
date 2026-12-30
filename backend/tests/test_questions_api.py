@@ -212,7 +212,24 @@ def test_question_delete_and_restore(client, session_factory):
     question = _create_question(client, bank["id"]).json()["data"]
     deleted = client.delete(f"/api/v1/questions/{question['id']}")
     assert deleted.status_code == 200
-    assert client.get(f"/api/v1/questions/{question['id']}").status_code == 404
+    archived_detail = client.get(f"/api/v1/questions/{question['id']}")
+    assert archived_detail.status_code == 200
+    assert archived_detail.json()["data"]["status"] == "archived"
+    hidden = client.get("/api/v1/questions", params={"bank_id": bank["id"]})
+    assert hidden.json()["data"]["total"] == 0
+    archived_list = client.get(
+        "/api/v1/questions",
+        params={
+            "bank_id": bank["id"],
+            "status": "archived",
+            "review_status": "all",
+            "include_archived": "true",
+        },
+    )
+    assert archived_list.status_code == 200
+    assert archived_list.json()["data"]["total"] == 1
+    versions = client.get(f"/api/v1/questions/{question['id']}/versions")
+    assert versions.status_code == 200
     restored = client.post(f"/api/v1/questions/{question['id']}/restore")
     assert restored.status_code == 200
     assert client.get(f"/api/v1/questions/{question['id']}").status_code == 200

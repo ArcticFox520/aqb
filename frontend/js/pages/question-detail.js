@@ -301,8 +301,36 @@ export async function renderQuestionDetail(container, params, route) {
     }
     const list = el("div", { class: "version-list" });
     for (const version of versions) {
-      const snapshot = version.snapshot || {};
       const current = version.version_no === question?.current_version_no;
+      const snapshotNode = el("div", { class: "question-detail-facts" }, [
+        el("p", { class: "small-print", text: "展开后加载版本快照。" }),
+      ]);
+      let snapshotLoaded = false;
+      const details = el("details", {
+        class: "version-snapshot",
+        on: {
+          toggle: async () => {
+            if (!details.open || snapshotLoaded) {
+              return;
+            }
+            snapshotLoaded = true;
+            snapshotNode.replaceChildren(
+              el("p", { class: "loading", text: "正在读取版本快照…" }),
+            );
+            try {
+              const data = await apiGet(`/questions/${params.id}/versions/${version.version_no}`);
+              snapshotNode.replaceChildren(...versionFacts(data.snapshot || {}));
+            } catch (error) {
+              snapshotNode.replaceChildren(
+                notice("读取版本快照失败", describeError(error)),
+              );
+            }
+          },
+        },
+      }, [
+        el("summary", { text: "查看版本快照" }),
+        snapshotNode,
+      ]);
       list.append(
         el("div", { class: `version-row${current ? " is-current" : ""}` }, [
           el("div", { class: "version-row-head" }, [
@@ -312,16 +340,7 @@ export async function renderQuestionDetail(container, params, route) {
             el("span", { class: "small-print", text: formatTime(version.created_at) }),
           ]),
           version.change_note ? el("p", { class: "small-print", text: version.change_note }) : null,
-          el("details", { class: "version-snapshot" }, [
-            el("summary", { text: "查看版本快照" }),
-            el("div", { class: "question-detail-facts" }, [
-              fact("题干", snapshot.stem || "—"),
-              fact("题型", questionTypeLabel(snapshot.type)),
-              fact("答案", formatAnswer(snapshot)),
-              fact("难度 / 分值", `${difficultyLabel(snapshot.difficulty)} / ${snapshot.default_score ?? "—"}`),
-              fact("解析", snapshot.explanation || "—"),
-            ]),
-          ]),
+          details,
           current
             ? null
             : el("button", {
@@ -350,6 +369,19 @@ export async function renderQuestionDetail(container, params, route) {
     }
     panel.append(list);
     return panel;
+  }
+
+  function versionFacts(snapshot) {
+    return [
+      fact("题干", snapshot.stem || "—"),
+      fact("题型", questionTypeLabel(snapshot.type)),
+      fact("答案", formatAnswer(snapshot)),
+      fact(
+        "难度 / 分值",
+        `${difficultyLabel(snapshot.difficulty)} / ${snapshot.default_score ?? "—"}`,
+      ),
+      fact("解析", snapshot.explanation || "—"),
+    ];
   }
 
   async function archiveQuestion() {
@@ -403,7 +435,7 @@ export async function renderQuestionDetail(container, params, route) {
       bank = (banksData.items || []).find((item) => item.id === q.bank_id) || null;
       sourceDocument = document;
       sourceDocumentMissing = missing;
-      archived = false;
+      archived = q.status === "archived";
       render();
     } catch (error) {
       if (active) {

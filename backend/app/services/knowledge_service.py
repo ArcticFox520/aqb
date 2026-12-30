@@ -284,6 +284,29 @@ def merge_knowledge_point(
     if source.bank_id != target.bank_id:
         raise BusinessValidationError("只能在同一题库内合并知识点")
     _parent_check(session, target.bank_id, target.id, moving_id=source.id)
+    source_child_names = set(
+        session.scalars(
+            select(KnowledgePoint.name).where(
+                KnowledgePoint.parent_id == source.id,
+                KnowledgePoint.deleted_at.is_(None),
+                KnowledgePoint.status == "active",
+            )
+        ).all()
+    )
+    target_child_names = set(
+        session.scalars(
+            select(KnowledgePoint.name).where(
+                KnowledgePoint.parent_id == target.id,
+                KnowledgePoint.deleted_at.is_(None),
+                KnowledgePoint.status == "active",
+            )
+        ).all()
+    )
+    conflicts = sorted(source_child_names & target_child_names)
+    if conflicts:
+        raise ConflictError(
+            "合并后同一层级存在同名知识点: " + "、".join(conflicts)
+        )
 
     for link in session.scalars(
         select(QuestionKnowledgePoint).where(

@@ -263,14 +263,17 @@ def test_ai(
         if body.model_id
         else None
     )
-    result = ai_service.test_connection(
-        session,
-        request.app.state.settings,
-        provider,
-        model,
-        body.checks,
-        transport=getattr(request.app.state, "ai_transport", None),
-    )
+    try:
+        result = ai_service.test_connection(
+            session,
+            request.app.state.settings,
+            provider,
+            model,
+            body.checks,
+            transport=getattr(request.app.state, "ai_transport", None),
+        )
+    except SecretError as exc:
+        raise UnavailableError("密钥存储不可用，请检查主密钥配置") from exc
     return success_response(request, result)
 
 

@@ -7,6 +7,7 @@ import {
   DIFFICULTIES,
   QUESTION_TYPES,
   difficultyLabel,
+  questionStatusChip,
   questionTypeLabel,
   reviewStatusChip,
 } from "../question-ui.js";
@@ -25,6 +26,7 @@ const SORT_OPTIONS = [
 ];
 const DEFAULT_FILTERS = {
   q: "",
+  scope: "active",
   review_status: "approved",
   category_id: "",
   knowledge_point_id: "",
@@ -403,6 +405,25 @@ export async function renderBanks(container, _params, route) {
       refreshQuestions();
     });
     panel.append(el("label", { class: "field" }, [el("span", { text: "审核状态" }), filterControls.review]));
+    filterControls.scope = optionsNode(
+      [
+        ["active", "正式题目"],
+        ["archived", "已归档"],
+      ],
+      filters.scope,
+    );
+    filterControls.scope.addEventListener("change", () => {
+      filters.scope = filterControls.scope.value;
+      if (filters.scope === "archived") {
+        filters.review_status = "all";
+        if (filterControls.review) {
+          filterControls.review.value = "all";
+        }
+      }
+      page = 1;
+      refreshQuestions();
+    });
+    panel.append(el("label", { class: "field" }, [el("span", { text: "题目范围" }), filterControls.scope]));
     panel.append(
       el("label", { class: "field" }, [
         el("span", { text: "题型" }),
@@ -588,6 +609,10 @@ export async function renderBanks(container, _params, route) {
           type: "button",
           on: {
             click: () => {
+              filters.scope = "active";
+              if (filterControls.scope) {
+                filterControls.scope.value = "active";
+              }
               filters.review_status = "pending_review";
               if (filterControls.review) {
                 filterControls.review.value = "pending_review";
@@ -625,6 +650,10 @@ export async function renderBanks(container, _params, route) {
     params.set("format", exportFormatSelect?.value || "xlsx");
     params.set("bank_id", selectedBankId);
     params.set("review_status", filters.review_status);
+    if (filters.scope === "archived") {
+      params.set("status", "archived");
+      params.set("include_archived", "true");
+    }
     for (const [key, value] of Object.entries({
       q: filters.q,
       category_id: filters.category_id,
@@ -833,9 +862,13 @@ export async function renderBanks(container, _params, route) {
     params.set("page", String(page));
     params.set("page_size", String(pageSize));
     for (const [key, value] of Object.entries(filters)) {
-      if (value) {
+      if (value && key !== "scope") {
         params.set(key === "question_type" ? "type" : key, value);
       }
+    }
+    if (filters.scope === "archived") {
+      params.set("status", "archived");
+      params.set("include_archived", "true");
     }
     try {
       const data = await apiGet(`/questions?${params.toString()}`);
@@ -865,7 +898,8 @@ export async function renderBanks(container, _params, route) {
     }
     if (!data.items.length) {
       const filtered = Boolean(
-        filters.q ||
+          filters.q ||
+          filters.scope !== DEFAULT_FILTERS.scope ||
           filters.review_status !== DEFAULT_FILTERS.review_status ||
           filters.category_id ||
           filters.knowledge_point_id ||
@@ -890,6 +924,9 @@ export async function renderBanks(container, _params, route) {
         ];
         if (question.ai_generated) {
           chips.push(statusChip("AI 生成", "background"));
+        }
+        if (question.status !== "active") {
+          chips.push(questionStatusChip(question.status));
         }
         const knowledge = (question.knowledge_point_ids || [])
           .map((id) => pointMap.get(id) || id)

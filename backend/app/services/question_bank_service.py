@@ -276,15 +276,16 @@ def update_category(
         clean_name = str(fields["name"]).strip()
         if not clean_name:
             raise BusinessValidationError("分类名称不能为空")
+        category.name = clean_name
+    if "name" in fields or parent_provided:
         if _category_name_taken(
             session,
             bank_id=category.bank_id,
             parent_id=next_parent,
-            name=clean_name,
+            name=category.name,
             exclude_id=category.id,
         ):
             raise ConflictError("同一层级已存在同名分类")
-        category.name = clean_name
     if "description" in fields:
         category.description = fields["description"]
     category.parent_id = next_parent

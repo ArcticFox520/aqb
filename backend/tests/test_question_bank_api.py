@@ -95,6 +95,19 @@ def test_category_delete_blocked_by_question(client, session_factory):
     assert client.delete(f"/api/v1/categories/{category['id']}").status_code == 409
 
 
+def test_category_move_rejects_same_named_sibling(client):
+    bank = _bank(client, "Move Bank")
+    left = _category(client, bank["id"], "左").json()["data"]
+    right = _category(client, bank["id"], "右").json()["data"]
+    first = _category(client, bank["id"], "重复名称", left["id"]).json()["data"]
+    _category(client, bank["id"], "重复名称", right["id"])
+    moved = client.put(
+        f"/api/v1/categories/{first['id']}",
+        json={"parent_id": right["id"]},
+    )
+    assert moved.status_code == 409
+
+
 def test_tags_crud_casefold_and_relation_cleanup(client, session_factory):
     created = client.post("/api/v1/tags", json={"name": "重点"})
     assert created.status_code == 201

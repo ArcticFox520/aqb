@@ -74,6 +74,7 @@ class QuestionExportRequest(BaseModel):
     difficulty: str | None = None
     review_status: str | None = None
     status: str | None = None
+    include_archived: bool = False
     created_via: str | None = None
     ai_generated: bool | None = None
     source_document_id: str | None = None
@@ -94,6 +95,7 @@ def export_filters(
     difficulty: str | None = None,
     review_status: str | None = None,
     status: str | None = None,
+    include_archived: bool = False,
     created_via: str | None = None,
     ai_generated: bool | None = Query(default=None),
     source_document_id: str | None = None,
@@ -113,6 +115,7 @@ def export_filters(
         "difficulty": difficulty,
         "review_status": review_status,
         "status": status,
+        "include_archived": include_archived,
         "created_via": created_via,
         "ai_generated": ai_generated,
         "source_document_id": source_document_id,
@@ -140,6 +143,7 @@ def list_questions(
     difficulty: str | None = None,
     review_status: str | None = None,
     status: str | None = None,
+    include_archived: bool = False,
     created_via: str | None = None,
     ai_generated: bool | None = Query(default=None),
     source_document_id: str | None = None,
@@ -163,6 +167,7 @@ def list_questions(
         difficulty=difficulty,
         review_status=review_status,
         status=status,
+        include_archived=include_archived,
         created_via=created_via,
         ai_generated=ai_generated,
         source_document_id=source_document_id,
@@ -291,7 +296,7 @@ def export_questions_async(
 def get_question(
     request: Request, question_id: str, session: Session = Depends(get_db)
 ):
-    question = question_service.get_question_or_404(session, question_id)
+    question = question_service.get_question_detail_or_404(session, question_id)
     return success_response(request, _detail(session, question))
 
 
@@ -334,7 +339,7 @@ def question_versions(
     page_size: int = Query(default=20, ge=1, le=200),
     session: Session = Depends(get_db),
 ):
-    question_service.get_question_or_404(session, question_id)
+    question_service.get_question_detail_or_404(session, question_id)
     items, total = question_service.list_question_versions(
         session, question_id, page=page, page_size=page_size
     )
@@ -356,7 +361,7 @@ def question_version(
     version_no: int,
     session: Session = Depends(get_db),
 ):
-    question_service.get_question_or_404(session, question_id)
+    question_service.get_question_detail_or_404(session, question_id)
     version = question_service.get_question_version(
         session, question_id, version_no
     )

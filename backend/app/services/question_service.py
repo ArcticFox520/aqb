@@ -714,6 +714,13 @@ def get_question_or_404(session: Session, question_id: str) -> Question:
     return question
 
 
+def get_question_detail_or_404(session: Session, question_id: str) -> Question:
+    question = session.get(Question, question_id)
+    if question is None:
+        raise NotFoundError("题目不存在")
+    return question
+
+
 def get_question_for_restore(session: Session, question_id: str) -> Question:
     question = session.get(Question, question_id)
     if question is None:
@@ -869,6 +876,7 @@ def list_questions(
     difficulty: str | None = None,
     review_status: str | None = None,
     status: str | None = None,
+    include_archived: bool = False,
     created_via: str | None = None,
     ai_generated: bool | None = None,
     source_document_id: str | None = None,
@@ -918,7 +926,8 @@ def list_questions(
         conditions.append(Question.status == "active")
     elif status != "all":
         conditions.append(Question.status == status)
-    conditions.append(Question.deleted_at.is_(None))
+    if not include_archived:
+        conditions.append(Question.deleted_at.is_(None))
     if created_via:
         conditions.append(Question.created_via == created_via)
     if ai_generated is not None:

@@ -109,7 +109,7 @@ export async function renderGenerationDetail(container, params, route) {
         el("h3", { text: taskTypeLabel(task.task_type) }),
         el("div", { class: "chip-row" }, [
           taskStatusChip(task.task_status || task.status),
-          statusChip(`用途：${task.model_name || "—"}`),
+          statusChip(`模型：${task.model_name || "—"}`),
         ]),
       ]),
       el("div", { class: "summary-grid" }, [
@@ -123,7 +123,7 @@ export async function renderGenerationDetail(container, params, route) {
       el("p", { class: "small-print", text: `来源：${sourceLabels.length ? sourceLabels.join("、") : "未记录"}` }),
       el("p", {
         class: "small-print",
-        text: `题型：${(paramsData.question_types || []).join("、") || "—"} · 难度：${difficultyLabel(paramsData.difficulty)} · 自动提取：${paramsData.auto_extract_knowledge ? "是" : "否"}`,
+        text: `题型：${(paramsData.question_types || []).map(questionTypeLabel).join("、") || "—"} · 难度：${difficultyLabel(paramsData.difficulty)} · 自动提取：${paramsData.auto_extract_knowledge ? "是" : "否"}`,
       }),
       el("p", { class: "small-print", text: `创建时间：${formatTime(task.created_at)}` }),
       el("div", { class: "progress-track", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(progress) }, [

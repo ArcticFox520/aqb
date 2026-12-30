@@ -36,16 +36,20 @@ def test_bank_page_has_real_filters_pending_entry_and_import_export():
     assert 'href: "#"' not in banks
     assert "page_size" in banks
     assert "上一页" in banks and "下一页" in banks
+    assert "已归档" in banks
+    assert "include_archived" in banks
 
 
 def test_question_detail_covers_snapshots_edit_archive_versions_and_source():
     detail = _read(PAGES / "question-detail.js")
     assert "来源资料已删除" in detail
     assert "source_snapshot" in detail
+    assert 'q.status === "archived"' in detail
     assert "buildQuestionEditor" in detail
     assert "/questions/${question.id}" in detail
     assert "/restore" in detail
     assert "/versions" in detail
+    assert "apiGet(`/questions/${params.id}/versions/${version.version_no}`)" in detail
     assert "恢复此版本" in detail
     assert "归档" in detail
     assert "innerHTML" not in detail
