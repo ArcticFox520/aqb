@@ -2,7 +2,7 @@
 
 **文档版本：** V1.0（已确认）
 **依据：** `AGENT.md` 第九章「API 接口规范」，并补充推进开发所必需的管理接口。
-**状态：** 本文件是行为契约；阶段一已实现系统、仪表盘、设置与后台任务接口，其余按阶段实现；实现时 FastAPI 自动生成的 OpenAPI 必须与本文件一致，差异需在阶段报告中说明。
+**状态：** 本文件是行为契约；阶段一、阶段二已实现系统、仪表盘、设置、后台任务与资料接口，阶段三已实现 AI 配置/任务、知识点与题库/题目接口，阶段四起仍待实现；实现时 FastAPI 自动生成的 OpenAPI 必须与本文件一致，差异需在阶段报告中说明。
 
 ---
 
@@ -331,6 +331,7 @@
 - 校验：`count` 1–50；`bank_id` 必须存在；`document_id` 与 `knowledge_point_ids` 至少一个；`question_types` 为合法题型；`category_id` 属于该题库。若传 `document_id` 且给了 `knowledge_point_ids`，以知识点为主。
 - 流程：后台任务读取资料/知识点 → 调模型 → 校验 → 写入 `questions`（`review_status='pending_review'`、`ai_generated=1`、`created_via='ai'`、`ai_task_id`、来源快照、初始版本）→ 任务终态。生成结果不直接进入题库。
 - 生成数量不足时任务 `partial`，不伪造缺少数量的题目。
+- 阶段三实现补充：`auto_extract_knowledge=true` 且未传知识点时，生成任务会先用同一模型、同一任务做一次最佳努力的知识点提取；提取成功后以提取/合并后的知识点为来源重点，提取失败则回退资料正文。来源超过 `ai.chunk_max_chars` 时只使用可见范围并记录 `truncated_source`。非法题型、重复题干、越界来源页码、越界知识点、无效选项/答案在写入前跳过并记录 skipped 原因。
 
 `POST /documents/{id}/generate`：同上，`document_id` 由路径固定；返回同上。
 
@@ -411,11 +412,11 @@
 |---|---|---|
 | GET | `/questions` | 列表/搜索/筛选（见下） |
 | POST | `/questions` | 手工创建；201；`review_status='approved'` |
-| GET | `/questions/{id}` | 详情（含任意审核状态） |
+| GET | `/questions/{id}` | 详情（含任意审核状态与已归档题目；归档后仍可打开并恢复） |
 | PUT | `/questions/{id}` | 编辑；生成新版本；不改变审核状态（审核只走生成接口） |
 | DELETE | `/questions/{id}` | 软删除/归档；历史答题保留 |
 | POST | `/questions/{id}/restore` | 恢复软删除（新增） |
-| GET | `/questions/{id}/versions` | 版本列表（元数据分页） |
+| GET | `/questions/{id}/versions` | 版本列表（元数据分页；已归档题目也可查看） |
 | GET | `/questions/{id}/versions/{version_no}` | 某一版本快照 |
 | POST | `/questions/{id}/versions/{version_no}/restore` | 以历史版本内容生成新版本（新增） |
 | POST | `/questions/import` | multipart 导入，返回 202 任务 |
@@ -424,7 +425,7 @@
 
 `GET /questions` 查询参数：
 
-- `bank_id`、`category_id`、`include_subcategories`（默认 true）、`knowledge_point_id`、`tag_id`、`type`、`difficulty`、`review_status`（默认 `approved`；可传 `pending_review`/`rejected`）、`status`（默认 `active`）、`created_via`、`ai_generated`、`source_document_id`、`q`（题干/解析/参考答案/来源摘录的 LIKE，转义 `%_`）、`from`、`to`（created_at 范围）、`sort`（`created_at` 默认 / `updated_at` / `difficulty` / `default_score`）、`order`（`desc` 默认 / `asc`）、分页。
+- `bank_id`、`category_id`、`include_subcategories`（默认 true）、`knowledge_point_id`、`tag_id`、`type`、`difficulty`、`review_status`（默认 `approved`；可传 `pending_review`/`rejected`；阶段三支持 `all` 表示不过滤）、`status`（默认 `active`；阶段三支持 `all`/`archived`）、`include_archived`（默认 false；为 true 时列表不排除已归档题目，题库页的“已归档”筛选使用 `status=archived&include_archived=true`）、`created_via`、`ai_generated`、`source_document_id`、`q`（题干/解析/参考答案/来源摘录的 LIKE，转义 `%_`）、`from`、`to`（created_at 范围）、`sort`（`created_at` 默认 / `updated_at` / `difficulty` / `default_score`）、`order`（`desc` 默认 / `asc`）、分页。
 - 列表项（摘要）：`id、bank_id、category_id、type、stem、difficulty、default_score、review_status、status、created_via、ai_generated、knowledge_point_ids、tag_ids、source_document_id、source_page_numbers、created_at、updated_at`。
 
 `POST /questions` 请求：
@@ -484,9 +485,10 @@
 | 评分标准 | 否 | JSON 字符串数组 |
 | 来源页码 | 否 | 逗号分隔整数 |
 
-- JSON 导入为对象数组，字段与 `POST /questions` 相同（`bank_id` 由请求指定）。
+- JSON 导入为对象数组，字段与 `POST /questions` 相同（`bank_id` 由请求指定）；阶段三也接受顶层 `{questions: [...]}` 或 `{items: [...]}` 包装。XLSX 使用文档规定的列头；缺失分类/知识点是行错误，缺失标签自动创建。
 - 导入任务：逐行校验，错误行不阻断其他行；任务结果/报告中包含 `imported`、`failed`、`errors:[{row, field, message}]`；默认全部导入题目为 `approved`（人工导入），`created_via='import'`。若导入含 AI 来源字段也不改变审核门禁。
 - 导出列包含题目 ID、题库、分类、题型、题干、选项、答案、解析、难度、分值、评分标准、知识点（名称与 ID）、标签、来源资料标题/页码、审核状态、创建时间、版本号；JSON 导出结构类似并含完整字段。文件通过 API 受控下载。
+- 同步/异步导出的筛选语义与 `GET /questions` 一致，并支持 `include_archived` 与 `status=archived`，用于导出已归档题目。
 
 ---
 

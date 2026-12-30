@@ -6,8 +6,10 @@
 
 - **阶段一（项目初始化与基础架构）已完成并合并到 `main`**；报告见 [`docs/phase-reports/phase-1.md`](docs/phase-reports/phase-1.md)。
 - **阶段二（资料管理与文档解析）已完成、通过验收并合并到 `main`**；报告见 [`docs/phase-reports/phase-2.md`](docs/phase-reports/phase-2.md)。
-- **阶段三（AI 接入与题库生成）正在实施**；当前开发分支为 `phase-3-ai-generation`，实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)。阶段四起（练习、阅卷、考试统计、备份）尚未开始。
+- **阶段三（AI 接入与题库生成）实现与自动化测试完成，等待真实模型验收**；当前开发分支为 `phase-3-ai-generation`，尚未合并到 `main`。实施计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](docs/superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段报告见 [`docs/phase-reports/phase-3.md`](docs/phase-reports/phase-3.md)。阶段四起（练习、阅卷、考试统计、备份）尚未开始。
 - 设计文档：[实施计划](docs/00-implementation-plan.md)、[数据库 Schema](docs/01-database-schema.md)、[API Schema](docs/02-api-schema.md)、[前端页面与组件](docs/03-frontend-pages-components.md)、[可行性与冲突分析](docs/04-feasibility-conflicts.md)。
+
+阶段三已实现：OpenAI-compatible 服务商/模型配置与 Fernet 密钥保护、连通性/结构化输出/视觉能力探测、六类用途绑定、AI 用量与任务日志、知识点提取、AI 题目生成与人工审核（待审核门禁）、题库/分类/标签/知识点管理、题目 CRUD/版本/恢复/来源快照、JSON/XLSX 导入导出，以及 `/ai`、`/generate`、`/generations`、`/banks`、`/questions/:id` 前端页面。真实外部模型验收仍需用户提供可用的 OpenAI-compatible 配置；测试使用本地假 OpenAI-compatible 服务验证协议与工作流，不把假服务结果当作真实模型验收。
 
 ## 环境要求
 
@@ -51,7 +53,7 @@ $env:AQB_AUTO_MIGRATE = "true"
 ..\.venv\Scripts\python.exe -m app.run --host 127.0.0.1 --port 8000
 ```
 
-打开终端输出的地址即可使用总览与资料页面。API 前缀为 `/api/v1`；系统、设置、后台任务与 `/api/v1/documents` 系列资料接口已可用。OpenAPI JSON 位于 `/openapi.json`（阶段六会补齐本地离线 API 文档 UI）。
+打开终端输出的地址即可使用总览、资料、题库、AI 生成与审核页面。API 前缀为 `/api/v1`；系统、设置、后台任务、资料、AI 配置/任务、知识点与题库/题目接口已可用。OpenAPI JSON 位于 `/openapi.json`（阶段六会补齐本地离线 API 文档 UI）。
 
 停止使用 `Ctrl+C`；启动器会一并停止 Worker。
 
@@ -61,7 +63,7 @@ $env:AQB_AUTO_MIGRATE = "true"
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-当前自动化测试覆盖阶段一基础与阶段二资料解析：配置、统一响应/异常、数据库 PRAGMA 与 31 表模型、Alembic 迁移与种子、设置校验、系统/仪表盘/任务 API、访问控制/限流、上传校验、PDF/DOCX/PPTX/XLSX/图片解析、OCR、解析任务状态与取消/重试、文档 API、前端静态资源与真实浏览器流程。
+当前自动化测试覆盖阶段一基础、阶段二资料解析和阶段三：配置、统一响应/异常、数据库 PRAGMA 与 31 表模型、Alembic 迁移与种子、设置校验、系统/仪表盘/任务 API、访问控制/限流、上传校验、PDF/DOCX/PPTX/XLSX/图片解析、OCR、解析任务状态与取消/重试、文档 API、AI 服务商/密钥/能力/用量、知识点提取、AI 题目生成与审核门禁、题库/分类/标签/题目 CRUD/版本/导入导出、前端静态资源与真实浏览器流程。当前全量测试为 221 passed。
 
 ## 目录
 
@@ -76,7 +78,7 @@ docs/             设计文档、阶段报告、后续阶段计划
 data/             运行时数据（数据库、上传、备份、日志、密钥；已忽略）
 ```
 
-阶段一已创建全部 31 张业务表（29 张冻结表 + 2 张经确认的后台任务表）、默认设置种子与任务队列骨架；阶段二复用既有表结构，没有新增数据库迁移，默认设置增加 `ocr.text_threshold_chars`（共 25 个）。
+阶段一已创建全部 31 张业务表（29 张冻结表 + 2 张经确认的后台任务表）、默认设置种子与任务队列骨架；阶段二复用既有表结构，没有新增数据库迁移，默认设置增加 `ocr.text_threshold_chars`（共 25 个）；阶段三复用既有 AI 设置与表结构，没有新增表、字段或迁移。
 
 ## 数据与密钥
 
