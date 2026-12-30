@@ -27,7 +27,7 @@ def main() -> int:
             "confidence": result.confidence,
             "backend": result.backend,
         }
-    print(json.dumps(payload, ensure_ascii=False))
+    print(json.dumps(payload, ensure_ascii=True))
     return 0
 
 

@@ -23,6 +23,7 @@ from app.document_parser.types import (
     ParsedPage,
 )
 from app.models import BackgroundTask, Document, DocumentPage
+from app.services.document_state import summarize_pages as _summarize_pages
 from app.services.settings_service import get_settings_map
 from app.workers.context import (
     PermanentTaskError,
@@ -256,46 +257,6 @@ def _parse_options(payload: dict[str, Any], settings_map: dict[str, Any]) -> Par
         max_image_side=max_side,
         pdf_render_dpi=150,
     )
-
-
-def _summarize_pages(rows: list[DocumentPage], total_pages: int) -> dict[str, Any]:
-    parsed = sum(1 for row in rows if row.status == "succeeded")
-    failed_rows = [row for row in rows if row.status == "failed"]
-    pending = max(0, total_pages - parsed - len(failed_rows))
-    ocr_count = sum(
-        1 for row in rows if row.status == "succeeded" and row.extraction_method == "ocr"
-    )
-    if total_pages <= 0:
-        status = "failed"
-        message = "没有可解析的页面"
-    elif not failed_rows and pending == 0:
-        status = "parsed"
-        message = None
-    elif parsed > 0:
-        status = "partially_parsed"
-        if failed_rows:
-            first = failed_rows[0].error_message or "未知错误"
-            message = f"{len(failed_rows)} 页解析失败: {first}"
-        else:
-            message = f"{pending} 页尚未解析"
-    else:
-        status = "failed"
-        if failed_rows:
-            message = f"{len(failed_rows)} 页解析失败: {failed_rows[0].error_message or '未知错误'}"
-        else:
-            message = f"{pending} 页尚未解析"
-    return {
-        "status": status,
-        "page_count": total_pages,
-        "parsed_page_count": parsed,
-        "ocr_page_count": ocr_count,
-        "failed_page_count": len(failed_rows),
-        "pending_page_count": pending,
-        "error_message": message,
-        "failed_pages": [
-            {"page_no": row.page_no, "error": row.error_message} for row in failed_rows
-        ],
-    }
 
 
 def _persist_parsed_pages(

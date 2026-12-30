@@ -1,5 +1,6 @@
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -98,3 +99,22 @@ def test_ocr_subprocess_timeout_is_clear(settings, tmp_path, monkeypatch):
     monkeypatch.setattr("app.document_parser.ocr.subprocess.run", timed_out)
     with pytest.raises(OCRProcessingError, match="超过 1 秒上限"):
         service.recognize_with_timeout(tmp_path / "too-slow.png", timeout_seconds=1)
+
+
+def test_ocr_subprocess_forces_utf8_child_output(settings, tmp_path, monkeypatch):
+    service = OCRService.from_settings(_settings_map(), settings)
+    captured = {}
+
+    def completed(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            returncode=0,
+            stdout='{"ok": true, "text": "中文", "confidence": 0.9, "backend": "tesserocr"}',
+            stderr="",
+        )
+
+    monkeypatch.setattr("app.document_parser.ocr.subprocess.run", completed)
+    result = service.recognize_with_timeout(tmp_path / "utf8.png", timeout_seconds=5)
+    assert captured["env"]["PYTHONIOENCODING"] == "utf-8"
+    assert captured["env"]["PYTHONUTF8"] == "1"
+    assert result.text == "中文"

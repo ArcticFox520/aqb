@@ -391,6 +391,8 @@ class OCRService:
             return self.recognize(image_path)
         package_root = str(Path(__file__).resolve().parents[2])
         env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
         existing = env.get("PYTHONPATH")
         env["PYTHONPATH"] = (
             package_root if not existing else package_root + os.pathsep + existing
@@ -416,6 +418,8 @@ class OCRService:
             )
         except subprocess.TimeoutExpired as exc:
             raise OCRProcessingError(f"OCR 超过 {int(timeout)} 秒上限") from exc
+        except UnicodeDecodeError as exc:
+            raise OCRProcessingError("OCR 子进程输出编码异常") from exc
         except OSError as exc:
             raise OCRProcessingError(f"无法启动 OCR 子进程: {exc}") from exc
         if completed.returncode != 0:
@@ -426,8 +430,11 @@ class OCRService:
                 details[-1] if details else "no output",
             )
             raise OCRProcessingError("OCR 子进程处理失败")
+        output = (completed.stdout or "").strip()
+        if not output:
+            raise OCRProcessingError("OCR 子进程没有返回结果")
         try:
-            payload = json.loads(completed.stdout.strip().splitlines()[-1])
+            payload = json.loads(output.splitlines()[-1])
         except (json.JSONDecodeError, IndexError) as exc:
             raise OCRProcessingError("OCR 子进程返回了无效结果") from exc
         if not payload.get("ok"):
