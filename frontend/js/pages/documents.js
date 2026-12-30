@@ -43,6 +43,7 @@ function pageHeading() {
 export async function renderDocuments(container, params, route) {
   let active = true;
   let systemInfo = null;
+  let banks = [];
   let listTimer = null;
   let listRequestSeq = 0;
   let filters = { status: "", q: "" };
@@ -62,6 +63,12 @@ export async function renderDocuments(container, params, route) {
     systemInfo = await apiGet("/system/info");
   } catch (error) {
     systemInfo = null;
+  }
+  try {
+    const bankData = await apiGet("/banks");
+    banks = bankData.items || [];
+  } catch (error) {
+    banks = [];
   }
   if (!active) {
     return;
@@ -294,7 +301,7 @@ export async function renderDocuments(container, params, route) {
     ]);
   }
 
-  function buildUploadPanel(info) {
+  function buildUploadPanel(info, bankOptions = []) {
     const allowed =
       Array.isArray(info?.allowed_extensions) && info.allowed_extensions.length
         ? info.allowed_extensions.map((extension) => String(extension).toLowerCase())
@@ -325,6 +332,11 @@ export async function renderDocuments(container, params, route) {
       autocomplete: "off",
     });
     const autoParse = el("input", { type: "checkbox", checked: true });
+    const bankSelect = el("select", { class: "input", "aria-label": "归属题库" });
+    bankSelect.append(el("option", { value: "", text: "不归属题库" }));
+    for (const bank of bankOptions) {
+      bankSelect.append(el("option", { value: bank.id, text: bank.name }));
+    }
     const uploadButton = el("button", { class: "button button-primary", type: "button" }, ["开始上传"]);
     const progress = el("progress", {
       class: "upload-progress",
@@ -412,7 +424,11 @@ export async function renderDocuments(container, params, route) {
       try {
         const data = await uploadDocument(
           selectedFile,
-          { title: titleInput.value, autoParse: autoParse.checked },
+          {
+            title: titleInput.value,
+            autoParse: autoParse.checked,
+            bankId: bankSelect.value || undefined,
+          },
           ({ percent }) => {
             progress.value = percent;
             uploadState.textContent = `正在上传… ${percent}%`;
@@ -461,6 +477,10 @@ export async function renderDocuments(container, params, route) {
         el("label", { class: "field" }, [
           el("span", { text: "标题（可选）" }),
           titleInput,
+        ]),
+        el("label", { class: "field" }, [
+          el("span", { text: "归属题库（可选）" }),
+          bankSelect,
         ]),
         el("label", { class: "field-check" }, [autoParse, el("span", { text: "上传后自动解析" })]),
       ]),
@@ -516,7 +536,7 @@ export async function renderDocuments(container, params, route) {
     pagination,
   ]);
 
-  uploadPanel = buildUploadPanel(systemInfo);
+  uploadPanel = buildUploadPanel(systemInfo, banks);
   stack.append(uploadPanel, listSection);
   refreshList(1);
 }

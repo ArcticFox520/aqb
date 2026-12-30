@@ -313,7 +313,7 @@ export async function renderGenerate(container, _params, route) {
           }
         }, 800);
       } else if (!["failed", "cancelled"].includes(status)) {
-        pollTimer = window.setTimeout(pollGeneration, 1500);
+        pollTimer = window.setTimeout(pollGeneration, 6000);
       }
     } catch (error) {
       if (!active) {

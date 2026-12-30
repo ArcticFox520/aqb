@@ -3,7 +3,7 @@ import { initThemeToggle } from "./theme.js";
 
 const NAV_ITEMS = [
   { href: "/", index: "01", label: "总览" },
-  { href: "/banks", index: "02", label: "题库" },
+  { href: "/banks", index: "02", label: "题库", activePaths: ["/banks", "/questions"] },
   { href: "/documents", index: "03", label: "资料" },
   { href: "/generate", index: "04", label: "生成" },
   { href: "/generations", index: "05", label: "审核" },
@@ -20,7 +20,13 @@ function isActivePath(href, pathname) {
 export function setActiveNav(pathname) {
   document.querySelectorAll(".nav-item[data-nav]").forEach((item) => {
     const href = item.getAttribute("href");
-    const active = Boolean(href) && isActivePath(href, pathname);
+    const active =
+      Boolean(href) &&
+      (item.activePaths
+        ? item.activePaths.some(
+            (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+          )
+        : isActivePath(href, pathname));
     item.classList.toggle("is-current", active);
     if (active) {
       item.setAttribute("aria-current", "page");

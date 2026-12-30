@@ -43,6 +43,7 @@ export async function renderGenerationDetail(container, params, route) {
   let feedback = null;
   let feedbackDetail = null;
   let busy = false;
+  let mapsLoaded = false;
 
   route.registerCleanup(() => {
     active = false;
@@ -88,7 +89,7 @@ export async function renderGenerationDetail(container, params, route) {
     );
     container.append(renderSummary(task), renderLogs(), renderReview(task), renderResults());
     if (detail && ["pending", "running"].includes(detail.task_status || detail.status)) {
-      timer = window.setTimeout(load, 2000);
+      timer = window.setTimeout(load, 6000);
     }
   }
 
@@ -379,26 +380,46 @@ export async function renderGenerationDetail(container, params, route) {
       const query = reviewFilter
         ? `/ai/generation/${params.id}/results?review_status=${encodeURIComponent(reviewFilter)}&page_size=100`
         : `/ai/generation/${params.id}/results?page_size=100`;
-      const [task, resultData, logData, documentData, pointData] = await Promise.all([
-        apiGet(`/ai/generation/${params.id}`),
-        apiGet(query),
+      const task = await apiGet(`/ai/generation/${params.id}`);
+      if (!active) {
+        return;
+      }
+      const activeTask = ["pending", "running"].includes(
+        task.task_status || task.status,
+      );
+      const needsMaps = !mapsLoaded;
+      const needsResults = !activeTask;
+      const [logData, documentData, pointData, resultData] = await Promise.all([
         apiGet(`/ai/tasks/${params.id}/logs?page_size=100`).catch(() => ({ items: [] })),
-        apiGet("/documents?page_size=200").catch(() => ({ items: [] })),
-        apiGet("/knowledge-points?page_size=200").catch(() => ({ items: [] })),
+        needsMaps ? apiGet("/documents?page_size=200").catch(() => ({ items: [] })) : Promise.resolve(null),
+        needsMaps ? apiGet("/knowledge-points?page_size=200").catch(() => ({ items: [] })) : Promise.resolve(null),
+        needsResults ? apiGet(query) : Promise.resolve(null),
       ]);
       if (!active) {
         return;
       }
       detail = task;
-      results = resultData.items || [];
+      if (needsResults) {
+        results = resultData.items || [];
+      }
       logs = logData.items || [];
-      documents = new Map((documentData.items || []).map((item) => [item.id, item.title]));
-      points = new Map((pointData.items || []).map((item) => [item.id, item.name]));
+      if (needsMaps) {
+        documents = new Map((documentData.items || []).map((item) => [item.id, item.title]));
+        points = new Map((pointData.items || []).map((item) => [item.id, item.name]));
+        mapsLoaded = true;
+      }
       busy = false;
       render();
     } catch (error) {
       if (active) {
-        renderFatal(error);
+        if (detail) {
+          feedback = "刷新任务失败";
+          feedbackDetail = describeError(error);
+          busy = false;
+          render();
+        } else {
+          renderFatal(error);
+        }
       }
     }
   }

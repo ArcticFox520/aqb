@@ -88,7 +88,7 @@ export async function renderGenerations(container, _params, route) {
     }
     container.append(list);
     if (rows.some((task) => ["pending", "running"].includes(task.task_status))) {
-      timer = window.setTimeout(load, 2000);
+      timer = window.setTimeout(load, 8000);
     }
   }
 

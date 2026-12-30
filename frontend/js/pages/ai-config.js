@@ -116,6 +116,31 @@ export async function renderAiConfig(container, _params, route) {
     }
   }
 
+  function applyModelToBindingData(saved) {
+    const current = bindingData.models || [];
+    if (saved.enabled) {
+      bindingData.models = current.some((item) => item.id === saved.id)
+        ? current.map((item) => (item.id === saved.id ? { ...item, ...saved } : item))
+        : [...current, saved];
+    } else {
+      bindingData.models = current.filter((item) => item.id !== saved.id);
+      for (const [purpose, modelId] of Object.entries(bindingData.bindings || {})) {
+        if (modelId === saved.id) {
+          bindingData.bindings[purpose] = null;
+        }
+      }
+    }
+  }
+
+  function removeModelFromBindingData(modelId) {
+    bindingData.models = (bindingData.models || []).filter((item) => item.id !== modelId);
+    for (const [purpose, boundId] of Object.entries(bindingData.bindings || {})) {
+      if (boundId === modelId) {
+        bindingData.bindings[purpose] = null;
+      }
+    }
+  }
+
   function renderFatal(error) {
     container.replaceChildren(
       pageHeading(),
@@ -305,13 +330,27 @@ export async function renderAiConfig(container, _params, route) {
             payload.api_key = apiKey;
           }
           try {
+            let saved;
             if (provider) {
-              await apiPut(`/ai/providers/${provider.id}`, payload);
+              saved = await apiPut(`/ai/providers/${provider.id}`, payload);
+              providers = providers.map((item) => (item.id === saved.id ? saved : item));
+              models = models.map((item) =>
+                item.provider_id === saved.id
+                  ? { ...item, provider_name: saved.name }
+                  : item,
+              );
+              bindingData.models = (bindingData.models || []).map((item) =>
+                item.provider_id === saved.id
+                  ? { ...item, provider_name: saved.name }
+                  : item,
+              );
             } else {
-              await apiPost("/ai/providers", payload);
+              saved = await apiPost("/ai/providers", payload);
+              providers = [...providers, saved];
             }
             editingProvider = null;
-            await refresh();
+            feedback = notice(provider ? "服务商已更新" : "服务商已创建");
+            render();
           } catch (error) {
             if (active) {
               feedback = notice("保存服务商失败", describeError(error));
@@ -489,13 +528,18 @@ export async function renderAiConfig(container, _params, route) {
             enabled: form.elements.model_enabled.checked,
           };
           try {
+            let saved;
             if (model) {
-              await apiPut(`/ai/models/${model.id}`, payload);
+              saved = await apiPut(`/ai/models/${model.id}`, payload);
+              models = models.map((item) => (item.id === saved.id ? saved : item));
             } else {
-              await apiPost("/ai/models", payload);
+              saved = await apiPost("/ai/models", payload);
+              models = [...models, saved];
             }
+            applyModelToBindingData(saved);
             editingModel = null;
-            await refresh();
+            feedback = notice(model ? "模型已更新" : "模型已创建");
+            render();
           } catch (error) {
             if (active) {
               feedback = notice("保存模型失败", describeError(error));
@@ -573,8 +617,9 @@ export async function renderAiConfig(container, _params, route) {
             bindings[purpose] = selects[purpose].value || null;
           }
           try {
-            await apiPut("/ai/bindings", { bindings });
-            await refresh();
+            bindingData = await apiPut("/ai/bindings", { bindings });
+            feedback = notice("用途绑定已保存");
+            render();
           } catch (error) {
             if (active) {
               feedback = notice("保存用途绑定失败", describeError(error));
@@ -673,7 +718,16 @@ export async function renderAiConfig(container, _params, route) {
       }
       const data = await apiPost("/ai/test", body);
       testResult = { data };
-      await refresh();
+      const [providerData, modelData] = await Promise.all([
+        apiGet("/ai/providers"),
+        apiGet("/ai/models"),
+      ]);
+      if (active) {
+        providers = providerData.items || [];
+        models = modelData.items || [];
+        bindingData.models = models.filter((item) => item.enabled);
+        render();
+      }
     } catch (error) {
       testResult = {
         data: {
@@ -697,10 +751,22 @@ export async function renderAiConfig(container, _params, route) {
     }
     try {
       await apiDelete(`/ai/providers/${provider.id}?force=true`);
+      providers = providers.filter((item) => item.id !== provider.id);
+      const removedModels = models
+        .filter((item) => item.provider_id === provider.id)
+        .map((item) => item.id);
+      models = models.filter((item) => item.provider_id !== provider.id);
+      for (const modelId of removedModels) {
+        removeModelFromBindingData(modelId);
+      }
       if (editingProvider?.id === provider.id) {
         editingProvider = null;
       }
-      await refresh();
+      if (editingModel && editingModel.provider_id === provider.id) {
+        editingModel = null;
+      }
+      feedback = notice("服务商已删除");
+      render();
     } catch (error) {
       if (active) {
         feedback = notice("删除服务商失败", describeError(error));
@@ -715,10 +781,13 @@ export async function renderAiConfig(container, _params, route) {
     }
     try {
       await apiDelete(`/ai/models/${model.id}?force=true`);
+      models = models.filter((item) => item.id !== model.id);
+      removeModelFromBindingData(model.id);
       if (editingModel?.id === model.id) {
         editingModel = null;
       }
-      await refresh();
+      feedback = notice("模型已删除，相关用途绑定已解除");
+      render();
     } catch (error) {
       if (active) {
         feedback = notice("删除模型失败", describeError(error));
