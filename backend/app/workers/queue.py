@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import now_ms as current_ms
 from app.models import BackgroundTask, BackgroundTaskLog
+from app.services.ai_task_service import reconcile_ai_task_for_background
 from app.services.document_state import reconcile_document_task
 
 VALID_TASK_TYPES = {
@@ -239,6 +240,13 @@ def reclaim_expired_tasks(
             result = session.execute(statement)
             if result.rowcount == 1:
                 reconcile_document_task(
+                    session,
+                    task,
+                    task_status=new_status,
+                    error_message=new_message,
+                    now=now,
+                )
+                reconcile_ai_task_for_background(
                     session,
                     task,
                     task_status=new_status,

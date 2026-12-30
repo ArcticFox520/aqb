@@ -4,6 +4,12 @@ import { notice } from "./components/notice.js";
 import { renderDashboard } from "./pages/dashboard.js";
 import { renderDocumentDetail } from "./pages/document-detail.js";
 import { renderDocuments } from "./pages/documents.js";
+import { renderBanks } from "./pages/banks.js";
+import { renderQuestionDetail } from "./pages/question-detail.js";
+import { renderAiConfig } from "./pages/ai-config.js";
+import { renderGenerate } from "./pages/generate.js";
+import { renderGenerationDetail } from "./pages/generation-detail.js";
+import { renderGenerations } from "./pages/generations.js";
 import { startRouter } from "./router.js";
 import { renderShell, setActiveNav } from "./shell.js";
 
@@ -44,6 +50,12 @@ if (root) {
       { path: "/", handler: renderDashboard },
       { path: "/documents", handler: renderDocuments },
       { path: "/documents/:id", handler: renderDocumentDetail },
+      { path: "/banks", handler: renderBanks },
+      { path: "/questions/:id", handler: renderQuestionDetail },
+      { path: "/ai", handler: renderAiConfig },
+      { path: "/generate", handler: renderGenerate },
+      { path: "/generations", handler: renderGenerations },
+      { path: "/generations/:id", handler: renderGenerationDetail },
     ],
     pageRoot,
     renderFallback,
