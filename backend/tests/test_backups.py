@@ -1,0 +1,120 @@
+import hashlib
+import json
+import sqlite3
+import zipfile
+
+from app.workers.handlers import build_default_registry
+from app.workers.runner import TaskWorker
+
+
+def _worker(session_factory, settings):
+    return TaskWorker(
+        session_factory,
+        build_default_registry(settings),
+        settings,
+        worker_id="backup-worker",
+    )
+
+
+def _create(client, **payload):
+    response = client.post("/api/v1/backups", json=payload)
+    assert response.status_code == 202, response.text
+    return response.json()["data"]
+
+
+def test_backup_worker_creates_consistent_archive_with_manifest_and_uploads(
+    client, session_factory, settings
+):
+    first_bank = client.post("/api/v1/banks", json={"name": "备份前题库"}).json()["data"]
+    settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    (settings.uploads_dir / "documents").mkdir(parents=True, exist_ok=True)
+    (settings.uploads_dir / "documents" / "backup-sample.txt").write_text(
+        "真实上传文件", encoding="utf-8"
+    )
+    settings.keys_dir.mkdir(parents=True, exist_ok=True)
+    (settings.keys_dir / "master.key").write_text("SECRET-MASTER-KEY", encoding="utf-8")
+    settings.logs_dir.mkdir(parents=True, exist_ok=True)
+    (settings.logs_dir / "app.log").write_text("log-secret", encoding="utf-8")
+
+    created = _create(client, include_uploads=True, note="阶段六备份")
+    task_id = created["task_id"]
+    backup_id = created["backup"]["id"]
+    assert created["backup"]["status"] == "pending"
+    assert task_id
+
+    assert _worker(session_factory, settings).run_once() is True
+    detail = client.get(f"/api/v1/backups/{backup_id}").json()["data"]
+    assert detail["status"] == "succeeded", detail
+    assert detail["includes_uploads"] is True
+    assert detail["sha256"]
+    assert detail["size_bytes"] > 0
+    archive_path = settings.backups_dir / detail["filename"]
+    assert archive_path.is_file()
+    assert hashlib.sha256(archive_path.read_bytes()).hexdigest() == detail["sha256"]
+
+    with zipfile.ZipFile(archive_path) as archive:
+        names = set(archive.namelist())
+        assert "database.sqlite3" in names
+        assert "manifest.json" in names
+        assert "uploads/documents/backup-sample.txt" in names
+        assert not any(name.startswith("keys/") for name in names)
+        assert not any(name.startswith("logs/") for name in names)
+        manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        assert manifest["backup_type"] == "manual"
+        assert manifest["includes_uploads"] is True
+        assert manifest["note"] == "阶段六备份"
+        assert manifest["database"]["sha256"]
+        assert manifest["uploads"]["files"][0]["path"] == "documents/backup-sample.txt"
+        snapshot_path = archive_path.parent / f"inspect-{backup_id}.db"
+        snapshot_path.write_bytes(archive.read("database.sqlite3"))
+        try:
+            connection = sqlite3.connect(snapshot_path)
+            try:
+                assert connection.execute("select name from question_banks").fetchall() == [
+                    ("备份前题库",)
+                ]
+            finally:
+                connection.close()
+        finally:
+            snapshot_path.unlink(missing_ok=True)
+
+    second_bank = client.post("/api/v1/banks", json={"name": "备份后题库"}).json()["data"]
+    assert second_bank["id"] != first_bank["id"]
+
+    download = client.get(f"/api/v1/backups/{backup_id}/download")
+    assert download.status_code == 200
+    assert download.content == archive_path.read_bytes()
+    assert download.headers["content-type"].startswith("application/zip")
+
+    listed = client.get("/api/v1/backups").json()["data"]
+    assert listed["total"] >= 1
+    assert listed["items"][0]["id"] == backup_id
+
+
+def test_delete_backup_removes_file_and_keeps_audit_record(
+    client, session_factory, settings
+):
+    created = _create(client, include_uploads=False)
+    backup_id = created["backup"]["id"]
+    assert _worker(session_factory, settings).run_once() is True
+    detail = client.get(f"/api/v1/backups/{backup_id}").json()["data"]
+    archive_path = settings.backups_dir / detail["filename"]
+    assert archive_path.is_file()
+    deleted = client.delete(f"/api/v1/backups/{backup_id}")
+    assert deleted.status_code == 200
+    assert deleted.json()["data"]["status"] == "deleted"
+    assert not archive_path.exists()
+    assert client.get("/api/v1/backups").json()["data"]["total"] == 0
+    audit = client.get(f"/api/v1/backups/{backup_id}")
+    assert audit.status_code == 200
+    assert audit.json()["data"]["status"] == "deleted"
+
+
+def test_delete_backup_conflicts_while_task_is_active(client, session_factory, settings):
+    created = _create(client, include_uploads=False)
+    backup_id = created["backup"]["id"]
+    conflict = client.delete(f"/api/v1/backups/{backup_id}")
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == 40901
+    assert _worker(session_factory, settings).run_once() is True
+    assert client.delete(f"/api/v1/backups/{backup_id}").status_code == 200
