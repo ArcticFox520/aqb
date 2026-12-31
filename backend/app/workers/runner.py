@@ -397,6 +397,7 @@ class TaskWorker:
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
         stop_event = stop_event or threading.Event()
         last_exam_sweep = 0.0
+        last_backup_sweep = 0.0
         while not stop_event.is_set():
             try:
                 now = time.monotonic()
@@ -410,6 +411,16 @@ class TaskWorker:
                         )
                     except Exception:
                         logger.exception("exam timeout sweep failed")
+                if now - last_backup_sweep >= 60.0:
+                    last_backup_sweep = now
+                    from app.services import backup_service
+
+                    try:
+                        backup_service.enqueue_auto_backup_if_due(
+                            self.session_factory, self.settings
+                        )
+                    except Exception:
+                        logger.exception("auto backup scheduling failed")
                 processed = self.run_once()
             except Exception:
                 logger.exception("worker loop error")

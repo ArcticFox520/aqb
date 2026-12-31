@@ -307,6 +307,8 @@ def execute_backup(ctx: TaskContext, settings: Settings) -> TaskResult:
         record.completed_at = now_ms()
         record.error_message = None
         session.commit()
+    with ctx.session_factory() as session:
+        prune_backups(session, settings, get_settings_map(session))
     return TaskResult(
         status="succeeded",
         result={
@@ -339,3 +341,64 @@ def delete_backup(session: Session, settings: Settings, record: BackupRecord) ->
     record.deleted_at = now_ms()
     session.commit()
     return record
+
+
+def prune_backups(
+    session: Session, settings: Settings, settings_map: dict[str, Any] | None = None
+) -> int:
+    settings_map = settings_map or get_settings_map(session)
+    keep = max(1, int(settings_map.get("backup.retention_count", 20) or 20))
+    rows = session.scalars(
+        select(BackupRecord)
+        .where(BackupRecord.deleted_at.is_(None))
+        .order_by(BackupRecord.created_at.desc(), BackupRecord.id.desc())
+    ).all()
+    removed = 0
+    for record in rows[keep:]:
+        if record.status in ACTIVE_STATUSES:
+            continue
+        path = safe_backup_path(settings, record)
+        if path.is_file():
+            path.unlink()
+        record.status = "deleted"
+        record.deleted_at = now_ms()
+        removed += 1
+    if removed:
+        session.commit()
+    return removed
+
+
+def enqueue_auto_backup_if_due(
+    session_factory: sessionmaker[Session], settings: Settings
+) -> str | None:
+    with session_factory() as session:
+        settings_map = get_settings_map(session)
+        if not settings_map.get("backup.auto_enabled", False):
+            return None
+        active = session.scalar(
+            select(func.count())
+            .select_from(BackupRecord)
+            .where(
+                BackupRecord.deleted_at.is_(None),
+                BackupRecord.status.in_(list(ACTIVE_STATUSES)),
+            )
+        )
+        if active:
+            return None
+        latest = session.scalar(
+            select(BackupRecord)
+            .where(BackupRecord.deleted_at.is_(None))
+            .order_by(BackupRecord.created_at.desc(), BackupRecord.id.desc())
+            .limit(1)
+        )
+        interval_hours = int(settings_map.get("backup.auto_interval_hours", 24) or 24)
+        if latest is not None and now_ms() - latest.created_at < interval_hours * 3600 * 1000:
+            return None
+        include_uploads = bool(settings_map.get("backup.include_uploads", True))
+    created = create_backup_task(
+        session_factory,
+        include_uploads=include_uploads,
+        note="自动备份",
+        backup_type="auto",
+    )
+    return created["task_id"]

@@ -3,6 +3,9 @@ import json
 import sqlite3
 import zipfile
 
+from app.db.base import now_ms
+from app.models import BackupRecord
+from app.services import backup_service
 from app.workers.handlers import build_default_registry
 from app.workers.runner import TaskWorker
 
@@ -118,3 +121,49 @@ def test_delete_backup_conflicts_while_task_is_active(client, session_factory, s
     assert conflict.json()["code"] == 40901
     assert _worker(session_factory, settings).run_once() is True
     assert client.delete(f"/api/v1/backups/{backup_id}").status_code == 200
+
+
+def test_auto_backup_is_due_only_when_enabled_and_not_active(
+    client, session_factory, settings
+):
+    assert client.put(
+        "/api/v1/settings",
+        json={"settings": {"backup.auto_enabled": True, "backup.auto_interval_hours": 1}},
+    ).status_code == 200
+    assert backup_service.enqueue_auto_backup_if_due(session_factory, settings)
+    assert backup_service.enqueue_auto_backup_if_due(session_factory, settings) is None
+    assert _worker(session_factory, settings).run_once() is True
+    detail = client.get("/api/v1/backups").json()["data"]["items"][0]
+    assert detail["backup_type"] == "auto"
+    assert backup_service.enqueue_auto_backup_if_due(session_factory, settings) is None
+    with session_factory() as session:
+        record = session.get(BackupRecord, detail["id"])
+        record.created_at = now_ms() - 2 * 3600 * 1000
+        session.commit()
+    assert backup_service.enqueue_auto_backup_if_due(session_factory, settings)
+
+
+def test_successful_backups_apply_retention_and_keep_newest(
+    client, session_factory, settings
+):
+    assert client.put(
+        "/api/v1/settings", json={"settings": {"backup.retention_count": 2}}
+    ).status_code == 200
+    ids = []
+    for _ in range(3):
+        created = _create(client, include_uploads=False)
+        ids.append(created["backup"]["id"])
+        assert _worker(session_factory, settings).run_once() is True
+    listed = client.get("/api/v1/backups").json()["data"]
+    assert listed["total"] == 2
+    assert ids[0] not in {item["id"] for item in listed["items"]}
+    oldest = client.get(f"/api/v1/backups/{ids[0]}").json()["data"]
+    assert oldest["status"] == "deleted"
+    with session_factory() as session:
+        assert session.query(BackupRecord).count() == 3
+        assert (
+            session.query(BackupRecord)
+            .filter(BackupRecord.status == "deleted")
+            .count()
+            == 1
+        )
