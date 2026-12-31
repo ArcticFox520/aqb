@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import logging
+import base64
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ai.client import AIClientError, OpenAICompatibleClient
@@ -16,17 +17,24 @@ from app.ai.prompts import (
     knowledge_extraction_messages,
     parse_json_object,
 )
+from app.ai.grading_prompts import build_grading_messages
 from app.core.config import Settings
 from app.core.settings_defs import DEFAULT_SETTINGS
+from app.db.base import now_ms
 from app.models import (
     AiProvider,
     AiTask,
     AiModel,
+    AnswerAttachment,
+    AnswerRecord,
     Document,
     DocumentPage,
+    GradingResult,
     KnowledgePoint,
+    PracticeSession,
+    QuestionVersion,
 )
-from app.services import question_service
+from app.services import practice_service, question_service
 from app.services.ai_task_service import (
     begin_ai_task,
     finish_ai_task,
@@ -791,6 +799,274 @@ def handle_question_generation(ctx: TaskContext, settings: Settings) -> TaskResu
         raise PermanentTaskError(message) from exc
 
 
+def _image_data_url(settings: Settings, attachment: AnswerAttachment) -> str:
+    base = settings.answers_dir.resolve()
+    path = None
+    for relative in (
+        attachment.processed_relative_path,
+        attachment.original_relative_path,
+    ):
+        if not relative:
+            continue
+        candidate = (base / relative).resolve()
+        if candidate.is_relative_to(base) and candidate.is_file():
+            path = candidate
+            break
+    if path is None:
+        raise PermanentTaskError("答案图片不存在")
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{attachment.mime_type};base64,{data}"
+
+
+def _validate_grading_json(data: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
+    try:
+        raw_score = float(data["raw_score"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PermanentTaskError("AI 评分缺少合法的 raw_score") from exc
+    max_score = float(snapshot.get("default_score") or 1.0)
+    if raw_score < 0 or raw_score > max_score:
+        raise PermanentTaskError("AI 评分超出满分范围")
+    points = data.get("scoring_points")
+    if not isinstance(points, list) or any(not isinstance(item, dict) for item in points):
+        raise PermanentTaskError("AI 评分缺少 scoring_points 数组")
+    reason = str(data.get("reason") or "").strip()
+    if not reason:
+        raise PermanentTaskError("AI 评分缺少得分理由")
+    confidence = data.get("confidence")
+    if confidence is not None:
+        try:
+            confidence = float(confidence)
+        except (TypeError, ValueError) as exc:
+            raise PermanentTaskError("AI 评分置信度格式错误") from exc
+        if not 0 <= confidence <= 1:
+            raise PermanentTaskError("AI 评分置信度超出范围")
+    return {
+        "raw_score": raw_score,
+        "max_score": max_score,
+        "scoring_points": points,
+        "reason": reason,
+        "loss_reason": data.get("loss_reason"),
+        "reference_answer": data.get("reference_answer"),
+        "suggestions": data.get("suggestions"),
+        "confidence": confidence,
+    }
+
+
+def _handle_ai_grading(
+    ctx: TaskContext, settings: Settings, ai_task_id: str
+) -> TaskResult:
+    with ctx.session_factory() as session:
+        ai_task = session.get(AiTask, ai_task_id)
+        if ai_task is None:
+            raise PermanentTaskError("AI 任务记录不存在")
+        answer_id = ai_task.related_entity_id
+        answer = session.get(AnswerRecord, answer_id) if answer_id else None
+        if answer is None:
+            raise PermanentTaskError("作答记录不存在")
+        version = session.get(QuestionVersion, answer.question_version_id)
+        if version is None:
+            raise PermanentTaskError("作答对应的题目版本不存在")
+        snapshot = json.loads(version.snapshot_json or "{}")
+        attachments = list(
+            session.scalars(
+                select(AnswerAttachment).where(
+                    AnswerAttachment.answer_record_id == answer.id,
+                    AnswerAttachment.deleted_at.is_(None),
+                )
+            ).all()
+        )
+        answer_text = answer.answer_text
+    provider, model = _model_context(ctx, ai_task)
+    begin_ai_task(ctx, ai_task_id)
+    usage_sink = _usage_sink(ctx, ai_task_id)
+    client = OpenAICompatibleClient(
+        provider,
+        model,
+        settings=settings,
+        usage_sink=usage_sink,
+        request_type="text_grading",
+    )
+    image_urls = [_image_data_url(settings, attachment) for attachment in attachments]
+    messages = build_grading_messages(
+        snapshot,
+        answer_text=answer_text,
+        image_data_urls=image_urls,
+    )
+    response_format = _response_format_for(model)
+    kwargs: dict[str, Any] = {"temperature": 0.1, "request_type": ai_task.task_type}
+    if response_format is not None:
+        kwargs["response_format"] = response_format
+    try:
+        result = client.chat(messages, **kwargs)
+    except AIClientError as exc:
+        raise PermanentTaskError(exc.message) from exc
+    ctx.check_cancelled()
+    try:
+        parsed = parse_json_object(result.text)
+    except ValueError as exc:
+        raise PermanentTaskError(str(exc)) from exc
+    values = _validate_grading_json(parsed, snapshot)
+    with ctx.session_factory() as session:
+        answer = session.get(AnswerRecord, answer_id)
+        if answer is None:
+            raise PermanentTaskError("作答记录不存在")
+        latest_task = session.scalar(
+            select(AiTask)
+            .where(
+                AiTask.related_entity_type == "answer_record",
+                AiTask.related_entity_id == answer.id,
+                AiTask.task_type.in_(["text_grading", "image_grading"]),
+            )
+            .order_by(AiTask.created_at.desc(), AiTask.id.desc())
+            .limit(1)
+        )
+        if latest_task is not None and latest_task.id != ai_task_id:
+            raise PermanentTaskError("判分任务已被更新的任务取代")
+        old = session.scalar(
+            select(GradingResult).where(
+                GradingResult.answer_record_id == answer.id,
+                GradingResult.is_current == 1,
+            )
+        )
+        if old is not None:
+            if old.status == "confirmed":
+                raise PermanentTaskError("已确认的评分不能被后台判分覆盖")
+            old.is_current = 0
+            if old.status == "pending_confirmation":
+                old.status = "superseded"
+            session.flush()
+        attempt_no = int(
+            session.scalar(
+                select(func.max(GradingResult.attempt_no)).where(
+                    GradingResult.answer_record_id == answer.id
+                )
+            )
+            or 0
+        ) + 1
+        now = now_ms()
+        grading = GradingResult(
+            answer_record_id=answer.id,
+            question_id=answer.question_id,
+            attempt_no=attempt_no,
+            is_current=1,
+            method="ai",
+            status="pending_confirmation",
+            raw_score=values["raw_score"],
+            max_score=values["max_score"],
+            final_score=None,
+            scoring_points_json=json.dumps(
+                values["scoring_points"], ensure_ascii=False
+            ),
+            reason=values["reason"],
+            loss_reason=values["loss_reason"],
+            reference_answer=values["reference_answer"]
+            or snapshot.get("reference_answer"),
+            suggestions=values["suggestions"],
+            confidence=values["confidence"],
+            provider_id=ai_task.provider_id,
+            model_id=ai_task.model_id,
+            provider_name=ai_task.provider_name,
+            model_name=ai_task.model_name,
+            ai_task_id=ai_task_id,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(grading)
+        answer.status = "graded"
+        answer.graded_at = now
+        answer.updated_at = now
+        session.flush()
+        practice_session = session.get(PracticeSession, answer.session_id)
+        if practice_session is not None and practice_session.status == "finished":
+            practice_session.summary_json = json.dumps(
+                practice_service._summary(session, practice_session),
+                ensure_ascii=False,
+            )
+        session.commit()
+    summary = {
+        "answer_id": answer_id,
+        "grading_result_id": grading.id,
+        "raw_score": values["raw_score"],
+        "max_score": values["max_score"],
+    }
+    if not finish_ai_task(ctx, ai_task_id, status="succeeded", result=summary):
+        raise TaskCancelled()
+    log_ai_task(ctx, ai_task_id, "info", "AI 评分完成", summary)
+    return TaskResult(status="succeeded", result=summary, progress=100)
+
+
+def _mark_grading_failed(
+    ctx: TaskContext, answer_id: str | None, ai_task_id: str
+) -> None:
+    if not answer_id:
+        return
+    with ctx.session_factory() as session:
+        answer = session.get(AnswerRecord, answer_id)
+        if answer is None:
+            return
+        latest_task = session.scalar(
+            select(AiTask)
+            .where(
+                AiTask.related_entity_type == "answer_record",
+                AiTask.related_entity_id == answer.id,
+                AiTask.task_type.in_(["text_grading", "image_grading"]),
+            )
+            .order_by(AiTask.created_at.desc(), AiTask.id.desc())
+            .limit(1)
+        )
+        if latest_task is not None and latest_task.id != ai_task_id:
+            return
+        current = session.scalar(
+            select(GradingResult).where(
+                GradingResult.answer_record_id == answer.id,
+                GradingResult.is_current == 1,
+            )
+        )
+        if current is None:
+            answer.status = "grading_failed"
+            answer.updated_at = now_ms()
+            session.commit()
+
+
+def handle_ai_grading(ctx: TaskContext, settings: Settings) -> TaskResult:
+    ai_task_id = ctx.payload.get("ai_task_id")
+    if not isinstance(ai_task_id, str) or not ai_task_id:
+        raise PermanentTaskError("AI 评分任务缺少 ai_task_id")
+    try:
+        return _handle_ai_grading(ctx, settings, ai_task_id)
+    except TaskCancelled:
+        finish_ai_task(
+            ctx,
+            ai_task_id,
+            status="cancelled",
+            error_code="cancelled",
+            error_message="任务已取消",
+        )
+        raise
+    except PermanentTaskError as exc:
+        _mark_grading_failed(ctx, ctx.payload.get("answer_id"), ai_task_id)
+        finish_ai_task(
+            ctx,
+            ai_task_id,
+            status="failed",
+            error_code="failed",
+            error_message=str(exc),
+        )
+        raise
+    except Exception as exc:
+        logger.exception("AI grading failed")
+        _mark_grading_failed(ctx, ctx.payload.get("answer_id"), ai_task_id)
+        message = str(exc) or exc.__class__.__name__
+        finish_ai_task(
+            ctx,
+            ai_task_id,
+            status="failed",
+            error_code="failed",
+            error_message=message,
+        )
+        raise PermanentTaskError(message) from exc
+
+
 def register_ai_handlers(registry: HandlerRegistry, settings: Settings) -> None:
     registry.register(
         "knowledge_extraction",
@@ -799,4 +1075,12 @@ def register_ai_handlers(registry: HandlerRegistry, settings: Settings) -> None:
     registry.register(
         "question_generation",
         lambda ctx: handle_question_generation(ctx, settings),
+    )
+    registry.register(
+        "text_grading",
+        lambda ctx: handle_ai_grading(ctx, settings),
+    )
+    registry.register(
+        "image_grading",
+        lambda ctx: handle_ai_grading(ctx, settings),
     )

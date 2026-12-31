@@ -10,6 +10,11 @@ import { renderAiConfig } from "./pages/ai-config.js";
 import { renderGenerate } from "./pages/generate.js";
 import { renderGenerationDetail } from "./pages/generation-detail.js";
 import { renderGenerations } from "./pages/generations.js";
+import { renderPractice } from "./pages/practice.js";
+import { renderPracticeSession } from "./pages/practice-session.js";
+import { renderAnswerImages } from "./pages/answer-images.js";
+import { renderGrading } from "./pages/grading.js";
+import { renderGradingDetail } from "./pages/grading-detail.js";
 import { startRouter } from "./router.js";
 import { renderShell, setActiveNav } from "./shell.js";
 
@@ -56,6 +61,11 @@ if (root) {
       { path: "/generate", handler: renderGenerate },
       { path: "/generations", handler: renderGenerations },
       { path: "/generations/:id", handler: renderGenerationDetail },
+      { path: "/practice", handler: renderPractice },
+      { path: "/practice/sessions/:id", handler: renderPracticeSession },
+      { path: "/answers/:answerId/images", handler: renderAnswerImages },
+      { path: "/grading", handler: renderGrading },
+      { path: "/grading/:id", handler: renderGradingDetail },
     ],
     pageRoot,
     renderFallback,
