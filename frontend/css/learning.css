@@ -1,0 +1,138 @@
+.learning-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-5) 0;
+  padding: var(--space-4);
+  border: var(--line) solid var(--rule);
+  background: var(--panel);
+}
+
+.learning-filter {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.learning-filter .input {
+  width: 100%;
+}
+
+.learning-search {
+  min-width: 220px;
+}
+
+.learning-list {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-4) 0;
+}
+
+.learning-card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+}
+
+.learning-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.learning-card-title {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.4;
+}
+
+.learning-card .button-row {
+  flex-wrap: wrap;
+}
+
+.learning-summary {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-5) 0;
+}
+
+.learning-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-3);
+}
+
+.learning-stat {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: var(--line) solid var(--rule);
+  background: var(--panel);
+}
+
+.learning-stat-value {
+  font-family: var(--font-ui);
+  font-size: 1.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.learning-strategy {
+  padding: var(--space-4) var(--space-5);
+}
+
+.learning-strategy h3 {
+  margin: 0 0 var(--space-2);
+}
+
+.learning-main-actions {
+  align-items: center;
+  margin: var(--space-4) 0;
+}
+
+.learning-history {
+  padding: var(--space-4) var(--space-5);
+  margin-top: var(--space-5);
+}
+
+.learning-history-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.learning-history-row {
+  display: grid;
+  gap: var(--space-1);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.learning-history-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.learning-history-answer {
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.learning-pagination {
+  align-items: center;
+  justify-content: center;
+  margin: var(--space-4) 0;
+}
+
+@media (max-width: 767px) {
+  .learning-card,
+  .learning-filters,
+  .learning-history {
+    padding: var(--space-4);
+  }
+
+  .learning-card-head {
+    display: grid;
+  }
+}

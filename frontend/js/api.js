@@ -62,6 +62,15 @@ export async function apiPut(path, body) {
   return requestJson(path, options);
 }
 
+export async function apiPatch(path, body) {
+  const options = { method: "PATCH" };
+  if (body !== undefined) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  return requestJson(path, options);
+}
+
 export async function apiDelete(path) {
   return requestJson(path, { method: "DELETE" });
 }

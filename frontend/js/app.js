@@ -15,6 +15,9 @@ import { renderPracticeSession } from "./pages/practice-session.js";
 import { renderAnswerImages } from "./pages/answer-images.js";
 import { renderGrading } from "./pages/grading.js";
 import { renderGradingDetail } from "./pages/grading-detail.js";
+import { renderWrong } from "./pages/wrong.js";
+import { renderFavorites } from "./pages/favorites.js";
+import { renderReview } from "./pages/review.js";
 import { startRouter } from "./router.js";
 import { renderShell, setActiveNav } from "./shell.js";
 
@@ -66,6 +69,9 @@ if (root) {
       { path: "/answers/:answerId/images", handler: renderAnswerImages },
       { path: "/grading", handler: renderGrading },
       { path: "/grading/:id", handler: renderGradingDetail },
+      { path: "/wrong", handler: renderWrong },
+      { path: "/favorites", handler: renderFavorites },
+      { path: "/review", handler: renderReview },
     ],
     pageRoot,
     renderFallback,

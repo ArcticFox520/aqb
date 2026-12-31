@@ -517,6 +517,46 @@ export async function renderGradingDetail(container, params, route) {
     ]);
   }
 
+  function renderLinked() {
+    const linked = detail.linked;
+    if (!linked) return null;
+    const parts = [];
+    if (linked.wrong_questions) {
+      const wrong = linked.wrong_questions;
+      parts.push(
+        `错题：已记录 ${wrong.wrong_count} 次${wrong.mastered ? "（已掌握）" : ""}`,
+      );
+    }
+    if (linked.review_records) {
+      const review = linked.review_records;
+      parts.push(
+        `复习：${review.status}，下次 ${formatTime(review.due_at)}，掌握度 ${review.mastery_level}/5`,
+      );
+    }
+    if (linked.statistics?.dates?.length) {
+      parts.push(`统计：已刷新 ${linked.statistics.dates.join("、")}`);
+    }
+    if (linked.exam_record) {
+      parts.push(
+        `考试：${linked.exam_record.status}，正式分 ${linked.exam_record.confirmed_score ?? "—"}`,
+      );
+    }
+    if (!parts.length) {
+      return el("section", { class: "panel grading-linked-panel" }, [
+        el("h3", { text: "阶段五联动" }),
+        el("p", { class: "small-print", text: "本次评分尚未产生错题、复习、统计或考试联动。" }),
+      ]);
+    }
+    return el("section", { class: "panel grading-linked-panel" }, [
+      el("h3", { text: "阶段五联动" }),
+      el(
+        "ul",
+        { class: "grading-linked-list" },
+        parts.map((text) => el("li", { text })),
+      ),
+    ]);
+  }
+
   function render() {
     container.replaceChildren(pageHeader());
     if (feedback) {
@@ -549,10 +589,7 @@ export async function renderGradingDetail(container, params, route) {
         renderGrading(),
         renderAdjustmentHistory(),
         renderActions(),
-        el("p", {
-          class: "small-print",
-          text: "阶段四只完成评分确认与调整；错题、复习和统计联动将在阶段五实现，不会在页面伪造联动结果。",
-        }),
+        renderLinked(),
       ]),
     );
   }

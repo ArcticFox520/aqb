@@ -63,6 +63,7 @@ export async function renderQuestionDetail(container, params, route) {
   let bank = null;
   let sourceDocument = null;
   let sourceDocumentMissing = false;
+  let favorite = null;
   let editing = false;
   let archived = false;
   let feedback = null;
@@ -187,6 +188,12 @@ export async function renderQuestionDetail(container, params, route) {
       q.ai_generated ? statusChip("AI 生成", "background") : null,
     ];
     const actions = el("div", { class: "button-row" }, [
+      el("button", {
+        class: "button button-ghost button-sm",
+        type: "button",
+        on: { click: toggleFavorite },
+        text: favorite ? "取消收藏" : "收藏题目",
+      }),
       el("button", {
         class: "button button-primary button-sm",
         type: "button",
@@ -400,15 +407,33 @@ export async function renderQuestionDetail(container, params, route) {
     }
   }
 
+  async function toggleFavorite() {
+    try {
+      if (favorite) {
+        await apiDelete(`/favorites/${favorite.id}`);
+        favorite = null;
+        feedback = "已取消收藏。";
+      } else {
+        favorite = await apiPost("/favorites", { question_id: question.id });
+        feedback = "已加入收藏夹。";
+      }
+      render();
+    } catch (error) {
+      feedback = `收藏操作失败：${describeError(error)}`;
+      render();
+    }
+  }
+
   async function load() {
     try {
       const q = await apiGet(`/questions/${params.id}`);
-      const [categoryData, pointData, tagData, versionData, banksData] = await Promise.all([
+      const [categoryData, pointData, tagData, versionData, banksData, favoriteData] = await Promise.all([
         apiGet(`/categories?bank_id=${encodeURIComponent(q.bank_id)}`),
         apiGet(`/knowledge-points?bank_id=${encodeURIComponent(q.bank_id)}&page_size=200`),
         apiGet("/tags"),
         apiGet(`/questions/${params.id}/versions?page_size=50`),
         apiGet("/banks"),
+        apiGet(`/favorites?question_id=${encodeURIComponent(q.id)}&page_size=1`),
       ]);
       let document = null;
       let missing = false;
@@ -433,6 +458,7 @@ export async function renderQuestionDetail(container, params, route) {
       tags = tagData.items || [];
       versions = versionData.items || [];
       bank = (banksData.items || []).find((item) => item.id === q.bank_id) || null;
+      favorite = (favoriteData.items || [])[0] || null;
       sourceDocument = document;
       sourceDocumentMissing = missing;
       archived = q.status === "archived";
