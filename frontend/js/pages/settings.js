@@ -61,7 +61,7 @@ function controlType(item) {
 
 function parseDraft(item, raw) {
   const type = controlType(item);
-  if (type === "boolean") return Boolean(raw);
+  if (type === "boolean") return { value: Boolean(raw) };
   if (type === "number") {
     if (String(raw).trim() === "") return { error: "必须是数字" };
     const value = Number(raw);

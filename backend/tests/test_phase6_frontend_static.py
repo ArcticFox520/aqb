@@ -24,6 +24,7 @@ def test_settings_route_and_page_use_existing_whitelist_api():
     assert "备份" in settings
     assert "review.strategy" in settings
     assert "purpose" not in settings.lower() or "/ai" in settings
+    assert 'if (type === "boolean") return { value: Boolean(raw) };' in settings
 
 
 def test_backups_page_uses_real_backup_restore_api_and_requires_confirmation():
