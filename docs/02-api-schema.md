@@ -871,7 +871,7 @@
 |---|---|---|
 | GET | `/backups` | 备份列表；分页 |
 | GET | `/backups/{id}` | 备份详情（新增） |
-| POST | `/backups` | 创建备份任务：`{include_uploads?: true, note?: ""}`；202 `{task_id, backup_id}` |
+| POST | `/backups` | 创建备份任务：`{include_uploads?: true, note?: ""}`；202 `{task_id, backup}` |
 | POST | `/backups/{id}/restore` | 同步恢复：`{confirm: true, restore_uploads?: true}`；200 |
 | DELETE | `/backups/{id}` | 删除备份文件并标记记录已删除（审计保留）；进行中的任务禁止 |
 
@@ -961,3 +961,4 @@
 - 恢复请求必须 `confirm=true`；校验失败返回 400，运行中任务未结束返回 409，进入维护后写请求返回 503/50302。恢复完整流程、pre_restore、迁移、统计重建、失败回滚见 `docs/api.md` §3。
 - 维护标记文件 `data/maintenance.json` 跨 API/Worker 进程生效；启动时清理遗留标记。维护期间所有非 GET/HEAD/OPTIONS 请求被拒绝，Worker 不领取新任务。
 - 备份页面 `/backups` 使用真实列表/下载/删除/恢复接口；恢复要求勾选确认和浏览器二次确认，完成后自动重新加载。
+- 审查后补充：备份创建/自动调度/清理/删除使用 SQLite `BEGIN IMMEDIATE` 串行化；`pre_restore` 备份不参与保留数量清理；损坏/已缺失文件的删除幂等；崩溃遗留的 pending/running 备份记录由 Worker 对账为失败或成功；设置项响应增加 `default` 字段，设置页显示默认/已修改和 `/system/health` 健康摘要；维护锁为独占创建、owner 释放；恢复要求 DB 与 manifest 的 Alembic 版本非空且一致。
