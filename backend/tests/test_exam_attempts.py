@@ -338,5 +338,5 @@ def test_exam_accepts_answers_before_deadline_only(client, session_factory):
     assert submitted.status_code in {200, 202}
     with session_factory() as session_db:
         record = session_db.get(ExamRecord, started["exam_record_id"])
-        assert record.status == "submitted"
+        assert record.status == "confirmed"
         assert record.submit_reason == "timeout"

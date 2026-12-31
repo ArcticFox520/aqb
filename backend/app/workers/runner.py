@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
 from typing import Any
 
@@ -395,8 +396,20 @@ class TaskWorker:
 
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
         stop_event = stop_event or threading.Event()
+        last_exam_sweep = 0.0
         while not stop_event.is_set():
             try:
+                now = time.monotonic()
+                if now - last_exam_sweep >= 5.0:
+                    last_exam_sweep = now
+                    from app.services import exam_service
+
+                    try:
+                        exam_service.sweep_expired_exams(
+                            self.session_factory, self.settings
+                        )
+                    except Exception:
+                        logger.exception("exam timeout sweep failed")
                 processed = self.run_once()
             except Exception:
                 logger.exception("worker loop error")

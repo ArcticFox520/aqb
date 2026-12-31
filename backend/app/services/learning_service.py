@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     AnswerRecord,
+    ExamRecord,
     GradingResult,
     QuestionVersion,
     ReviewRecord,
@@ -67,6 +68,19 @@ def _review_link(session: Session, answer: AnswerRecord) -> dict[str, Any] | Non
     }
 
 
+def _exam_link(session: Session, answer: AnswerRecord) -> dict[str, Any] | None:
+    record = session.scalar(
+        select(ExamRecord).where(ExamRecord.session_id == answer.session_id)
+    )
+    if record is None:
+        return None
+    return {
+        "id": record.id,
+        "status": record.status,
+        "confirmed_score": record.confirmed_score,
+    }
+
+
 def linkage_for_grading(
     session: Session, grading: GradingResult
 ) -> dict[str, Any]:
@@ -84,7 +98,7 @@ def linkage_for_grading(
         "wrong_questions": _wrong_link(session, answer) if answer is not None else None,
         "review_records": _review_link(session, answer) if answer is not None else None,
         "statistics": statistics,
-        "exam_record": None,
+        "exam_record": _exam_link(session, answer) if answer is not None else None,
     }
 
 
@@ -106,6 +120,9 @@ def apply_confirmed_grading(
         snapshot,
         settings_map,
     )
+    from app.services import exam_service
+
+    exam_service.reconcile_exam_record(session, answer.session_id)
     dates = statistics_service.refresh_for_answer(
         session, settings_map, answer, commit=False
     )

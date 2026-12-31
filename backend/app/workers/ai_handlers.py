@@ -818,12 +818,19 @@ def _image_data_url(settings: Settings, attachment: AnswerAttachment) -> str:
     return f"data:{attachment.mime_type};base64,{data}"
 
 
-def _validate_grading_json(data: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
+def _validate_grading_json(
+    data: dict[str, Any],
+    snapshot: dict[str, Any],
+    *,
+    max_score: float | None = None,
+) -> dict[str, Any]:
     try:
         raw_score = float(data["raw_score"])
     except (KeyError, TypeError, ValueError) as exc:
         raise PermanentTaskError("AI 评分缺少合法的 raw_score") from exc
-    max_score = float(snapshot.get("default_score") or 1.0)
+    if max_score is None:
+        max_score = float(snapshot.get("default_score") or 1.0)
+    max_score = float(max_score)
     if raw_score < 0 or raw_score > max_score:
         raise PermanentTaskError("AI 评分超出满分范围")
     points = data.get("scoring_points")
@@ -867,6 +874,17 @@ def _handle_ai_grading(
         if version is None:
             raise PermanentTaskError("作答对应的题目版本不存在")
         snapshot = json.loads(version.snapshot_json or "{}")
+        max_score = float(snapshot.get("default_score") or 1.0)
+        practice_session = session.get(PracticeSession, answer.session_id)
+        if practice_session is not None:
+            try:
+                refs = json.loads(practice_session.question_refs_json or "[]")
+            except (TypeError, ValueError):
+                refs = []
+            for ref in refs if isinstance(refs, list) else []:
+                if ref.get("question_id") == answer.question_id and ref.get("score"):
+                    max_score = float(ref["score"])
+                    break
         attachments = list(
             session.scalars(
                 select(AnswerAttachment).where(
@@ -905,7 +923,7 @@ def _handle_ai_grading(
         parsed = parse_json_object(result.text)
     except ValueError as exc:
         raise PermanentTaskError(str(exc)) from exc
-    values = _validate_grading_json(parsed, snapshot)
+    values = _validate_grading_json(parsed, snapshot, max_score=max_score)
     with ctx.session_factory() as session:
         answer = session.get(AnswerRecord, answer_id)
         if answer is None:

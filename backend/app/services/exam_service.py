@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
 from typing import Any
 
@@ -30,6 +31,9 @@ from app.models import (
     QuestionVersion,
 )
 from app.services import attachment_service, question_bank_service
+from app.services.settings_service import get_settings_map
+
+logger = logging.getLogger("aqb.exam")
 
 
 def _loads(raw: str | None) -> Any:
@@ -724,6 +728,7 @@ def submit_exam(
         ),
         6,
     )
+    reconcile_exam_record(session, practice_session.id)
     session.commit()
     return {
         "exam_record_id": record.id,
@@ -733,6 +738,114 @@ def submit_exam(
         "has_tasks": bool(result.get("has_tasks")),
         "results": result.get("results", []),
     }
+
+
+def reconcile_exam_record(
+    session: Session, session_id: str
+) -> ExamRecord | None:
+    record = session.scalar(
+        select(ExamRecord).where(ExamRecord.session_id == session_id)
+    )
+    if record is None or record.status == "in_progress":
+        return record
+    practice_session = session.get(PracticeSession, session_id)
+    if practice_session is None:
+        return record
+    refs = _loads(practice_session.question_refs_json) or []
+    answers = {
+        answer.question_id: answer
+        for answer in session.scalars(
+            select(AnswerRecord).where(
+                AnswerRecord.session_id == session_id,
+                AnswerRecord.is_latest == 1,
+            )
+        ).all()
+    }
+    gradings = {
+        grading.answer_record_id: grading
+        for grading in (
+            session.scalars(
+                select(GradingResult).where(
+                    GradingResult.answer_record_id.in_(
+                        [answer.id for answer in answers.values()]
+                    ),
+                    GradingResult.is_current == 1,
+                )
+            ).all()
+            if answers
+            else []
+        )
+    }
+    current = []
+    all_confirmed = bool(refs)
+    for ref in refs:
+        answer = answers.get(ref.get("question_id"))
+        grading = gradings.get(answer.id) if answer is not None else None
+        if grading is None or grading.status != "confirmed":
+            all_confirmed = False
+        if grading is not None:
+            current.append(grading)
+    now = now_ms()
+    record.raw_score = round(
+        sum(float(item.raw_score or 0.0) for item in current), 6
+    )
+    record.confirmed_score = round(
+        sum(
+            float(item.final_score or 0.0)
+            for item in current
+            if item.status == "confirmed"
+        ),
+        6,
+    )
+    if all_confirmed:
+        record.status = "confirmed"
+        record.confirmed_at = record.confirmed_at or now
+    else:
+        record.status = "submitted"
+        record.confirmed_at = None
+    record.updated_at = now
+    session.flush()
+    return record
+
+
+def sweep_expired_exams(session_factory, settings) -> int:
+    with session_factory() as session:
+        settings_map = get_settings_map(session)
+        if not settings_map.get("exam.auto_submit_on_timeout", True):
+            return 0
+        now = now_ms()
+        due = list(
+            session.scalars(
+                select(ExamRecord).where(
+                    ExamRecord.status == "in_progress",
+                    ExamRecord.deadline_at <= now,
+                )
+            ).all()
+        )
+        record_ids = [item.id for item in due]
+    submitted = 0
+    for record_id in record_ids:
+        with session_factory() as session:
+            record = session.get(ExamRecord, record_id)
+            if record is None or record.status != "in_progress":
+                continue
+            if record.deadline_at > now_ms():
+                continue
+            paper = session.get(ExamPaper, record.paper_id)
+            if paper is None:
+                continue
+            try:
+                submit_exam(
+                    session,
+                    paper,
+                    exam_record_id=record.id,
+                    reason="timeout",
+                )
+                submitted += 1
+            except Exception:
+                session.rollback()
+                logger.exception("exam timeout submission failed: %s", record_id)
+    return submitted
 
 
 def list_records(session: Session, paper: ExamPaper) -> dict[str, Any]:
