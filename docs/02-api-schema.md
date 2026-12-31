@@ -699,6 +699,8 @@
 |---|---|---|
 | POST | `/review/start` | 创建复习会话（`practice_sessions.session_type='review'`） |
 | GET | `/review/records` | 调度记录；过滤 `due_before`、`due_after`、`status`、`mastery_level`、`knowledge_point_id`、`question_id`、`due_only`；分页 |
+| GET | `/review/summary` | 阶段五新增：今日待复习、已逾期、已暂停、已掌握真实计数、下一次到期时间与当前策略摘要 |
+| PATCH | `/review/records/{id}` | 阶段五新增：`{status: "active"|"paused"|"mastered"}`；暂停/恢复调度或标记掌握 |
 | GET | `/review/history` | 复习会话历史（含结果摘要）；过滤 `from`、`to`；分页 |
 
 `POST /review/start`：
@@ -711,6 +713,7 @@
 - 不足数量时按实际可用的复习题创建；0 题返回 409（40901）并说明「当前没有到期题目」。返回会话详情（同练习会话），答题复用 `/practice/sessions/{id}/*`。
 - 调度：每次 `confirmed` 评分按 `review.strategy` 质量分更新 `review_records`（练习/复习；考试由 `review.include_exams` 决定）；策略名称写入 `strategy`。`mastery_level`、`due_at` 由策略返回。
 - 待复习定义为 `status='active' AND due_at <= now`；`paused` 与 `mastered` 不进入。提醒状态由 `status` + `due_at` 表达，页面显示待复习/已暂停/已掌握；全局提醒开关由设置控制（如有）不影响调度。
+- 阶段五的 `review.include_exams` 是是否把考试评分纳入复习的唯一开关；`review.strategy.include_exams` 仅为兼容旧配置保留并被忽略。阶段五只注册 `sm2` 策略，`review.strategy.name` 为其他值会在设置校验时被拒绝。
 
 ### 7.3 收藏
 

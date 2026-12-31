@@ -16,9 +16,11 @@ from app.models import (
     AnswerRecord,
     GradingResult,
     QuestionVersion,
+    ReviewRecord,
     WrongQuestion,
 )
-from app.services import wrong_service
+from app.services import review_service, wrong_service
+from app.services.settings_service import get_settings_map
 
 
 def _loads(raw: str | None) -> Any:
@@ -51,13 +53,27 @@ def _wrong_link(session: Session, answer: AnswerRecord) -> dict[str, Any] | None
     }
 
 
+def _review_link(session: Session, answer: AnswerRecord) -> dict[str, Any] | None:
+    record = session.scalar(
+        select(ReviewRecord).where(ReviewRecord.question_id == answer.question_id)
+    )
+    if record is None:
+        return None
+    return {
+        "id": record.id,
+        "status": record.status,
+        "due_at": record.due_at,
+        "mastery_level": record.mastery_level,
+    }
+
+
 def linkage_for_grading(
     session: Session, grading: GradingResult
 ) -> dict[str, Any]:
     answer = session.get(AnswerRecord, grading.answer_record_id)
     return {
         "wrong_questions": _wrong_link(session, answer) if answer is not None else None,
-        "review_records": None,
+        "review_records": _review_link(session, answer) if answer is not None else None,
         "statistics": None,
         "exam_record": None,
     }
@@ -71,5 +87,13 @@ def apply_confirmed_grading(
     answer = session.get(AnswerRecord, grading.answer_record_id)
     if answer is None:
         return linkage_for_grading(session, grading)
-    wrong_service.upsert_from_grading(session, grading, answer, _snapshot(session, answer))
+    snapshot = _snapshot(session, answer)
+    wrong_service.upsert_from_grading(session, grading, answer, snapshot)
+    review_service.apply_confirmed_grading(
+        session,
+        grading,
+        answer,
+        snapshot,
+        get_settings_map(session),
+    )
     return linkage_for_grading(session, grading)

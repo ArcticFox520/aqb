@@ -488,7 +488,7 @@ def serialize_session(
         reveal = None
         if (
             answer is not None
-            and practice_session.session_type == "practice"
+            and practice_session.session_type in {"practice", "review"}
             and answer.status in {"submitted", "graded", "grading_failed"}
         ):
             from app.services import answer_service

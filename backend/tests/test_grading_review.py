@@ -144,7 +144,7 @@ def test_grading_list_detail_confirm_and_adjust_audit(
         assert confirm_data["grading"]["confirmed_at"] is not None
         assert confirm_data["linked"]["wrong_questions"]["question_id"] == question["id"]
         assert confirm_data["linked"]["wrong_questions"]["wrong_count"] == 1
-        assert confirm_data["linked"]["review_records"] is None
+        assert confirm_data["linked"]["review_records"]["status"] == "active"
         assert confirm_data["linked"]["statistics"] is None
         assert confirm_data["linked"]["exam_record"] is None
         assert client.post(f"/api/v1/grading/{grading_id}/confirm").status_code == 409
@@ -173,7 +173,7 @@ def test_grading_list_detail_confirm_and_adjust_audit(
         assert client.post(f"/api/v1/grading/{grading_id}/regrade").status_code == 409
     with session_factory() as session_db:
         assert session_db.query(WrongQuestion).one().wrong_count == 1
-        assert session_db.query(ReviewRecord).count() == 0
+        assert session_db.query(ReviewRecord).count() == 1
         assert session_db.query(LearningDailyStat).count() == 0
 
 

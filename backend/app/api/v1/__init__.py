@@ -11,6 +11,7 @@ from app.api.v1 import (
     knowledge,
     practice,
     questions,
+    review,
     system,
     tasks,
     wrong,
@@ -30,3 +31,4 @@ api_router.include_router(answers.router)
 api_router.include_router(grading.router)
 api_router.include_router(wrong.router)
 api_router.include_router(favorites.router)
+api_router.include_router(review.router)
