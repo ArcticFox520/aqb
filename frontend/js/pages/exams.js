@@ -101,6 +101,10 @@ export async function renderExams(container, _params, route) {
   function updateTotal() {
     const node = container.querySelector("#exam-total-preview");
     if (node) node.textContent = `当前总分：${totalScore()}`;
+    const button = container.querySelector("#exam-create-button");
+    if (button) {
+      button.disabled = busy || !title.trim() || totalScore() <= 0;
+    }
   }
 
   function addGroup() {
@@ -232,6 +236,7 @@ export async function renderExams(container, _params, route) {
             node.value = title;
             node.addEventListener("input", () => {
               title = node.value;
+              updateTotal();
             });
             return node;
           })(),
@@ -342,6 +347,7 @@ export async function renderExams(container, _params, route) {
           ]),
       el("div", { class: "button-row" }, [
         el("button", {
+          id: "exam-create-button",
           class: "button button-primary",
           type: "submit",
           disabled: busy || !title.trim() || totalScore() <= 0,
