@@ -22,6 +22,7 @@ from app.core.logging import configure_logging
 from app.core.middleware import (
     BodySizeLimitMiddleware,
     CidrAllowlistMiddleware,
+    MaintenanceMiddleware,
     OriginCorsMiddleware,
     RateLimitMiddleware,
     RequestIDMiddleware,
@@ -148,6 +149,9 @@ def _lifespan(settings: Settings):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings.ensure_data_dirs()
+        from app.services.maintenance import leave_maintenance
+
+        leave_maintenance(settings)
         if settings.auto_migrate:
             _run_migrations(settings)
         engine = create_db_engine(settings)
@@ -191,6 +195,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RateLimitMiddleware, cache_getter=cache_getter)
     app.add_middleware(CidrAllowlistMiddleware, cache_getter=cache_getter)
     app.add_middleware(OriginCorsMiddleware, cache_getter=cache_getter)
+    app.add_middleware(MaintenanceMiddleware, settings=settings)
     app.add_middleware(RequestIDMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(api_router)

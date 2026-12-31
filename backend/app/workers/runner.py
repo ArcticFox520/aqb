@@ -51,6 +51,11 @@ class TaskWorker:
             except OSError:
                 logger.exception("failed to write worker heartbeat")
 
+    def _dispose_connections(self) -> None:
+        bind = getattr(self.session_factory, "kw", {}).get("bind")
+        if bind is not None:
+            bind.dispose()
+
     def _heartbeat_loop(
         self,
         task_id: str,
@@ -316,6 +321,11 @@ class TaskWorker:
 
     def run_once(self) -> bool:
         self._write_heartbeat()
+        from app.services import maintenance
+
+        if maintenance.is_maintenance(self.settings):
+            self._dispose_connections()
+            return False
         reclaim_expired_tasks(self.session_factory)
         task = claim_next_task(
             self.session_factory,
@@ -400,6 +410,13 @@ class TaskWorker:
         last_backup_sweep = 0.0
         while not stop_event.is_set():
             try:
+                from app.services import maintenance
+
+                if maintenance.is_maintenance(self.settings):
+                    self._dispose_connections()
+                    self._write_heartbeat()
+                    stop_event.wait(float(self.settings.worker_poll_interval_ms) / 1000)
+                    continue
                 now = time.monotonic()
                 if now - last_exam_sweep >= 5.0:
                     last_exam_sweep = now

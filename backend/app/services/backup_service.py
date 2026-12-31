@@ -7,19 +7,31 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from alembic import command
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import __version__
 from app.core.config import Settings
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import (
+    AppError,
+    BusinessValidationError,
+    ConflictError,
+    NotFoundError,
+    UnavailableError,
+)
 from app.db.base import now_ms, new_uuid
-from app.models import BackupRecord
+from app.db.seed import seed_default_settings
+from app.models import BackupRecord, BackgroundTask
+from app.services import maintenance, statistics_service
 from app.services.settings_service import get_settings_map
 from app.workers.context import (
     PermanentTaskError,
@@ -402,3 +414,396 @@ def enqueue_auto_backup_if_due(
         backup_type="auto",
     )
     return created["task_id"]
+
+
+def create_backup_now(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    *,
+    backup_type: str = "pre_restore",
+    note: str = "",
+    include_uploads: bool = True,
+) -> dict[str, Any]:
+    with session_factory() as session:
+        backup = BackupRecord(
+            id=new_uuid(),
+            filename=_new_filename(),
+            relative_path="",
+            status="running",
+            backup_type=backup_type,
+            includes_uploads=1 if include_uploads else 0,
+            note=note or None,
+        )
+        backup.relative_path = backup.filename
+        session.add(backup)
+        session.commit()
+        backup_id = backup.id
+        filename = backup.filename
+    try:
+        result = build_backup_archive(
+            settings,
+            backup_id=backup_id,
+            filename=filename,
+            includes_uploads=include_uploads,
+            backup_type=backup_type,
+            note=note or None,
+        )
+    except Exception as exc:
+        with session_factory() as session:
+            record = session.get(BackupRecord, backup_id)
+            if record is not None:
+                record.status = "failed"
+                record.error_message = str(exc) or exc.__class__.__name__
+                record.completed_at = now_ms()
+                session.commit()
+        raise
+    with session_factory() as session:
+        record = session.get(BackupRecord, backup_id)
+        if record is None:
+            raise NotFoundError("备份记录不存在")
+        record.status = "succeeded"
+        record.size_bytes = result["size_bytes"]
+        record.sha256 = result["sha256"]
+        record.completed_at = now_ms()
+        session.commit()
+        return serialize_backup(record)
+
+
+def _capture_backup(record: BackupRecord) -> dict[str, Any]:
+    return {
+        "id": record.id,
+        "filename": record.filename,
+        "relative_path": record.relative_path,
+        "size_bytes": record.size_bytes,
+        "sha256": record.sha256,
+        "status": record.status,
+        "backup_type": record.backup_type,
+        "includes_uploads": record.includes_uploads,
+        "task_id": record.task_id,
+        "note": record.note,
+        "created_at": record.created_at,
+        "completed_at": record.completed_at,
+        "error_message": record.error_message,
+        "deleted_at": record.deleted_at,
+        "last_restored_at": record.last_restored_at,
+        "restore_count": record.restore_count,
+    }
+
+
+def _upsert_backup(session: Session, data: dict[str, Any]) -> BackupRecord:
+    record = session.get(BackupRecord, data["id"])
+    filename = data["filename"]
+    relative_path = data.get("relative_path") or filename
+    task_id = data.get("task_id")
+    if task_id and session.get(BackgroundTask, task_id) is None:
+        task_id = None
+    if record is None:
+        record = BackupRecord(
+            id=data["id"],
+            filename=filename,
+            relative_path=relative_path,
+            created_at=data["created_at"],
+        )
+        session.add(record)
+    for field in (
+        "filename",
+        "size_bytes",
+        "sha256",
+        "status",
+        "backup_type",
+        "includes_uploads",
+        "note",
+        "created_at",
+        "completed_at",
+        "error_message",
+        "deleted_at",
+        "last_restored_at",
+        "restore_count",
+    ):
+        if field in data:
+            setattr(record, field, data[field])
+    record.relative_path = relative_path
+    record.task_id = task_id
+    return record
+
+
+def _schema_compatible(settings: Settings, version: str | None) -> bool:
+    if not version:
+        return True
+    script = ScriptDirectory.from_config(Config(str(settings.alembic_config_path)))
+    if version == script.get_current_head():
+        return True
+    try:
+        return script.get_revision(version) is not None
+    except Exception:
+        return False
+
+
+def _extract_restore_archive(
+    settings: Settings,
+    archive_path: Path,
+    *,
+    expected_sha: str | None,
+    target_dir: Path,
+    restore_uploads: bool,
+) -> dict[str, Any]:
+    if not archive_path.is_file():
+        raise NotFoundError("备份文件不存在")
+    if expected_sha and _sha256(archive_path) != expected_sha:
+        raise BusinessValidationError("备份文件校验失败")
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            raw_manifest = archive.read("manifest.json")
+            manifest = json.loads(raw_manifest.decode("utf-8"))
+            if not isinstance(manifest, dict) or manifest.get("format") != 1:
+                raise BusinessValidationError("备份清单格式不受支持")
+            database_info = manifest.get("database")
+            if not isinstance(database_info, dict):
+                raise BusinessValidationError("备份缺少数据库清单")
+            if not _schema_compatible(settings, manifest.get("schema_version")):
+                raise BusinessValidationError("备份数据库版本高于或不属于当前应用版本")
+            uploads_info = manifest.get("uploads")
+            if restore_uploads and not (
+                isinstance(uploads_info, dict) and uploads_info.get("included")
+            ):
+                raise BusinessValidationError("该备份不包含上传文件")
+            for name in archive.namelist():
+                if name == "manifest.json":
+                    continue
+                if name != "database.sqlite3" and not name.startswith("uploads/"):
+                    continue
+                if name.startswith("uploads/") and not restore_uploads:
+                    continue
+                member = Path(name)
+                if member.is_absolute() or ".." in member.parts:
+                    raise BusinessValidationError("备份归档包含非法路径")
+                destination = target_dir / member
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(archive.read(name))
+    except (zipfile.BadZipFile, KeyError, ValueError, json.JSONDecodeError) as exc:
+        raise BusinessValidationError("备份文件已损坏或不是有效备份") from exc
+    database_path = target_dir / "database.sqlite3"
+    if not database_path.is_file():
+        raise BusinessValidationError("备份缺少数据库文件")
+    if _sha256(database_path) != database_info.get("sha256"):
+        raise BusinessValidationError("备份数据库校验失败")
+    connection = sqlite3.connect(str(database_path))
+    try:
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    finally:
+        connection.close()
+    if not integrity or integrity[0] != "ok":
+        raise BusinessValidationError("备份数据库完整性检查失败")
+    if not {"app_settings", "question_banks", "backup_records"} <= tables:
+        raise BusinessValidationError("备份数据库缺少必要业务表")
+    return manifest
+
+
+def _wait_for_running_tasks(
+    session_factory: sessionmaker[Session], timeout_seconds: float = 15.0
+) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        with session_factory() as session:
+            running = session.scalars(
+                select(BackgroundTask.id).where(BackgroundTask.status == "running")
+            ).all()
+        if not running:
+            return
+        if time.monotonic() >= deadline:
+            raise ConflictError(
+                "仍有后台任务运行，请等待完成后再恢复",
+                data={"running_task_ids": list(running)},
+            )
+        time.sleep(0.2)
+
+
+def _run_pending_migrations(settings: Settings) -> None:
+    database_path = settings.resolved_database_path
+    connection = sqlite3.connect(str(database_path))
+    try:
+        has_alembic = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version'"
+        ).fetchone()
+    finally:
+        connection.close()
+    if not has_alembic:
+        return
+    config = Config(str(settings.alembic_config_path))
+    config.attributes["sqlalchemy_url"] = settings.sqlalchemy_url
+    command.upgrade(config, "head")
+
+
+def _replace_database(settings: Settings, engine, new_database: Path) -> None:
+    engine.dispose()
+    database_path = settings.resolved_database_path
+    deadline = time.monotonic() + 6.0
+    while True:
+        try:
+            for suffix in ("-wal", "-shm"):
+                Path(f"{database_path}{suffix}").unlink(missing_ok=True)
+            os.replace(new_database, database_path)
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.2)
+
+
+def finalize_restore(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    restored_record: dict[str, Any],
+    pre_restore_record: dict[str, Any],
+) -> None:
+    with session_factory() as session:
+        seed_default_settings(session)
+        session.flush()
+        statistics_service.rebuild_daily_stats(
+            session, get_settings_map(session)
+        )
+        _upsert_backup(session, restored_record)
+        _upsert_backup(session, pre_restore_record)
+        session.commit()
+
+
+def _rollback_restore(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    engine,
+    pre_restore_record: dict[str, Any],
+    old_uploads: Path | None,
+    uploads_changed: bool,
+) -> None:
+    rollback_dir = Path(
+        tempfile.mkdtemp(prefix=".rollback-", dir=settings.resolved_data_dir)
+    )
+    try:
+        _extract_restore_archive(
+            settings,
+            settings.backups_dir / pre_restore_record["filename"],
+            expected_sha=pre_restore_record.get("sha256"),
+            target_dir=rollback_dir,
+            restore_uploads=True,
+        )
+        _replace_database(settings, engine, rollback_dir / "database.sqlite3")
+        if uploads_changed and old_uploads is not None and old_uploads.is_dir():
+            if settings.uploads_dir.exists():
+                shutil.rmtree(settings.uploads_dir)
+            os.replace(old_uploads, settings.uploads_dir)
+        _run_pending_migrations(settings)
+        with session_factory() as session:
+            seed_default_settings(session)
+            _upsert_backup(
+                session, {**pre_restore_record, "status": "succeeded"}
+            )
+            session.commit()
+    finally:
+        shutil.rmtree(rollback_dir, ignore_errors=True)
+
+
+def restore_backup(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    engine,
+    backup_id: str,
+    *,
+    restore_uploads: bool = False,
+) -> dict[str, Any]:
+    with session_factory() as session:
+        record = get_backup_or_404(session, backup_id)
+        if record.deleted_at is not None:
+            raise NotFoundError("备份已删除")
+        if record.status != "succeeded":
+            raise ConflictError("只有已完成的备份可以恢复", data={"status": record.status})
+        restored_record = _capture_backup(record)
+        archive_path = safe_backup_path(settings, record)
+    work_dir = Path(
+        tempfile.mkdtemp(prefix=".restore-", dir=settings.resolved_data_dir)
+    )
+    entered = False
+    database_replaced = False
+    uploads_changed = False
+    old_uploads: Path | None = None
+    pre_restore_record: dict[str, Any] | None = None
+    try:
+        _extract_restore_archive(
+            settings,
+            archive_path,
+            expected_sha=restored_record.get("sha256"),
+            target_dir=work_dir,
+            restore_uploads=restore_uploads,
+        )
+        maintenance.enter_maintenance(settings, "restore")
+        entered = True
+        _wait_for_running_tasks(session_factory)
+        pre_restore_record = create_backup_now(
+            session_factory,
+            settings,
+            backup_type="pre_restore",
+            note=f"恢复 {backup_id} 前自动备份",
+            include_uploads=True,
+        )
+        _replace_database(settings, engine, work_dir / "database.sqlite3")
+        database_replaced = True
+        if restore_uploads:
+            old_uploads = settings.uploads_dir.with_name(
+                f"uploads.pre-restore-{uuid4().hex[:8]}"
+            )
+            if settings.uploads_dir.exists():
+                os.replace(settings.uploads_dir, old_uploads)
+            extracted_uploads = work_dir / "uploads"
+            if extracted_uploads.exists():
+                os.replace(extracted_uploads, settings.uploads_dir)
+            else:
+                settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+            uploads_changed = True
+        _run_pending_migrations(settings)
+        restored_record = {
+            **restored_record,
+            "status": "succeeded",
+            "last_restored_at": now_ms(),
+            "restore_count": int(restored_record.get("restore_count") or 0) + 1,
+        }
+        finalize_restore(
+            session_factory, settings, restored_record, pre_restore_record
+        )
+        if old_uploads is not None and old_uploads.is_dir():
+            shutil.rmtree(old_uploads, ignore_errors=True)
+            old_uploads = None
+        return {
+            "restored": True,
+            "backup_id": backup_id,
+            "pre_restore_backup_id": pre_restore_record["id"],
+        }
+    except Exception as exc:
+        if database_replaced and pre_restore_record is not None:
+            try:
+                _rollback_restore(
+                    session_factory,
+                    settings,
+                    engine,
+                    pre_restore_record,
+                    old_uploads,
+                    uploads_changed,
+                )
+            except Exception as rollback_exc:
+                raise UnavailableError(
+                    "恢复失败，且回滚失败，请人工检查数据目录",
+                    data={"error": str(exc), "rollback_error": str(rollback_exc)},
+                ) from exc
+        if isinstance(exc, AppError):
+            raise
+        raise UnavailableError(
+            "恢复失败，已回滚到恢复前状态", data={"error": str(exc)}
+        ) from exc
+    finally:
+        if entered:
+            maintenance.leave_maintenance(settings)
+        shutil.rmtree(work_dir, ignore_errors=True)

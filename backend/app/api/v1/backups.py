@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import BusinessValidationError, ConflictError, NotFoundError
 from app.core.responses import success_response
 from app.services import backup_service
 
@@ -17,6 +17,11 @@ router = APIRouter(tags=["backups"])
 class BackupCreateRequest(BaseModel):
     include_uploads: bool | None = None
     note: str = ""
+
+
+class BackupRestoreRequest(BaseModel):
+    confirm: bool = False
+    restore_uploads: bool = False
 
 
 @router.get("/backups")
@@ -82,3 +87,26 @@ def delete_backup(
         session, request.app.state.settings, record
     )
     return success_response(request, backup_service.serialize_backup(record))
+
+
+@router.post("/backups/{backup_id}/restore")
+def restore_backup(
+    request: Request,
+    backup_id: str,
+    payload: BackupRestoreRequest,
+):
+    if not payload.confirm:
+        raise BusinessValidationError("恢复会覆盖当前数据，必须明确确认")
+    cache = getattr(request.app.state, "settings_cache", None)
+    try:
+        data = backup_service.restore_backup(
+            request.app.state.session_factory,
+            request.app.state.settings,
+            request.app.state.engine,
+            backup_id,
+            restore_uploads=payload.restore_uploads,
+        )
+    finally:
+        if cache is not None:
+            cache.invalidate()
+    return success_response(request, data)

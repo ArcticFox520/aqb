@@ -359,6 +359,31 @@ class OriginCorsMiddleware:
         await self.app(scope, receive, send)
 
 
+class MaintenanceMiddleware:
+    """Reject mutating requests while a restore owns the data directory."""
+
+    def __init__(self, app, *, settings) -> None:
+        self.app = app
+        self.settings = settings
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope.get("method") not in SAFE_METHODS:
+            from app.services.maintenance import is_maintenance
+
+            if is_maintenance(self.settings):
+                await _send_error(
+                    scope,
+                    receive,
+                    send,
+                    status_code=503,
+                    code=50302,
+                    message="系统维护中，请稍后再试",
+                    extra_headers={"Retry-After": "5"},
+                )
+                return
+        await self.app(scope, receive, send)
+
+
 class RateLimitMiddleware:
     def __init__(self, app, cache_getter: Callable[[], Any] | None = None) -> None:
         self.app = app
