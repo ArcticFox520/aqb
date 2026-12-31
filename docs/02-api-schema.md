@@ -851,6 +851,7 @@
 
 - 数据来自 `learning_daily_stats` 缓存（可重建）；`exam_scores` 来自已确认考试记录。缺失日期补 0。只统计已确认成绩。
 - 缓存刷新：评分确认/改分/驳回、会话结束、考试确认时重建受影响日期；`stats.timezone` 变更或恢复备份后全量重建。
+- 阶段五实现：`learning_daily_stats` 是全局每日缓存，未传 `bank_id` 时趋势读取缓存；传 `bank_id` 时按该题库实时聚合；`stats.timezone` 变更会入队 `stats_rebuild` 后台任务全量重建。
 
 ### 9.3 GET /statistics/knowledge-points
 

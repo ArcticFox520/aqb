@@ -311,7 +311,7 @@ def test_confirmed_grading_response_has_real_linked(
         assert linked["wrong_questions"]["question_id"] == question["id"]
         assert linked["wrong_questions"]["wrong_count"] == 1
         assert linked["review_records"]["status"] == "active"
-        assert linked["statistics"] is None
+        assert linked["statistics"]["dates"]
         assert linked["exam_record"] is None
         detail_linked = client.get(f"/api/v1/grading/{grading_id}").json()["data"][
             "linked"

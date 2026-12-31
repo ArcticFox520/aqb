@@ -663,4 +663,10 @@ def finish_session(
     )
     _touch(practice_session, now)
     session.commit()
+    from app.services import statistics_service
+    from app.services.settings_service import get_settings_map
+
+    statistics_service.refresh_for_session(
+        session, get_settings_map(session), practice_session
+    )
     return practice_session

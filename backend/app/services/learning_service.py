@@ -19,7 +19,7 @@ from app.models import (
     ReviewRecord,
     WrongQuestion,
 )
-from app.services import review_service, wrong_service
+from app.services import review_service, statistics_service, wrong_service
 from app.services.settings_service import get_settings_map
 
 
@@ -71,10 +71,19 @@ def linkage_for_grading(
     session: Session, grading: GradingResult
 ) -> dict[str, Any]:
     answer = session.get(AnswerRecord, grading.answer_record_id)
+    statistics = None
+    if (
+        answer is not None
+        and grading.status == "confirmed"
+        and grading.is_current
+    ):
+        day = statistics_service.answer_date(get_settings_map(session), answer)
+        if day:
+            statistics = {"dates": [day]}
     return {
         "wrong_questions": _wrong_link(session, answer) if answer is not None else None,
         "review_records": _review_link(session, answer) if answer is not None else None,
-        "statistics": None,
+        "statistics": statistics,
         "exam_record": None,
     }
 
@@ -88,12 +97,19 @@ def apply_confirmed_grading(
     if answer is None:
         return linkage_for_grading(session, grading)
     snapshot = _snapshot(session, answer)
+    settings_map = get_settings_map(session)
     wrong_service.upsert_from_grading(session, grading, answer, snapshot)
     review_service.apply_confirmed_grading(
         session,
         grading,
         answer,
         snapshot,
-        get_settings_map(session),
+        settings_map,
     )
-    return linkage_for_grading(session, grading)
+    dates = statistics_service.refresh_for_answer(
+        session, settings_map, answer, commit=False
+    )
+    linkage = linkage_for_grading(session, grading)
+    if dates:
+        linkage["statistics"] = {"dates": dates}
+    return linkage
