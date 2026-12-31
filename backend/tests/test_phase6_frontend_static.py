@@ -54,3 +54,12 @@ def test_global_fallback_offers_retry_and_request_id_copy():
     assert "复制请求 ID" in app
     assert "navigator.clipboard" in app
     assert "requestId" in app
+
+
+def test_frontend_shell_uses_only_local_assets():
+    index = _read("index.html")
+    assert "http://" not in index
+    assert "https://" not in index
+    system = _read("css/system.css")
+    assert "@import" not in system
+    assert "url(http" not in system
