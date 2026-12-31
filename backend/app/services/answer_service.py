@@ -21,6 +21,7 @@ from app.models import (
     PracticeSession,
     QuestionVersion,
 )
+from app.services import learning_service
 
 OBJECTIVE_TYPES = {"single_choice", "multiple_choice", "true_false", "fill_blank"}
 SUBJECTIVE_TYPES = {"short_answer", "calculation", "comprehensive"}
@@ -315,6 +316,8 @@ def _rule_grade(
     session.add(grading)
     answer.status = "graded"
     answer.graded_at = now
+    session.flush()
+    learning_service.apply_confirmed_grading(session, grading)
     return grading
 
 

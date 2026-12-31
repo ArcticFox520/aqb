@@ -16,7 +16,7 @@ from app.models import (
     Question,
     QuestionVersion,
 )
-from app.services import attachment_service, practice_service
+from app.services import attachment_service, learning_service, practice_service
 
 
 def _loads(raw: str | None) -> Any:
@@ -47,14 +47,6 @@ def _snapshot(session: Session, answer: AnswerRecord) -> dict[str, Any]:
     if version is None:
         return {}
     return _loads(version.snapshot_json) or {}
-
-
-def _linked() -> dict[str, str]:
-    return {
-        "wrong_questions": "deferred",
-        "review_records": "deferred",
-        "statistics": "deferred",
-    }
 
 
 def serialize_grading(grading: GradingResult) -> dict[str, Any]:
@@ -112,7 +104,7 @@ def _answer_detail(session: Session, grading: GradingResult) -> dict[str, Any]:
         }
     )
     detail["grading"] = serialize_grading(grading)
-    detail["linked"] = _linked()
+    detail["linked"] = learning_service.linkage_for_grading(session, grading)
     return detail
 
 
@@ -219,6 +211,8 @@ def confirm_grading(session: Session, grading: GradingResult) -> dict[str, Any]:
     answer.status = "graded"
     answer.graded_at = answer.graded_at or now
     answer.updated_at = now
+    session.flush()
+    linkage = learning_service.apply_confirmed_grading(session, grading)
     session.commit()
     practice_service.refresh_finished_summary(session, answer.session_id)
     return {
@@ -231,7 +225,7 @@ def confirm_grading(session: Session, grading: GradingResult) -> dict[str, Any]:
                 .order_by(GradingAdjustment.adjusted_at, GradingAdjustment.id)
             ).all()
         ],
-        "linked": _linked(),
+        "linked": linkage,
     }
 
 
@@ -271,6 +265,8 @@ def adjust_grading(
     answer.status = "graded"
     answer.graded_at = answer.graded_at or now
     answer.updated_at = now
+    session.flush()
+    linkage = learning_service.apply_confirmed_grading(session, grading)
     session.commit()
     practice_service.refresh_finished_summary(session, answer.session_id)
     return {
@@ -283,7 +279,7 @@ def adjust_grading(
                 .order_by(GradingAdjustment.adjusted_at, GradingAdjustment.id)
             ).all()
         ],
-        "linked": _linked(),
+        "linked": linkage,
     }
 
 
@@ -305,7 +301,10 @@ def reject_grading(
     answer.updated_at = now
     session.commit()
     practice_service.refresh_finished_summary(session, answer.session_id)
-    return {"grading": serialize_grading(grading), "linked": _linked()}
+    return {
+        "grading": serialize_grading(grading),
+        "linked": learning_service.linkage_for_grading(session, grading),
+    }
 
 
 def get_grading_detail(session: Session, grading: GradingResult) -> dict[str, Any]:
