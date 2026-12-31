@@ -3,7 +3,7 @@
 **项目：** AI 智能题库系统（局域网部署）
 **文档版本：** V1.0（用户已确认按推荐方案执行）
 **依据：** `AGENT.md` 全部章节；当前工作区 `D:\FOX\VScode\题库`。
-**状态：** 阶段一、阶段二、阶段三、阶段四已通过用户验收并合并到 `main`（阶段三合并提交 `e809495`，2026-12-30；阶段四合并提交 `e66fe79`，2026-12-31）；阶段五已实现并完成自动化、迁移和真实浏览器验证，当前在 `phase-5-review-exams-stats` 分支等待独立审查与用户验收，尚未合并到 `main`。阶段五计划见 [`docs/superpowers/plans/2026-12-31-phase5-review-exams-stats.md`](superpowers/plans/2026-12-31-phase5-review-exams-stats.md)，报告见 [`docs/phase-reports/phase-5.md`](phase-reports/phase-5.md)。阶段三计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段四计划见 [`docs/superpowers/plans/2026-12-30-phase4-practice-grading.md`](superpowers/plans/2026-12-30-phase4-practice-grading.md)。报告见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)、[`docs/phase-reports/phase-2.md`](phase-reports/phase-2.md)、[`docs/phase-reports/phase-3.md`](phase-reports/phase-3.md)、[`docs/phase-reports/phase-4.md`](phase-reports/phase-4.md)。本文档其余部分保留为初始设计与六阶段计划。
+**状态：** 阶段一、阶段二、阶段三、阶段四已通过用户验收并合并到 `main`（阶段三合并提交 `e809495`，2026-12-30；阶段四合并提交 `e66fe79`，2026-12-31）；阶段五已实现并完成自动化、迁移、真实浏览器验证和独立审查，6 项 Important 已修复，当前在 `phase-5-review-exams-stats` 分支等待用户验收，尚未合并到 `main`。阶段五计划见 [`docs/superpowers/plans/2026-12-31-phase5-review-exams-stats.md`](superpowers/plans/2026-12-31-phase5-review-exams-stats.md)，报告见 [`docs/phase-reports/phase-5.md`](phase-reports/phase-5.md)。阶段三计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段四计划见 [`docs/superpowers/plans/2026-12-30-phase4-practice-grading.md`](superpowers/plans/2026-12-30-phase4-practice-grading.md)。报告见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)、[`docs/phase-reports/phase-2.md`](phase-reports/phase-2.md)、[`docs/phase-reports/phase-3.md`](phase-reports/phase-3.md)、[`docs/phase-reports/phase-4.md`](phase-reports/phase-4.md)。本文档其余部分保留为初始设计与六阶段计划。
 
 ---
 
@@ -246,7 +246,7 @@ data/
 3. 间隔复习：策略接口 + SM-2 默认实现、参数从设置读取、调度记录、待复习/今日/历史、暂停/掌握、提醒状态。
 4. 模拟考试：试卷创建（手动/随机分组）、总分与分值校验、开始/提交/结果、超时自动交卷、多尝试、考试确认门禁。
 5. 统计：概览、趋势、题型、知识点掌握、错题分布、考试趋势；仅已确认数据；`learning_daily_stats` 缓存与重建。
-6. 前端：错题本、收藏夹、间隔复习、考试列表/详情/答题/结果、学习统计（ECharts 本地）。
+6. 前端：错题本、收藏夹、间隔复习、考试列表/详情/答题/结果、学习统计（初始设计为 ECharts 本地；当前检出无 ECharts 本地包且无外网，实际实现为本地原生 SVG 真实数据图表，见阶段五报告）。
 7. 确认/改分后的联动钩子接入错题、复习、统计、考试分数。
 8. 测试：错题关联、复习到期、考试确认门禁、统计排除待确认、多次尝试历史、超时交卷、考试趋势。
 9. 文档与阶段报告。
