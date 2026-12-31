@@ -144,6 +144,42 @@ function renderTotals(counts) {
   );
 }
 
+function renderStudyStats(statistics) {
+  if (!statistics) return null;
+  const cells = [
+    ["已确认练习", statistics.total_practice_sessions],
+    ["已确认答题", statistics.total_confirmed_answers],
+    ["正确率", `${Math.round(Number(statistics.accuracy || 0) * 1000) / 10}%`],
+    ["得分率", `${Math.round(Number(statistics.score_rate || 0) * 1000) / 10}%`],
+    ["已确认考试", statistics.confirmed_exam_count],
+    ["待复习", statistics.due_review_count],
+  ];
+  return el("section", { class: "overview-section" }, [
+    sectionTitle("学习概况", "// CONFIRMED ONLY"),
+    el("p", {
+      class: "small-print",
+      text: "仅统计已确认成绩；待确认阅卷未计入正式学习数据。",
+    }),
+    el(
+      "div",
+      { class: "total-strip" },
+      cells.map(([label, value]) =>
+        el("div", { class: "total-cell" }, [
+          el("strong", { text: String(value ?? 0) }),
+          el("span", { text: label }),
+        ]),
+      ),
+    ),
+    el(
+      "div",
+      { class: "button-row" },
+      [
+        el("a", { class: "button button-primary", href: "/statistics", "data-link": "" }, ["查看完整统计"]),
+      ],
+    ),
+  ]);
+}
+
 function recordRow(title, meta, side) {
   return el("div", { class: "record" }, [
     el("div", { class: "record-main" }, [
@@ -270,15 +306,17 @@ function renderHealth(health) {
 export async function renderDashboard(container) {
   container.append(el("p", { class: "loading", text: "正在读取总览…" }));
 
-  const [dashboardResult, healthResult] = await Promise.allSettled([
+  const [dashboardResult, healthResult, statisticsResult] = await Promise.allSettled([
     apiGet("/dashboard"),
     apiGet("/system/health"),
+    apiGet("/statistics/overview"),
   ]);
   container.replaceChildren();
   container.append(pageHeading());
 
   const dashboard = dashboardResult.status === "fulfilled" ? dashboardResult.value : null;
   const health = healthResult.status === "fulfilled" ? healthResult.value : null;
+  const statistics = statisticsResult.status === "fulfilled" ? statisticsResult.value : null;
 
   if (!dashboard) {
     container.append(notice("无法读取总览数据", describeError(dashboardResult.reason)));
@@ -287,6 +325,7 @@ export async function renderDashboard(container) {
   if (dashboard) {
     container.append(renderQueue(dashboard.counts || {}));
     container.append(renderTotals(dashboard.counts || {}));
+    container.append(renderStudyStats(statistics));
     container.append(
       el("div", { class: "overview-section overview-split" }, [
         renderSessions(dashboard),

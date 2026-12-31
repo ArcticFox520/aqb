@@ -89,3 +89,35 @@ def test_exam_pages_routes_and_real_flow():
     assert "formal" in result
     assert "待确认" in result
     assert "/grading/" in result
+
+
+def test_statistics_page_dashboard_and_local_svg_charts():
+    app = _read("js/app.js")
+    shell = _read("js/shell.js")
+    assert 'path: "/statistics"' in app
+    assert 'href: "/statistics"' in shell
+    page = _read("js/pages/statistics.js")
+    for endpoint in (
+        "/statistics/overview",
+        "/statistics/trends",
+        "/statistics/knowledge-points",
+        "/statistics/wrong-questions",
+    ):
+        assert endpoint in page
+    assert "仅统计已确认成绩" in page
+    assert "from" in page and "to" in page and "bank_id" in page
+    assert "趋势" in page
+    assert "题型" in page
+    assert "知识点" in page
+    assert "错题" in page
+    assert "考试" in page
+    charts = _read("js/charts.js")
+    assert "createElementNS" in charts
+    assert "renderBarChart" in charts
+    assert "renderLineChart" in charts
+    assert "svg" in charts
+    assert "echarts" not in charts.lower()
+    assert "cdn" not in charts.lower()
+    assert "/css/statistics.css" in _read("index.html")
+    dashboard = _read("js/pages/dashboard.js")
+    assert "/statistics/overview" in dashboard
