@@ -699,6 +699,8 @@
 |---|---|---|
 | POST | `/review/start` | 创建复习会话（`practice_sessions.session_type='review'`） |
 | GET | `/review/records` | 调度记录；过滤 `due_before`、`due_after`、`status`、`mastery_level`、`knowledge_point_id`、`question_id`、`due_only`；分页 |
+| GET | `/review/summary` | 阶段五新增：今日待复习、已逾期、已暂停、已掌握真实计数、下一次到期时间与当前策略摘要 |
+| PATCH | `/review/records/{id}` | 阶段五新增：`{status: "active"|"paused"|"mastered"}`；暂停/恢复调度或标记掌握 |
 | GET | `/review/history` | 复习会话历史（含结果摘要）；过滤 `from`、`to`；分页 |
 
 `POST /review/start`：
@@ -711,12 +713,13 @@
 - 不足数量时按实际可用的复习题创建；0 题返回 409（40901）并说明「当前没有到期题目」。返回会话详情（同练习会话），答题复用 `/practice/sessions/{id}/*`。
 - 调度：每次 `confirmed` 评分按 `review.strategy` 质量分更新 `review_records`（练习/复习；考试由 `review.include_exams` 决定）；策略名称写入 `strategy`。`mastery_level`、`due_at` 由策略返回。
 - 待复习定义为 `status='active' AND due_at <= now`；`paused` 与 `mastered` 不进入。提醒状态由 `status` + `due_at` 表达，页面显示待复习/已暂停/已掌握；全局提醒开关由设置控制（如有）不影响调度。
+- 阶段五的 `review.include_exams` 是是否把考试评分纳入复习的唯一开关；`review.strategy.include_exams` 仅为兼容旧配置保留并被忽略。阶段五只注册 `sm2` 策略，`review.strategy.name` 为其他值会在设置校验时被拒绝。
 
 ### 7.3 收藏
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/favorites` | 列表（过滤 `tag_id` 可选）、题目摘要；分页 |
+| GET | `/favorites` | 列表（过滤 `tag_id`、`question_id` 可选）、题目摘要；分页 |
 | POST | `/favorites` | `{question_id, note?}`；已收藏 409；201 |
 | PATCH | `/favorites/{id}` | `{note?}`（新增） |
 | DELETE | `/favorites/{id}` | 取消收藏 |
@@ -848,6 +851,7 @@
 
 - 数据来自 `learning_daily_stats` 缓存（可重建）；`exam_scores` 来自已确认考试记录。缺失日期补 0。只统计已确认成绩。
 - 缓存刷新：评分确认/改分/驳回、会话结束、考试确认时重建受影响日期；`stats.timezone` 变更或恢复备份后全量重建。
+- 阶段五实现：`learning_daily_stats` 是全局每日缓存，未传 `bank_id` 时趋势读取缓存；传 `bank_id` 时按该题库实时聚合；`stats.timezone` 变更会入队 `stats_rebuild` 后台任务全量重建。
 
 ### 9.3 GET /statistics/knowledge-points
 
@@ -933,4 +937,17 @@
   - 已结束会话的 `summary` 按当前最新作答与当前评分实时重算（包括提交后尚无评分结果/判分失败的待确认数）；确认、改分、驳回、重判和后台判分后刷新缓存。
   - OCR、视觉识别、AI 图片判分优先使用用户处理后的 `processed` 图片，缺失时回退原图；识别进行中拒绝第二个识别任务，后台识别只写当前识别任务结果。
   - 客观题图片作答在提交/规则判分前必须提供结构化 `answer_json`；`POST /answers/{id}/grade` 对无当前评分的客观题同步执行规则判分（200），AI 规则/用途仍只用于主观题或图片主观题。
-  - 前端答题页对已提交但无当前评分/判分失败的答案提供“触发 AI 判分”，调用 `POST /answers/{id}/grade` 并显示绑定/错误提示；未绑定的答案不再指向无结果的阅卷队列。
+- 前端答题页对已提交但无当前评分/判分失败的答案提供“触发 AI 判分”，调用 `POST /answers/{id}/grade` 并显示绑定/错误提示；未绑定的答案不再指向无结果的阅卷队列。
+
+## 14. 阶段五实现差异（2026-12-31）
+
+阶段五实现以本文件第 7–9 节为准，补充以下行为、字段和缺失接口；不新增表、不修改既有表结构：
+
+- 错题：`GET /wrong-questions` 支持 `type`、`knowledge_point_id`、`mastered`（默认 false）、`sort=last_wrong_at|wrong_count|first_wrong_at`；`PATCH /wrong-questions/{id}` 支持 `mastered` 与 `user_note`；`GET /wrong-questions/{id}/history` 返回该题每个非草稿作答及其全部评分历史与当前评分。只在当前 confirmed 且 `final_score < max_score` 时写入；同一 `GradingResult` 幂等不重复计数。
+- 收藏：`GET /favorites` 在 `tag_id` 之外增加 `question_id` 过滤；`POST/PATCH/DELETE` 同第 7.3 节。收藏创建和取消入口在题目详情/答题页，收藏页本身使用 `GET/PATCH/DELETE` 和练习启动。
+- 复习：`POST /review/start` 支持 `due`/`manual`、`include_overdue` 与 `limit`；新增 `GET /review/summary` 返回真实计数、`next_due_at` 和策略摘要，`PATCH /review/records/{id}` 支持 `status=active|paused|mastered`。复习会话使用 `practice_sessions.session_type='review'`、`mode='due'|'manual'`，仍通过既有练习会话作答/提交/结束；`serialize_session` 对 practice/review 显示结果，对 exam 继续隐藏。`review.include_exams` 是考试纳入复习的唯一开关，`review.strategy.include_exams` 仅兼容保留并忽略；阶段五只注册 `sm2`，设置校验拒绝其他策略名（返回既有 422 设置校验结构）。
+- 考试：`GET/POST/PUT/DELETE /exams`、`POST /exams/{id}/start`（201）、`POST /exams/{id}/submit`（有 AI 任务 202，否则 200）、`GET /exams/{id}/result`、`GET /exams/{id}/records`。`start` 返回冻结版本/分值的题目但不含答案；考试会话只保存草稿，练习提交/结束接口不接受 exam。提交为未作答题生成 0 分规则确认（不调用 AI），已作答客观题规则、主观/图片 AI；考试题分值用于规则分和 AI `max_score`。`exam_records.status` 仅在全部当前评分 confirmed 时变为 confirmed，否则 submitted；`result.formal` 同口径。`exam.auto_submit_on_timeout` 控制 Worker 定时扫描自动交卷，关闭时仍拒绝迟到保存并允许手动提交；迟到提交记录 `submit_reason='timeout'`。
+- 统计：`/statistics/*` 只读取当前 confirmed 结果；`learning_daily_stats` 为全局每日缓存，无 `bank_id` 时趋势读取缓存，有 `bank_id` 时实时过滤聚合；`stats.timezone` 变更入队 `stats_rebuild` 全量重建，确认/改分/会话结束刷新受影响日期。正确口径按 D-STAT-01；知识点的掌握度取该知识点相关 `review_records.mastery_level` 平均值（无记录为空）。考试统计只取 `exam_records.status='confirmed'`。
+- 评分联动：`linked` 现在返回真实 `{wrong_questions, review_records, statistics, exam_record}`，值为 null 或摘要；确认/改分的统计字段返回刷新日期，考试确认后返回正式分数；历史/驳回详情只读当前记录。规则自动确认和 AI 人工确认都经过 `learning_service`，同一 grading 的错题/复习联动幂等，统计和考试正式分始终重算。
+- 独立审查修复后的约定（2026-12-31）：考试提交后刷新会话日期和考试确认日期的 `learning_daily_stats`；AI 结果落库/失败、驳回和重判/作废都会重算 `exam_records.raw_score`（包含当前最新原始分，含待确认），确认日期跨日时同时刷新两个日期。手动考试提交对“客观题图片作答但无结构化 `answer_json`”返回 400 且不结束考试；超时自动交卷允许按规则 0 分处理并记录 `timeout`。AI 评分提示与校验共用试卷题分作为满分。`GET /review/history` 的 `from`/`to` 使用 `YYYY-MM-DD`（默认统计时区当天），不再接受毫秒时间戳。随机组卷不足的 409 `data` 增加 `groups:[{group_index,available,requested}]` 全部分组明细；前端 `ApiError` 保留服务端 `data` 并显示逐组可用数。
+- 前端：新增 `/wrong`、`/favorites`、`/review`、`/exams`、`/exams/:id`、`/exams/:id/attempt`、`/exams/:id/result`、`/statistics`；无 ECharts 本地资源，图表使用 `frontend/js/charts.js` 原生 SVG；系统设置页仍属阶段六，复习页不放置指向不存在 `/settings` 的链接。

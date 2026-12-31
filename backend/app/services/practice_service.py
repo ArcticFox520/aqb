@@ -488,7 +488,7 @@ def serialize_session(
         reveal = None
         if (
             answer is not None
-            and practice_session.session_type == "practice"
+            and practice_session.session_type in {"practice", "review"}
             and answer.status in {"submitted", "graded", "grading_failed"}
         ):
             from app.services import answer_service
@@ -663,4 +663,10 @@ def finish_session(
     )
     _touch(practice_session, now)
     session.commit()
+    from app.services import statistics_service
+    from app.services.settings_service import get_settings_map
+
+    statistics_service.refresh_for_session(
+        session, get_settings_map(session), practice_session
+    )
     return practice_session

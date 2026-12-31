@@ -16,11 +16,14 @@ from app.core.errors import (
 )
 from app.db.base import now_ms
 from app.models import (
+    AnswerAttachment,
     AnswerRecord,
+    ExamRecord,
     GradingResult,
     PracticeSession,
     QuestionVersion,
 )
+from app.services import learning_service
 
 OBJECTIVE_TYPES = {"single_choice", "multiple_choice", "true_false", "fill_blank"}
 SUBJECTIVE_TYPES = {"short_answer", "calculation", "comprehensive"}
@@ -138,10 +141,16 @@ def save_answer(
     answer_json: Any = None,
     time_spent_ms: int | None = None,
 ) -> AnswerRecord:
-    if practice_session.session_type == "exam":
-        raise ConflictError("考试作答由考试接口管理")
     if practice_session.status not in {"in_progress", "paused"}:
         raise ConflictError("会话已结束，不能继续作答")
+    if practice_session.session_type == "exam":
+        exam_record = session.scalar(
+            select(ExamRecord).where(ExamRecord.session_id == practice_session.id)
+        )
+        if exam_record is None or exam_record.status != "in_progress":
+            raise ConflictError("考试当前不可作答")
+        if now_ms() >= exam_record.deadline_at:
+            raise ConflictError("考试已截止，不能继续作答")
     match = _ref_for_question(practice_session, question_id)
     if match is None:
         raise NotFoundError("题目不在本会话中")
@@ -315,6 +324,8 @@ def _rule_grade(
     session.add(grading)
     answer.status = "graded"
     answer.graded_at = now
+    session.flush()
+    learning_service.apply_confirmed_grading(session, grading)
     return grading
 
 
@@ -418,3 +429,104 @@ def submit_answers(
     practice_session.updated_at = now
     session.commit()
     return {"results": results}
+
+
+def _has_meaningful_answer(session: Session, answer: AnswerRecord) -> bool:
+    if _loads(answer.answer_json) is not None:
+        return True
+    if str(answer.answer_text or "").strip():
+        return True
+    return bool(
+        session.scalar(
+            select(AnswerAttachment.id).where(
+                AnswerAttachment.answer_record_id == answer.id,
+                AnswerAttachment.deleted_at.is_(None),
+            )
+        )
+    )
+
+
+def submit_exam_answers(
+    session: Session, practice_session: PracticeSession
+) -> dict[str, Any]:
+    if practice_session.session_type != "exam":
+        raise ConflictError("该接口只用于考试提交")
+    if practice_session.status != "in_progress":
+        raise ConflictError("考试当前不可提交")
+    refs = _refs(practice_session)
+    now = now_ms()
+    results = []
+    has_tasks = False
+    for index, ref in enumerate(refs):
+        question_id = ref.get("question_id")
+        max_score = float(ref.get("score") or 1.0)
+        answer = _latest_answer(session, practice_session.id, question_id)
+        if answer is None:
+            answer = AnswerRecord(
+                session_id=practice_session.id,
+                question_id=question_id,
+                question_version_id=ref["question_version_id"],
+                question_index=index,
+                attempt_no=1,
+                status="draft",
+                answer_mode="text",
+                is_latest=1,
+                recognition_status="none",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(answer)
+            session.flush()
+        snapshot = _snapshot_for(session, answer.question_version_id)
+        question_type = snapshot.get("type")
+        meaningful = _has_meaningful_answer(session, answer)
+        answer.status = "submitted"
+        answer.submitted_at = now
+        answer.updated_at = now
+        grading = None
+        grading_task = None
+        if not meaningful:
+            grading = _rule_grade(session, answer, snapshot, max_score)
+        elif question_type in OBJECTIVE_TYPES:
+            grading = _rule_grade(session, answer, snapshot, max_score)
+        else:
+            try:
+                from app.services import ai_grading_service
+
+                grading_task, _ai_task, _purpose = ai_grading_service.trigger_grading(
+                    session, answer, force=False
+                )
+                has_tasks = True
+            except AppError as exc:
+                if exc.code != ErrorCode.MODEL_CAPABILITY:
+                    raise
+        results.append(
+            {
+                "question_id": question_id,
+                "answer_record_id": answer.id,
+                "status": answer.status,
+                "grading_status": (
+                    "confirmed" if grading is not None else "pending"
+                ),
+                "score": grading.final_score if grading is not None else None,
+                "max_score": max_score,
+                "task_id": grading_task.id if grading_task is not None else None,
+            }
+        )
+    practice_session.current_index = max(0, len(refs) - 1)
+    if practice_session.active_since is not None:
+        practice_session.active_duration_ms += max(
+            0, now - practice_session.active_since
+        )
+    from app.services import practice_service
+
+    practice_session.summary_json = json.dumps(
+        practice_service._summary(session, practice_session), ensure_ascii=False
+    )
+    practice_session.status = "finished"
+    practice_session.finished_at = now
+    practice_session.active_since = None
+    practice_session.last_activity_at = now
+    practice_session.updated_at = now
+    session.commit()
+    return {"results": results, "has_tasks": has_tasks}

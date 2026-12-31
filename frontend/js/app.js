@@ -15,6 +15,14 @@ import { renderPracticeSession } from "./pages/practice-session.js";
 import { renderAnswerImages } from "./pages/answer-images.js";
 import { renderGrading } from "./pages/grading.js";
 import { renderGradingDetail } from "./pages/grading-detail.js";
+import { renderWrong } from "./pages/wrong.js";
+import { renderFavorites } from "./pages/favorites.js";
+import { renderReview } from "./pages/review.js";
+import { renderExams } from "./pages/exams.js";
+import { renderExamDetail } from "./pages/exam-detail.js";
+import { renderExamAttempt } from "./pages/exam-attempt.js";
+import { renderExamResult } from "./pages/exam-result.js";
+import { renderStatistics } from "./pages/statistics.js";
 import { startRouter } from "./router.js";
 import { renderShell, setActiveNav } from "./shell.js";
 
@@ -66,6 +74,14 @@ if (root) {
       { path: "/answers/:answerId/images", handler: renderAnswerImages },
       { path: "/grading", handler: renderGrading },
       { path: "/grading/:id", handler: renderGradingDetail },
+      { path: "/wrong", handler: renderWrong },
+      { path: "/favorites", handler: renderFavorites },
+      { path: "/review", handler: renderReview },
+      { path: "/exams", handler: renderExams },
+      { path: "/exams/:id", handler: renderExamDetail },
+      { path: "/exams/:id/attempt", handler: renderExamAttempt },
+      { path: "/exams/:id/result", handler: renderExamResult },
+      { path: "/statistics", handler: renderStatistics },
     ],
     pageRoot,
     renderFallback,

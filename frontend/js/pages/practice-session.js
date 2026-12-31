@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from "../api.js";
+import { apiDelete, apiGet, apiPost } from "../api.js";
 import { notice } from "../components/notice.js";
 import { el } from "../dom.js";
 import { describeError, statusChip } from "../document-ui.js";
@@ -75,6 +75,7 @@ export async function renderPracticeSession(container, params, route) {
   let saveStatus = "idle";
   let saveTimer = null;
   let actionBusy = false;
+  let favorites = new Map();
   let tickTimer = null;
 
   route.registerCleanup(() => {
@@ -647,6 +648,42 @@ export async function renderPracticeSession(container, params, route) {
     });
   }
 
+  async function toggleFavorite(question) {
+    if (actionBusy) return;
+    const questionId = question?.question_id;
+    if (!questionId) return;
+    actionBusy = true;
+    try {
+      const existing = favorites.get(questionId);
+      if (existing) {
+        await apiDelete(`/favorites/${existing.id}`);
+        favorites.delete(questionId);
+        feedback = "已取消收藏。";
+      } else {
+        const created = await apiPost("/favorites", { question_id: questionId });
+        favorites.set(questionId, created);
+        feedback = "已加入收藏夹。";
+      }
+      render();
+    } catch (error) {
+      feedback = `收藏操作失败：${describeError(error)}`;
+      render();
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  function renderFavoriteButton(question) {
+    const existing = favorites.get(question.question_id);
+    return el("button", {
+      class: "button button-ghost button-sm",
+      type: "button",
+      disabled: actionBusy,
+      on: { click: () => toggleFavorite(question) },
+      text: existing ? "取消收藏" : "收藏",
+    });
+  }
+
   function renderQuestionCard() {
     const question = currentQuestion();
     if (!question) {
@@ -694,6 +731,7 @@ export async function renderPracticeSession(container, params, route) {
       card.append(
         el("div", { class: "answer-tools" }, [
           renderImageEntry(question),
+          renderFavoriteButton(question),
           el("span", { class: "small-print", text: "图片原图会保留，识别文本确认后才参与评分。" }),
         ]),
       );
@@ -952,14 +990,18 @@ export async function renderPracticeSession(container, params, route) {
 
   async function load() {
     try {
-      const [data] = await Promise.all([
+      const [data, , favoriteData] = await Promise.all([
         apiGet(`/practice/sessions/${params.id}`),
         readThreshold(),
+        apiGet("/favorites?page_size=200").catch(() => ({ items: [] })),
       ]);
       if (!active) {
         return;
       }
       syncFromSession(data);
+      favorites = new Map(
+        (favoriteData.items || []).map((item) => [item.question_id, item]),
+      );
       loading = false;
       startTimer();
       render();
