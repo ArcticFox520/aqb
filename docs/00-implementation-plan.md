@@ -3,7 +3,7 @@
 **项目：** AI 智能题库系统（局域网部署）
 **文档版本：** V1.0（用户已确认按推荐方案执行）
 **依据：** `AGENT.md` 全部章节；当前工作区 `D:\FOX\VScode\题库`。
-**状态：** 阶段一、阶段二、阶段三已通过用户验收并合并到 `main`（阶段三合并提交 `e809495`，2026-12-30）；阶段四已实现并完成自动化、迁移、浏览器和独立审查，当前在 `phase-4-practice-grading` 分支等待用户验收，尚未合并到 `main`，阶段五未开始。阶段三计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段四计划见 [`docs/superpowers/plans/2026-12-30-phase4-practice-grading.md`](superpowers/plans/2026-12-30-phase4-practice-grading.md)。报告见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)、[`docs/phase-reports/phase-2.md`](phase-reports/phase-2.md)、[`docs/phase-reports/phase-3.md`](phase-reports/phase-3.md)、[`docs/phase-reports/phase-4.md`](phase-reports/phase-4.md)。本文档其余部分保留为初始设计与六阶段计划。
+**状态：** 阶段一、阶段二、阶段三、阶段四已通过用户验收并合并到 `main`（阶段三合并提交 `e809495`，2026-12-30；阶段四合并提交 `e66fe79`，2026-12-31）；阶段五已进入计划与实施。阶段三计划见 [`docs/superpowers/plans/2026-12-30-phase3-ai-generation.md`](superpowers/plans/2026-12-30-phase3-ai-generation.md)，阶段四计划见 [`docs/superpowers/plans/2026-12-30-phase4-practice-grading.md`](superpowers/plans/2026-12-30-phase4-practice-grading.md)。报告见 [`docs/phase-reports/phase-1.md`](phase-reports/phase-1.md)、[`docs/phase-reports/phase-2.md`](phase-reports/phase-2.md)、[`docs/phase-reports/phase-3.md`](phase-reports/phase-3.md)、[`docs/phase-reports/phase-4.md`](phase-reports/phase-4.md)。本文档其余部分保留为初始设计与六阶段计划。
 
 ---
 
