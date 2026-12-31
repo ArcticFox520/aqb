@@ -16,6 +16,7 @@ const NAV_ITEMS = [
   { href: "/exams", index: "12", label: "考试" },
   { href: "/statistics", index: "13", label: "统计" },
   { href: "/settings", index: "14", label: "设置" },
+  { href: "/backups", index: "15", label: "备份" },
 ];
 
 function isActivePath(href, pathname) {

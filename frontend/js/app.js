@@ -24,6 +24,7 @@ import { renderExamAttempt } from "./pages/exam-attempt.js";
 import { renderExamResult } from "./pages/exam-result.js";
 import { renderStatistics } from "./pages/statistics.js";
 import { renderSettings } from "./pages/settings.js";
+import { renderBackups } from "./pages/backups.js";
 import { startRouter } from "./router.js";
 import { renderShell, setActiveNav } from "./shell.js";
 
@@ -84,6 +85,7 @@ if (root) {
       { path: "/exams/:id/result", handler: renderExamResult },
       { path: "/statistics", handler: renderStatistics },
       { path: "/settings", handler: renderSettings },
+      { path: "/backups", handler: renderBackups },
     ],
     pageRoot,
     renderFallback,

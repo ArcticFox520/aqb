@@ -24,3 +24,25 @@ def test_settings_route_and_page_use_existing_whitelist_api():
     assert "备份" in settings
     assert "review.strategy" in settings
     assert "purpose" not in settings.lower() or "/ai" in settings
+
+
+def test_backups_page_uses_real_backup_restore_api_and_requires_confirmation():
+    app = _read("js/app.js")
+    shell = _read("js/shell.js")
+    assert 'path: "/backups"' in app
+    assert 'href: "/backups"' in shell
+    page = _read("js/pages/backups.js")
+    assert 'apiGet("/backups' in page
+    assert 'apiPost("/backups"' in page
+    assert "apiPost(" in page
+    assert "confirm: true" in page
+    assert "/restore" in page
+    assert "restore_uploads" in page
+    assert "apiDelete(`/backups/" in page
+    assert "立即备份" in page
+    assert "下载" in page
+    assert "删除" in page
+    assert "恢复" in page
+    assert "pre_restore" in page
+    assert "确认" in page
+    assert "setInterval" in page
