@@ -38,6 +38,15 @@ class ExamPaperInput(BaseModel):
     groups: list[ExamGroupInput] | None = None
 
 
+class ExamStartRequest(BaseModel):
+    shuffle_questions: bool = False
+
+
+class ExamSubmitRequest(BaseModel):
+    exam_record_id: str | None = None
+    reason: str = "manual"
+
+
 @router.get("")
 def list_exams(
     request: Request,
@@ -148,4 +157,70 @@ def delete_exam(
     paper = exam_service.archive_paper(session, paper)
     return success_response(
         request, exam_service.serialize_paper(session, paper, detail=True)
+    )
+
+
+@router.post("/{paper_id}/start", status_code=201)
+def start_exam(
+    request: Request,
+    paper_id: str,
+    body: ExamStartRequest | None = None,
+    session: Session = Depends(get_db),
+):
+    paper = exam_service.get_paper_or_404(session, paper_id)
+    data = body or ExamStartRequest()
+    return success_response(
+        request,
+        exam_service.start_exam(
+            session, paper, shuffle_questions=data.shuffle_questions
+        ),
+        status_code=201,
+    )
+
+
+@router.post("/{paper_id}/submit")
+def submit_exam(
+    request: Request,
+    paper_id: str,
+    body: ExamSubmitRequest | None = None,
+    session: Session = Depends(get_db),
+):
+    paper = exam_service.get_paper_or_404(session, paper_id)
+    data = body or ExamSubmitRequest()
+    result = exam_service.submit_exam(
+        session,
+        paper,
+        exam_record_id=data.exam_record_id,
+        reason=data.reason,
+    )
+    return success_response(
+        request,
+        result,
+        status_code=202 if result["has_tasks"] else 200,
+    )
+
+
+@router.get("/{paper_id}/result")
+def get_exam_result(
+    request: Request,
+    paper_id: str,
+    exam_record_id: str | None = None,
+    session: Session = Depends(get_db),
+):
+    paper = exam_service.get_paper_or_404(session, paper_id)
+    return success_response(
+        request,
+        exam_service.get_result(session, paper, exam_record_id=exam_record_id),
+    )
+
+
+@router.get("/{paper_id}/records")
+def list_exam_records(
+    request: Request,
+    paper_id: str,
+    session: Session = Depends(get_db),
+):
+    paper = exam_service.get_paper_or_404(session, paper_id)
+    return success_response(
+        request, exam_service.list_records(session, paper)
     )

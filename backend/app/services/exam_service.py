@@ -18,15 +18,18 @@ from app.core.errors import (
 from app.core.settings_defs import QUESTION_TYPES
 from app.db.base import now_ms
 from app.models import (
+    AnswerRecord,
     Category,
     ExamPaper,
     ExamQuestion,
     ExamRecord,
+    GradingResult,
+    PracticeSession,
     Question,
     QuestionKnowledgePoint,
     QuestionVersion,
 )
-from app.services import question_bank_service
+from app.services import attachment_service, question_bank_service
 
 
 def _loads(raw: str | None) -> Any:
@@ -517,3 +520,286 @@ def list_papers(
         ).all()
     )
     return rows, total
+
+
+def _exam_record_for_submit(
+    session: Session, paper: ExamPaper, exam_record_id: str | None
+) -> ExamRecord:
+    if exam_record_id:
+        record = session.get(ExamRecord, exam_record_id)
+        if record is None or record.paper_id != paper.id:
+            raise NotFoundError("考试记录不存在")
+        return record
+    records = list(
+        session.scalars(
+            select(ExamRecord).where(
+                ExamRecord.paper_id == paper.id,
+                ExamRecord.status == "in_progress",
+            )
+        ).all()
+    )
+    if len(records) != 1:
+        raise ConflictError(
+            "存在多个进行中的考试，请指定 exam_record_id"
+            if records
+            else "当前没有进行中的考试",
+            data={"in_progress_records": [item.id for item in records]},
+        )
+    return records[0]
+
+
+def _record_for_result(
+    session: Session, paper: ExamPaper, exam_record_id: str | None
+) -> ExamRecord:
+    if exam_record_id:
+        record = session.get(ExamRecord, exam_record_id)
+        if record is None or record.paper_id != paper.id:
+            raise NotFoundError("考试记录不存在")
+        return record
+    record = session.scalar(
+        select(ExamRecord)
+        .where(ExamRecord.paper_id == paper.id)
+        .order_by(ExamRecord.started_at.desc(), ExamRecord.id.desc())
+        .limit(1)
+    )
+    if record is None:
+        raise NotFoundError("该试卷没有考试记录")
+    return record
+
+
+def _record_summary(record: ExamRecord) -> dict[str, Any]:
+    return {
+        "id": record.id,
+        "session_id": record.session_id,
+        "status": record.status,
+        "submit_reason": record.submit_reason,
+        "started_at": record.started_at,
+        "submitted_at": record.submitted_at,
+        "deadline_at": record.deadline_at,
+        "duration_ms": record.duration_ms,
+        "max_score": record.max_score,
+        "raw_score": record.raw_score,
+        "confirmed_score": record.confirmed_score,
+        "confirmed_at": record.confirmed_at,
+    }
+
+
+def start_exam(
+    session: Session, paper: ExamPaper, *, shuffle_questions: bool = False
+) -> dict[str, Any]:
+    if paper.status != "published":
+        raise ConflictError("只有已发布且未归档的试卷可以开始考试")
+    questions = list(
+        session.scalars(
+            select(ExamQuestion)
+            .where(ExamQuestion.paper_id == paper.id)
+            .order_by(ExamQuestion.order_no.asc())
+        ).all()
+    )
+    if shuffle_questions:
+        random.Random().shuffle(questions)
+    refs = []
+    versions = {
+        version.id: version
+        for version in session.scalars(
+            select(QuestionVersion).where(
+                QuestionVersion.id.in_(
+                    [item.question_version_id for item in questions]
+                )
+            )
+        ).all()
+    }
+    response_questions = []
+    for index, item in enumerate(questions):
+        version = versions.get(item.question_version_id)
+        snapshot = _loads(version.snapshot_json) if version is not None else {}
+        snapshot = snapshot if isinstance(snapshot, dict) else {}
+        refs.append(
+            {
+                "question_id": item.question_id,
+                "question_version_id": item.question_version_id,
+                "version_no": version.version_no if version is not None else None,
+                "score": item.score,
+            }
+        )
+        response_questions.append(
+            {
+                "index": index,
+                "question_id": item.question_id,
+                "question_version_id": item.question_version_id,
+                "order_no": item.order_no,
+                "score": item.score,
+                "type": snapshot.get("type"),
+                "stem": snapshot.get("stem"),
+                "options": snapshot.get("options"),
+            }
+        )
+    now = now_ms()
+    deadline = now + int(paper.duration_minutes) * 60_000
+    practice_session = PracticeSession(
+        session_type="exam",
+        mode="paper",
+        title=paper.title,
+        exam_paper_id=paper.id,
+        status="in_progress",
+        config_json=json.dumps(
+            {"shuffle_questions": bool(shuffle_questions)}, ensure_ascii=False
+        ),
+        question_refs_json=json.dumps(refs, ensure_ascii=False),
+        question_count=len(refs),
+        current_index=0,
+        started_at=now,
+        last_activity_at=now,
+        active_duration_ms=0,
+        active_since=now,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(practice_session)
+    session.flush()
+    record = ExamRecord(
+        paper_id=paper.id,
+        session_id=practice_session.id,
+        status="in_progress",
+        started_at=now,
+        deadline_at=deadline,
+        max_score=paper.total_score,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(record)
+    session.commit()
+    return {
+        "exam_record_id": record.id,
+        "session_id": practice_session.id,
+        "started_at": now,
+        "deadline_at": deadline,
+        "duration_minutes": paper.duration_minutes,
+        "total_score": paper.total_score,
+        "questions": response_questions,
+    }
+
+
+def submit_exam(
+    session: Session,
+    paper: ExamPaper,
+    *,
+    exam_record_id: str | None = None,
+    reason: str = "manual",
+) -> dict[str, Any]:
+    from app.services import answer_service
+
+    record = _exam_record_for_submit(session, paper, exam_record_id)
+    if record.status != "in_progress":
+        raise ConflictError("考试当前不可提交")
+    practice_session = session.get(PracticeSession, record.session_id)
+    if practice_session is None:
+        raise NotFoundError("考试会话不存在")
+    now = now_ms()
+    submit_reason = "timeout" if now >= record.deadline_at else (reason or "manual")
+    result = answer_service.submit_exam_answers(session, practice_session)
+    record.status = "submitted"
+    record.submitted_at = now
+    record.duration_ms = max(0, now - record.started_at)
+    record.submit_reason = submit_reason
+    record.updated_at = now
+    gradings = list(
+        session.scalars(
+            select(GradingResult)
+            .join(AnswerRecord, AnswerRecord.id == GradingResult.answer_record_id)
+            .where(
+                AnswerRecord.session_id == practice_session.id,
+                GradingResult.is_current == 1,
+            )
+        ).all()
+    )
+    record.raw_score = round(
+        sum(float(item.raw_score or 0.0) for item in gradings), 6
+    )
+    record.confirmed_score = round(
+        sum(
+            float(item.final_score or 0.0)
+            for item in gradings
+            if item.status == "confirmed"
+        ),
+        6,
+    )
+    session.commit()
+    return {
+        "exam_record_id": record.id,
+        "session_id": practice_session.id,
+        "status": record.status,
+        "submit_reason": record.submit_reason,
+        "has_tasks": bool(result.get("has_tasks")),
+        "results": result.get("results", []),
+    }
+
+
+def list_records(session: Session, paper: ExamPaper) -> dict[str, Any]:
+    records = list(
+        session.scalars(
+            select(ExamRecord)
+            .where(ExamRecord.paper_id == paper.id)
+            .order_by(ExamRecord.started_at.desc(), ExamRecord.id.desc())
+        ).all()
+    )
+    return {
+        "items": [_record_summary(item) for item in records],
+        "total": len(records),
+    }
+
+
+def get_result(
+    session: Session, paper: ExamPaper, *, exam_record_id: str | None = None
+) -> dict[str, Any]:
+    record = _record_for_result(session, paper, exam_record_id)
+    if record.status == "in_progress":
+        raise ConflictError("考试尚未提交")
+    practice_session = session.get(PracticeSession, record.session_id)
+    if practice_session is None:
+        raise NotFoundError("考试会话不存在")
+    refs = _loads(practice_session.question_refs_json) or []
+    questions = []
+    for index, ref in enumerate(refs):
+        version = session.get(QuestionVersion, ref.get("question_version_id"))
+        snapshot = _loads(version.snapshot_json) if version is not None else {}
+        snapshot = snapshot if isinstance(snapshot, dict) else {}
+        answer = session.scalar(
+            select(AnswerRecord).where(
+                AnswerRecord.session_id == practice_session.id,
+                AnswerRecord.question_id == ref.get("question_id"),
+                AnswerRecord.is_latest == 1,
+            )
+        )
+        user = (
+            attachment_service.serialize_answer(session, answer)
+            if answer is not None
+            else None
+        )
+        current = user.get("current_grading") if user is not None else None
+        questions.append(
+            {
+                "index": index,
+                "question_id": ref.get("question_id"),
+                "question_version_id": ref.get("question_version_id"),
+                "order_no": index + 1,
+                "score": ref.get("score"),
+                "type": snapshot.get("type"),
+                "stem": snapshot.get("stem"),
+                "options": snapshot.get("options"),
+                "answer_json": snapshot.get("answer_json"),
+                "reference_answer": snapshot.get("reference_answer"),
+                "explanation": snapshot.get("explanation"),
+                "scoring_rubric": snapshot.get("scoring_rubric"),
+                "snapshot": snapshot,
+                "user": user,
+                "current_grading": current,
+            }
+        )
+    return {
+        **_record_summary(record),
+        "exam_record_id": record.id,
+        "paper_id": paper.id,
+        "formal": record.status == "confirmed",
+        "questions": questions,
+    }
