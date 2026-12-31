@@ -980,7 +980,7 @@ export async function renderPracticeSession(container, params, route) {
     }
     if (session.session_type === "exam") {
       container.append(
-        notice("考试答题将在阶段五提供", "阶段四只实现练习与复习共用答题流程；当前页面不会伪造考试数据。"),
+        notice("考试答题请从试卷详情进入专用答题页", "当前页面不会伪造考试数据。"),
       );
       container.append(el("a", { class: "link-action", href: "/practice", "data-link": "" }, ["返回练习中心"]));
       return;

@@ -1,8 +1,6 @@
-"""Confirmed-grading linkage to Phase 5 learning records.
+"""Confirmed-grading linkage to wrong questions, review, statistics and exams.
 
-Task 1 starts with wrong questions; review, statistics and exam reconciliation
-are added by their owning Phase 5 tasks. The function is intentionally the
-single place a confirmed grading fans out to learning side effects.
+This is the single place a confirmed grading fans out to learning side effects.
 """
 from __future__ import annotations
 

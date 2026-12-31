@@ -130,7 +130,7 @@ def test_upload_auto_parse_creates_pending_task(client, session_factory):
 
 
 def test_upload_assigns_existing_bank_and_rejects_missing(client, session):
-    bank = QuestionBank(name="阶段二测试题库")
+    bank = QuestionBank(name="文档测试题库")
     session.add(bank)
     session.commit()
     bank_id = bank.id

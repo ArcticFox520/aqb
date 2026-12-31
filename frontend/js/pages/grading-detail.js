@@ -543,12 +543,12 @@ export async function renderGradingDetail(container, params, route) {
     }
     if (!parts.length) {
       return el("section", { class: "panel grading-linked-panel" }, [
-        el("h3", { text: "阶段五联动" }),
+        el("h3", { text: "学习数据联动" }),
         el("p", { class: "small-print", text: "本次评分尚未产生错题、复习、统计或考试联动。" }),
       ]);
     }
     return el("section", { class: "panel grading-linked-panel" }, [
-      el("h3", { text: "阶段五联动" }),
+      el("h3", { text: "学习数据联动" }),
       el(
         "ul",
         { class: "grading-linked-list" },

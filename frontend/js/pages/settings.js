@@ -283,7 +283,7 @@ export async function renderSettings(container, _params, route) {
       group.append(
         el("p", {
           class: "small-print",
-          text: "review.strategy 的阶段五实现只注册 sm2；review.include_exams 是考试纳入复习的唯一切换。",
+          text: "review.strategy 当前只注册 sm2；review.include_exams 是考试纳入复习的唯一切换。",
         }),
       );
     }
@@ -337,7 +337,7 @@ export async function renderSettings(container, _params, route) {
       ),
       el("p", {
         class: "small-print",
-        text: "Worker、OCR 或迁移异常时请查看 docs/troubleshooting.md 或服务日志；修改 OCR 路径后保存并观察此面板。",
+        text: "Worker、OCR 或迁移异常时请查看 docs/guide.md 或服务日志；修改 OCR 路径后保存并观察此面板。",
       }),
     ]);
   }

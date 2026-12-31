@@ -1,4 +1,4 @@
-"""Mock exam paper endpoints (attempt endpoints are added later in Phase 5)."""
+"""Exam paper, attempt and result endpoints."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request

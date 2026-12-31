@@ -1,4 +1,4 @@
-"""Background workloads for the Phase 5 learning subsystem."""
+"""Background workloads for the learning subsystem."""
 from __future__ import annotations
 
 from app.services import statistics_service

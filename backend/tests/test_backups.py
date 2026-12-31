@@ -40,7 +40,7 @@ def test_backup_worker_creates_consistent_archive_with_manifest_and_uploads(
     settings.logs_dir.mkdir(parents=True, exist_ok=True)
     (settings.logs_dir / "app.log").write_text("log-secret", encoding="utf-8")
 
-    created = _create(client, include_uploads=True, note="阶段六备份")
+    created = _create(client, include_uploads=True, note="测试备份")
     task_id = created["task_id"]
     backup_id = created["backup"]["id"]
     assert created["backup"]["status"] == "pending"
@@ -66,7 +66,7 @@ def test_backup_worker_creates_consistent_archive_with_manifest_and_uploads(
         manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
         assert manifest["backup_type"] == "manual"
         assert manifest["includes_uploads"] is True
-        assert manifest["note"] == "阶段六备份"
+        assert manifest["note"] == "测试备份"
         assert manifest["database"]["sha256"]
         assert manifest["uploads"]["files"][0]["path"] == "documents/backup-sample.txt"
         snapshot_path = archive_path.parent / f"inspect-{backup_id}.db"

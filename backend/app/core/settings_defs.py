@@ -271,7 +271,7 @@ def _review_strategy(value: Any) -> dict[str, Any]:
     if not isinstance(value["name"], str) or not value["name"]:
         _fail("name 必须是非空字符串")
     if value["name"] != "sm2":
-        _fail("阶段五只支持 sm2 复习策略")
+        _fail("当前只支持 sm2 复习策略")
     if not _is_number(value["initial_interval_days"]) or value["initial_interval_days"] < 0:
         _fail("initial_interval_days 必须是非负数字")
     if not _is_number(value["ease_default"]) or value["ease_default"] < 1.3:

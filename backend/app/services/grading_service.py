@@ -1,4 +1,4 @@
-"""Phase 4 grading review, confirmation, adjustment and rejection."""
+"""Grading review, confirmation, adjustment and rejection."""
 from __future__ import annotations
 
 import json

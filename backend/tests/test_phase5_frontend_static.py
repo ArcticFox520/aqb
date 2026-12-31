@@ -60,7 +60,7 @@ def test_learning_assets_and_favorite_controls():
 def test_grading_detail_displays_real_phase_five_linkage():
     page = _read("js/pages/grading-detail.js")
     assert "linked" in page
-    assert "阶段五" in page
+    assert "学习数据" in page
     assert "错题" in page
     assert "复习" in page
     assert "统计" in page

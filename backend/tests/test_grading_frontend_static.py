@@ -97,7 +97,7 @@ def test_grading_detail_actions_require_reasons_and_hide_closed_actions():
     assert "原因不能为空" in page
     assert "before_score" in page or "修改前" in page
     assert "调整历史" in page
-    assert "阶段五" in page or "linked" in page
+    assert "学习数据" in page and "linked" in page
     assert "参考答案" in page
     assert "置信度" in page
     assert "ANSWER_MODE" in page

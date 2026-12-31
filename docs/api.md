@@ -1,6 +1,6 @@
 # API 使用说明
 
-完整机器可读接口定义见 [`docs/openapi.json`](openapi.json)（由 `scripts/export-openapi.py` 从 FastAPI 导出）。本文只补充阅读 OpenAPI 时容易遗漏的约定和阶段六新增接口。
+完整机器可读接口定义见 [`docs/openapi.json`](openapi.json)（由 `scripts/export-openapi.py` 从 FastAPI 导出）。本文补充阅读 OpenAPI 时容易遗漏的约定和关键接口语义。
 
 ## 1. 基本约定
 
@@ -43,7 +43,7 @@
 - 进入维护模式后，所有非 GET/HEAD/OPTIONS 请求返回 503/50302；Worker 停止领取新任务并等待运行中任务结束（超时返回 409）。
 - 自动创建 `pre_restore` 安全备份；替换数据库（以及可选上传目录），执行 `alembic upgrade head`，重建统计缓存，更新备份的 `last_restored_at`/`restore_count`。
 - 替换后任一步失败都会回滚到 `pre_restore`；服务端日志和响应会说明错误。恢复成功后返回 `{restored:true,backup_id,pre_restore_backup_id}`。
-- 恢复期间不要服务地删除数据目录或备份文件。若服务在恢复中崩溃，重启 API 会清理遗留维护标记；先确认数据目录状态。
+- 恢复期间不要手工删除数据目录或备份文件。若服务在恢复中崩溃，重启 API 会清理遗留维护标记；先确认数据目录状态。
 
 ## 4. 任务与错误
 
