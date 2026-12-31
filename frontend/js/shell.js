@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { href: "/wrong", index: "09", label: "错题" },
   { href: "/favorites", index: "10", label: "收藏" },
   { href: "/review", index: "11", label: "复习" },
+  { href: "/exams", index: "12", label: "考试" },
 ];
 
 function isActivePath(href, pathname) {

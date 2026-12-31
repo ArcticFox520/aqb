@@ -64,3 +64,28 @@ def test_grading_detail_displays_real_phase_five_linkage():
     assert "错题" in page
     assert "复习" in page
     assert "统计" in page
+
+
+def test_exam_pages_routes_and_real_flow():
+    app = _read("js/app.js")
+    shell = _read("js/shell.js")
+    for route in ("/exams", "/exams/:id", "/exams/:id/attempt", "/exams/:id/result"):
+        assert f'path: "{route}"' in app
+    assert 'href: "/exams"' in shell
+    exams = _read("js/pages/exams.js")
+    detail = _read("js/pages/exam-detail.js")
+    attempt = _read("js/pages/exam-attempt.js")
+    result = _read("js/pages/exam-result.js")
+    assert "/exams?" in exams
+    assert "groups" in exams and "questions" in exams and "total_score" in exams
+    assert "apiPost(\"/exams\"" in exams
+    assert "/exams/${paperId}" in detail
+    assert f"/exams/${{paperId}}/start" in detail
+    assert "/records" in detail or "/result" in detail
+    assert "/practice/sessions/" in attempt
+    assert "/submit" in attempt
+    assert "deadline_at" in attempt
+    assert "确认提交试卷" in attempt
+    assert "formal" in result
+    assert "待确认" in result
+    assert "/grading/" in result
