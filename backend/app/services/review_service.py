@@ -434,16 +434,37 @@ def start_session(
 def history(
     session: Session,
     *,
-    from_ts: int | None = None,
-    to_ts: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    settings_map: dict[str, Any] | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any]:
+    settings_map = settings_map or {}
+    tz = _timezone(settings_map)
+    today = datetime.now(tz).date()
+
+    def parse(value: str | None, label: str):
+        if value is None:
+            return today
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").date()
+        except (TypeError, ValueError) as exc:
+            raise BusinessValidationError(f"{label} 必须是 YYYY-MM-DD") from exc
+
+    start_date = parse(from_date, "from")
+    end_date = parse(to_date, "to")
+    if start_date > end_date:
+        raise BusinessValidationError("from 不能晚于 to")
+    start = datetime(start_date.year, start_date.month, start_date.day, tzinfo=tz)
+    end = datetime(end_date.year, end_date.month, end_date.day, tzinfo=tz) + timedelta(
+        days=1
+    )
     rows, total = practice_service.list_sessions(
         session,
         session_type="review",
-        from_ts=from_ts,
-        to_ts=to_ts,
+        from_ts=int(start.timestamp() * 1000),
+        to_ts=int(end.timestamp() * 1000) - 1,
         page=page,
         page_size=page_size,
     )

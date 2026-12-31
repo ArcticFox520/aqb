@@ -19,6 +19,7 @@ from app.core.errors import (
 from app.core.settings_defs import QUESTION_TYPES
 from app.db.base import now_ms
 from app.models import (
+    AnswerAttachment,
     AnswerRecord,
     Category,
     ExamPaper,
@@ -30,10 +31,17 @@ from app.models import (
     QuestionKnowledgePoint,
     QuestionVersion,
 )
-from app.services import attachment_service, question_bank_service
+from app.services import attachment_service, question_bank_service, statistics_service
 from app.services.settings_service import get_settings_map
 
 logger = logging.getLogger("aqb.exam")
+
+OBJECTIVE_TYPES = {
+    "single_choice",
+    "multiple_choice",
+    "true_false",
+    "fill_blank",
+}
 
 
 def _loads(raw: str | None) -> Any:
@@ -188,6 +196,7 @@ def _random_questions(
     normalized_groups: list[dict[str, Any]] = []
     all_banks: list[str] = []
     rng = random.Random()
+    diagnostics: list[dict[str, Any]] = []
     for index, raw in enumerate(groups):
         count = int(raw.get("count") or 0)
         score_each = float(raw.get("score_each") or 0)
@@ -217,15 +226,15 @@ def _random_questions(
             for question in session.scalars(query).all()
             if question.id not in selected_ids
         ]
+        diagnostics.append(
+            {
+                "group_index": index,
+                "available": len(candidates),
+                "requested": count,
+            }
+        )
         if len(candidates) < count:
-            raise ConflictError(
-                "随机组卷题目不足",
-                data={
-                    "available": len(candidates),
-                    "requested": count,
-                    "group_index": index,
-                },
-            )
+            continue
         chosen = rng.sample(candidates, count)
         for question in chosen:
             selected_ids.add(question.id)
@@ -242,6 +251,20 @@ def _random_questions(
                 "types": types,
                 "difficulties": difficulties,
             }
+        )
+    shortfalls = [
+        item for item in diagnostics if item["available"] < item["requested"]
+    ]
+    if shortfalls:
+        first = shortfalls[0]
+        raise ConflictError(
+            "随机组卷题目不足",
+            data={
+                "available": first["available"],
+                "requested": first["requested"],
+                "group_index": first["group_index"],
+                "groups": diagnostics,
+            },
         )
     return selected, normalized_groups, list(dict.fromkeys(all_banks))
 
@@ -690,6 +713,7 @@ def submit_exam(
     *,
     exam_record_id: str | None = None,
     reason: str = "manual",
+    autosubmit: bool = False,
 ) -> dict[str, Any]:
     from app.services import answer_service
 
@@ -699,6 +723,13 @@ def submit_exam(
     practice_session = session.get(PracticeSession, record.session_id)
     if practice_session is None:
         raise NotFoundError("考试会话不存在")
+    if not autosubmit:
+        incomplete = _incomplete_objective_images(session, practice_session)
+        if incomplete:
+            raise BusinessValidationError(
+                "客观题图片作答需要先确认结构化答案后再提交",
+                data={"question_ids": incomplete},
+            )
     now = now_ms()
     submit_reason = "timeout" if now >= record.deadline_at else (reason or "manual")
     result = answer_service.submit_exam_answers(session, practice_session)
@@ -730,6 +761,19 @@ def submit_exam(
     )
     reconcile_exam_record(session, practice_session.id)
     session.commit()
+    settings_map = get_settings_map(session)
+    dates = {
+        statistics_service.date_for_timestamp(
+            practice_session.started_at, settings_map
+        )
+    }
+    if record.confirmed_at is not None:
+        dates.add(
+            statistics_service.date_for_timestamp(
+                record.confirmed_at, settings_map
+            )
+        )
+    statistics_service.refresh_daily_stats(session, settings_map, dates)
     return {
         "exam_record_id": record.id,
         "session_id": practice_session.id,
@@ -808,6 +852,42 @@ def reconcile_exam_record(
     return record
 
 
+def _incomplete_objective_images(
+    session: Session, practice_session: PracticeSession
+) -> list[str]:
+    refs = _loads(practice_session.question_refs_json) or []
+    question_ids = []
+    for ref in refs:
+        answer = session.scalar(
+            select(AnswerRecord).where(
+                AnswerRecord.session_id == practice_session.id,
+                AnswerRecord.question_id == ref.get("question_id"),
+                AnswerRecord.is_latest == 1,
+            )
+        )
+        if answer is None:
+            continue
+        version = session.get(QuestionVersion, answer.question_version_id)
+        snapshot = _loads(version.snapshot_json) if version is not None else {}
+        if not isinstance(snapshot, dict):
+            continue
+        if snapshot.get("type") not in OBJECTIVE_TYPES:
+            continue
+        if _loads(answer.answer_json) is not None:
+            continue
+        has_media = answer.answer_mode in {"image", "mixed"} or bool(
+            session.scalar(
+                select(AnswerAttachment.id).where(
+                    AnswerAttachment.answer_record_id == answer.id,
+                    AnswerAttachment.deleted_at.is_(None),
+                )
+            )
+        )
+        if has_media:
+            question_ids.append(answer.question_id)
+    return question_ids
+
+
 def sweep_expired_exams(session_factory, settings) -> int:
     with session_factory() as session:
         settings_map = get_settings_map(session)
@@ -840,6 +920,7 @@ def sweep_expired_exams(session_factory, settings) -> int:
                     paper,
                     exam_record_id=record.id,
                     reason="timeout",
+                    autosubmit=True,
                 )
                 submitted += 1
             except Exception:

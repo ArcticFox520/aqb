@@ -34,7 +34,7 @@ from app.models import (
     PracticeSession,
     QuestionVersion,
 )
-from app.services import practice_service, question_service
+from app.services import exam_service, practice_service, question_service
 from app.services.ai_task_service import (
     begin_ai_task,
     finish_ai_task,
@@ -909,6 +909,7 @@ def _handle_ai_grading(
         snapshot,
         answer_text=answer_text,
         image_data_urls=image_urls,
+        max_score=max_score,
     )
     response_format = _response_format_for(model)
     kwargs: dict[str, Any] = {"temperature": 0.1, "request_type": ai_task.task_type}
@@ -1000,6 +1001,7 @@ def _handle_ai_grading(
                 practice_service._summary(session, practice_session),
                 ensure_ascii=False,
             )
+        exam_service.reconcile_exam_record(session, answer.session_id)
         session.commit()
     summary = {
         "answer_id": answer_id,
@@ -1043,6 +1045,7 @@ def _mark_grading_failed(
         if current is None:
             answer.status = "grading_failed"
             answer.updated_at = now_ms()
+            exam_service.reconcile_exam_record(session, answer.session_id)
             session.commit()
 
 

@@ -379,6 +379,10 @@ def answer_date(settings_map: dict[str, Any], answer: AnswerRecord) -> str | Non
     return _date_key(answer.submitted_at, _timezone(settings_map))
 
 
+def date_for_timestamp(ts: int, settings_map: dict[str, Any]) -> str:
+    return _date_key(ts, _timezone(settings_map))
+
+
 def _bank_or_404(session: Session, bank_id: str | None) -> None:
     if not bank_id:
         return
@@ -840,6 +844,7 @@ def get_wrong_distribution(
 
 __all__ = [
     "answer_date",
+    "date_for_timestamp",
     "get_knowledge_points",
     "get_overview",
     "get_trends",

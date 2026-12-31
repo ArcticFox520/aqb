@@ -184,7 +184,11 @@ export async function renderExamAttempt(container, params, route) {
       });
       navigate(`/exams/${paperId}/result?record=${encodeURIComponent(record.id)}`);
     } catch (error) {
-      feedback = `提交试卷失败：${describeError(error)}`;
+      const ids = error?.data?.question_ids;
+      const detail = Array.isArray(ids) && ids.length
+        ? `；请先确认 ${ids.length} 道客观题的结构化答案后再提交`
+        : "";
+      feedback = `提交试卷失败：${describeError(error)}${detail}`;
       busy = false;
       render();
     }

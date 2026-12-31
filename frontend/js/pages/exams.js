@@ -217,7 +217,16 @@ export async function renderExams(container, _params, route) {
             const paper = await apiPost("/exams", body);
             navigate(`/exams/${paper.id}`);
           } catch (error) {
-            feedback = `创建试卷失败：${describeError(error)}`;
+            const groups = error?.data?.groups;
+            const detail = Array.isArray(groups) && groups.length
+              ? `；${groups
+                  .map(
+                    (group) =>
+                      `分组 ${String((group.group_index ?? 0) + 1)} 需要 ${group.requested} 题，可用 ${group.available} 题`,
+                  )
+                  .join("；")}`
+              : "";
+            feedback = `创建试卷失败：${describeError(error)}${detail}`;
             busy = false;
             render();
           }

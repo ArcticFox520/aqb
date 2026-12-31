@@ -10,7 +10,11 @@ def build_grading_messages(
     *,
     answer_text: str | None,
     image_data_urls: list[str],
+    max_score: float | None = None,
 ) -> list[dict[str, Any]]:
+    effective_max = float(
+        max_score if max_score is not None else snapshot.get("default_score", 1) or 1
+    )
     prompt = (
         "你是严谨的阅卷助手。请根据题目、参考答案、评分标准和用户作答评分。"
         "不要编造未提供的题目或答案。只返回一个 JSON 对象，字段为："
@@ -19,7 +23,7 @@ def build_grading_messages(
         '"reason": "得分理由", "loss_reason": "失分原因", '
         '"reference_answer": "参考答案", "suggestions": "改进建议", '
         '"confidence": 0到1之间的数字}。'
-        f"题目满分是 {snapshot.get('default_score', 1)} 分，raw_score 必须在 0 到满分之间。"
+        f"题目满分是 {effective_max} 分，raw_score 必须在 0 到满分之间。"
     )
     question = {
         "type": snapshot.get("type"),

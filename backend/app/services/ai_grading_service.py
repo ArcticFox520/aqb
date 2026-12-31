@@ -130,6 +130,9 @@ def trigger_grading(
         answer.graded_at = None
         answer.updated_at = now
         session.flush()
+    from app.services import exam_service
+
+    exam_service.reconcile_exam_record(session, answer.session_id)
     payload = {
         "answer_id": answer.id,
         "question_id": answer.question_id,

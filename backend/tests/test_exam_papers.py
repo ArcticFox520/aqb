@@ -132,6 +132,8 @@ def test_random_paper_groups_are_unique_and_report_shortfalls(client):
     assert shortfall.status_code == 409
     assert shortfall.json()["code"] == 40901
     assert shortfall.json()["data"]["available"] == 2
+    assert shortfall.json()["data"]["groups"][0]["available"] == 2
+    assert shortfall.json()["data"]["groups"][0]["requested"] == 5
 
 
 def test_paper_crud_and_archive_rules(client, session_factory):

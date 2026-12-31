@@ -103,8 +103,8 @@ def review_summary(request: Request, session: Session = Depends(get_db)):
 @router.get("/history")
 def review_history(
     request: Request,
-    from_ts: int | None = Query(default=None, alias="from"),
-    to_ts: int | None = Query(default=None, alias="to"),
+    from_date: str | None = Query(default=None, alias="from"),
+    to_date: str | None = Query(default=None, alias="to"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=200),
     session: Session = Depends(get_db),
@@ -113,8 +113,9 @@ def review_history(
         request,
         review_service.history(
             session,
-            from_ts=from_ts,
-            to_ts=to_ts,
+            from_date=from_date,
+            to_date=to_date,
+            settings_map=get_settings_map(session),
             page=page,
             page_size=page_size,
         ),

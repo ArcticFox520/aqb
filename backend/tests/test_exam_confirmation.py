@@ -1,9 +1,16 @@
+import json
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 from fake_openai import FakeOpenAI, json_content
 
 from app.db.base import now_ms
 from app.models import (
+    AnswerRecord,
     ExamRecord,
     GradingResult,
+    LearningDailyStat,
     ReviewRecord,
     WrongQuestion,
 )
@@ -148,6 +155,7 @@ def test_exam_stays_submitted_until_all_current_results_confirmed(
     with session_factory() as session_db:
         record = session_db.get(ExamRecord, started["exam_record_id"])
         assert record.status == "submitted"
+        assert record.raw_score == 8
         grading = (
             session_db.query(GradingResult)
             .filter_by(question_id=subjective["id"])
@@ -159,6 +167,7 @@ def test_exam_stays_submitted_until_all_current_results_confirmed(
     ).json()["data"]
     assert result["formal"] is False
     assert result["confirmed_score"] == 5
+    assert result["raw_score"] == 8
     confirmed = client.post(f"/api/v1/grading/{grading.id}/confirm")
     assert confirmed.status_code == 200, confirmed.text
     with session_factory() as session_db:
@@ -308,6 +317,176 @@ def test_ai_grading_max_score_uses_exam_question_score(
         assert grading.method == "ai"
         assert grading.max_score == 3
         assert grading.raw_score == 3
+
+
+def test_ai_grading_prompt_uses_exam_score_not_question_default(
+    client, session_factory, settings
+):
+    bank = _bank(client)
+    question = _question(
+        client, bank["id"], stem="AI 提示满分按试卷", question_type="short_answer"
+    )
+    paper_id = _paper(client, [(question, 3)]).json()["data"]["id"]
+    started = _start(client, paper_id)
+    assert _answer(
+        client, started["session_id"], question["id"], answer_text="答案"
+    ).status_code == 200
+    with FakeOpenAI(lambda body: json_content(_payload(score=4))) as fake:
+        _configure(client, fake)
+        assert _submit(client, paper_id, started["exam_record_id"]).status_code == 202
+        assert _worker(session_factory, settings).run_once() is True
+        prompt = json.dumps(fake.requests[-1]["payload"], ensure_ascii=False)
+    assert "题目满分是 3.0 分" in prompt
+    assert "题目满分是 5 分" not in prompt
+    with session_factory() as session_db:
+        assert session_db.query(GradingResult).count() == 0
+        answer = session_db.query(AnswerRecord).filter_by(question_id=question["id"]).one()
+        assert answer.status == "grading_failed"
+
+
+def test_exam_raw_score_tracks_pending_reject_and_regrade(
+    client, session_factory, settings
+):
+    bank = _bank(client)
+    objective = _question(client, bank["id"], stem="原始分客观")
+    subjective = _question(
+        client, bank["id"], stem="原始分主观", question_type="short_answer"
+    )
+    paper_id = _paper(client, [(objective, 5), (subjective, 5)]).json()["data"]["id"]
+    started = _start(client, paper_id)
+    assert _answer(
+        client, started["session_id"], objective["id"], answer_json="A"
+    ).status_code == 200
+    assert _answer(
+        client, started["session_id"], subjective["id"], answer_text="答案"
+    ).status_code == 200
+    with FakeOpenAI(lambda body: json_content(_payload(score=3))) as fake:
+        _configure(client, fake)
+        assert _submit(client, paper_id, started["exam_record_id"]).status_code == 202
+        assert _worker(session_factory, settings).run_once() is True
+        with session_factory() as session_db:
+            record = session_db.get(ExamRecord, started["exam_record_id"])
+            assert record.raw_score == 8
+            grading = (
+                session_db.query(GradingResult)
+                .filter_by(question_id=subjective["id"])
+                .one()
+            )
+        rejected = client.post(
+            f"/api/v1/grading/{grading.id}/reject", json={"reason": "需要重判"}
+        )
+        assert rejected.status_code == 200, rejected.text
+        with session_factory() as session_db:
+            record = session_db.get(ExamRecord, started["exam_record_id"])
+            assert record.raw_score == 8
+            assert record.confirmed_score == 5
+        regraded = client.post(f"/api/v1/grading/{grading.id}/regrade")
+        assert regraded.status_code == 202, regraded.text
+        with session_factory() as session_db:
+            record = session_db.get(ExamRecord, started["exam_record_id"])
+            assert record.raw_score == 5
+            assert record.status == "submitted"
+        assert _worker(session_factory, settings).run_once() is True
+        with session_factory() as session_db:
+            record = session_db.get(ExamRecord, started["exam_record_id"])
+            assert record.raw_score == 8
+            assert record.status == "submitted"
+
+
+def test_objective_only_exam_submission_refreshes_daily_cache(
+    client, session_factory, settings
+):
+    bank = _bank(client)
+    question = _question(client, bank["id"], stem="纯客观缓存")
+    paper_id = _paper(client, [(question, 5)]).json()["data"]["id"]
+    started = _start(client, paper_id)
+    assert _answer(
+        client, started["session_id"], question["id"], answer_json="A"
+    ).status_code == 200
+    time.sleep(0.02)
+    assert _submit(client, paper_id, started["exam_record_id"]).status_code == 200
+    with session_factory() as session_db:
+        row = (
+            session_db.query(LearningDailyStat)
+            .filter(LearningDailyStat.exam_count > 0)
+            .one()
+        )
+        assert row.exam_count == 1
+        assert row.study_duration_ms > 0
+    trends = client.get("/api/v1/statistics/trends").json()["data"]
+    assert sum(item["exams"] for item in trends["daily"]) == 1
+
+
+def test_exam_confirmation_refreshes_confirmed_date_across_midnight(
+    client, session_factory, settings
+):
+    bank = _bank(client)
+    question = _question(
+        client, bank["id"], stem="跨日确认", question_type="short_answer"
+    )
+    paper_id = _paper(client, [(question, 5)]).json()["data"]["id"]
+    started = _start(client, paper_id)
+    assert _answer(
+        client, started["session_id"], question["id"], answer_text="跨日答案"
+    ).status_code == 200
+    with FakeOpenAI(lambda body: json_content(_payload(score=3))) as fake:
+        _configure(client, fake)
+        assert _submit(client, paper_id, started["exam_record_id"]).status_code == 202
+        assert _worker(session_factory, settings).run_once() is True
+        with session_factory() as session_db:
+            answer = (
+                session_db.query(AnswerRecord)
+                .filter_by(question_id=question["id"])
+                .one()
+            )
+            answer.submitted_at = now_ms() - 86400000
+            session_db.commit()
+            grading = session_db.query(GradingResult).one()
+        confirmed = client.post(f"/api/v1/grading/{grading.id}/confirm")
+        assert confirmed.status_code == 200, confirmed.text
+    tz = ZoneInfo("Asia/Shanghai")
+    today = datetime.now(tz).date().isoformat()
+    yesterday = (datetime.now(tz).date() - timedelta(days=1)).isoformat()
+    with session_factory() as session_db:
+        row = session_db.query(LearningDailyStat).filter_by(stat_date=today).one()
+        assert row.exam_count == 1
+        expected = session_db.query(LearningDailyStat).filter_by(
+            stat_date=yesterday
+        ).one_or_none()
+        assert expected is not None
+
+
+def test_manual_exam_submit_rejects_objective_image_without_structured_answer(
+    client, session_factory, settings
+):
+    bank = _bank(client)
+    question = _question(client, bank["id"], stem="客观图片门禁")
+    paper_id = _paper(client, [(question, 5)]).json()["data"]["id"]
+    started = _start(client, paper_id)
+    saved = _answer(
+        client,
+        started["session_id"],
+        question["id"],
+        answer_mode="image",
+        answer_text="图片答案",
+    )
+    assert saved.status_code == 200, saved.text
+    submitted = _submit(client, paper_id, started["exam_record_id"])
+    assert submitted.status_code == 400, submitted.text
+    assert submitted.json()["data"]["question_ids"] == [question["id"]]
+    with session_factory() as session_db:
+        assert (
+            session_db.get(ExamRecord, started["exam_record_id"]).status
+            == "in_progress"
+        )
+        record = session_db.get(ExamRecord, started["exam_record_id"])
+        record.deadline_at = now_ms() - 1
+        session_db.commit()
+    assert exam_service.sweep_expired_exams(session_factory, settings) == 1
+    with session_factory() as session_db:
+        record = session_db.get(ExamRecord, started["exam_record_id"])
+        assert record.status == "confirmed"
+        assert record.confirmed_score == 0
 
 
 def test_linked_has_real_wrong_review_stats_and_exam(

@@ -79,6 +79,8 @@ def test_exam_pages_routes_and_real_flow():
     assert "/exams?" in exams
     assert "groups" in exams and "questions" in exams and "total_score" in exams
     assert "apiPost(\"/exams\"" in exams
+    assert "error?.data?.groups" in exams
+    assert "this.data" in _read("js/api.js")
     assert "/exams/${paperId}" in detail
     assert f"/exams/${{paperId}}/start" in detail
     assert "/records" in detail or "/result" in detail

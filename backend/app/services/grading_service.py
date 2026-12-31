@@ -300,6 +300,9 @@ def reject_grading(
     answer = _answer(session, grading)
     answer.updated_at = now
     session.commit()
+    from app.services import exam_service
+
+    exam_service.reconcile_exam_record(session, answer.session_id)
     practice_service.refresh_finished_summary(session, answer.session_id)
     return {
         "grading": serialize_grading(grading),

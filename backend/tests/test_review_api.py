@@ -446,6 +446,16 @@ def test_review_records_filters_patch_summary_history(client, session_factory):
     assert history["total"] >= 1
     assert history["items"][0]["session_type"] == "review"
     assert history["items"][0]["summary"]["question_count"] == 1
+    old_history = client.get(
+        "/api/v1/review/history",
+        params={"from": "2000-01-01", "to": "2000-01-02"},
+    )
+    assert old_history.status_code == 200
+    assert old_history.json()["data"]["total"] == 0
+    invalid_date = client.get(
+        "/api/v1/review/history", params={"from": "not-a-date"}
+    )
+    assert invalid_date.status_code == 400
 
 
 def test_review_start_include_overdue_uses_stats_timezone(client, session_factory):

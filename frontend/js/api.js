@@ -5,6 +5,7 @@ export class ApiError extends Error {
     this.code = options.code ?? null;
     this.requestId = options.requestId ?? null;
     this.status = options.status ?? 0;
+    this.data = options.data ?? null;
   }
 }
 
@@ -35,6 +36,7 @@ async function requestJson(path, options = {}) {
       code: payload?.code ?? null,
       requestId: payload?.request_id ?? response.headers.get("X-Request-ID"),
       status: response.status,
+      data: payload?.data ?? null,
     });
   }
   return payload.data;

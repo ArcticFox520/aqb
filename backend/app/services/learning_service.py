@@ -91,9 +91,22 @@ def linkage_for_grading(
         and grading.status == "confirmed"
         and grading.is_current
     ):
-        day = statistics_service.answer_date(get_settings_map(session), answer)
+        settings_map = get_settings_map(session)
+        dates = []
+        day = statistics_service.answer_date(settings_map, answer)
         if day:
-            statistics = {"dates": [day]}
+            dates.append(day)
+        exam_record = session.scalar(
+            select(ExamRecord).where(ExamRecord.session_id == answer.session_id)
+        )
+        if exam_record is not None and exam_record.confirmed_at is not None:
+            dates.append(
+                statistics_service.date_for_timestamp(
+                    exam_record.confirmed_at, settings_map
+                )
+            )
+        if dates:
+            statistics = {"dates": list(dict.fromkeys(dates))}
     return {
         "wrong_questions": _wrong_link(session, answer) if answer is not None else None,
         "review_records": _review_link(session, answer) if answer is not None else None,
@@ -122,9 +135,22 @@ def apply_confirmed_grading(
     )
     from app.services import exam_service
 
-    exam_service.reconcile_exam_record(session, answer.session_id)
-    dates = statistics_service.refresh_for_answer(
-        session, settings_map, answer, commit=False
+    exam_record = exam_service.reconcile_exam_record(session, answer.session_id)
+    dates = set()
+    if answer.submitted_at is not None:
+        dates.add(
+            statistics_service.date_for_timestamp(
+                answer.submitted_at, settings_map
+            )
+        )
+    if exam_record is not None and exam_record.confirmed_at is not None:
+        dates.add(
+            statistics_service.date_for_timestamp(
+                exam_record.confirmed_at, settings_map
+            )
+        )
+    dates = statistics_service.refresh_daily_stats(
+        session, settings_map, dates, commit=False
     )
     linkage = linkage_for_grading(session, grading)
     if dates:
