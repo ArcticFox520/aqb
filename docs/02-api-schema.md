@@ -871,7 +871,7 @@
 |---|---|---|
 | GET | `/backups` | 备份列表；分页 |
 | GET | `/backups/{id}` | 备份详情（新增） |
-| POST | `/backups` | 创建备份任务：`{include_uploads?: true, note?: ""}`；202 `{task_id, backup_id}` |
+| POST | `/backups` | 创建备份任务：`{include_uploads?: true, note?: ""}`；202 `{task_id, backup}` |
 | POST | `/backups/{id}/restore` | 同步恢复：`{confirm: true, restore_uploads?: true}`；200 |
 | DELETE | `/backups/{id}` | 删除备份文件并标记记录已删除（审计保留）；进行中的任务禁止 |
 
@@ -951,3 +951,14 @@
 - 评分联动：`linked` 现在返回真实 `{wrong_questions, review_records, statistics, exam_record}`，值为 null 或摘要；确认/改分的统计字段返回刷新日期，考试确认后返回正式分数；历史/驳回详情只读当前记录。规则自动确认和 AI 人工确认都经过 `learning_service`，同一 grading 的错题/复习联动幂等，统计和考试正式分始终重算。
 - 独立审查修复后的约定（2026-12-31）：考试提交后刷新会话日期和考试确认日期的 `learning_daily_stats`；AI 结果落库/失败、驳回和重判/作废都会重算 `exam_records.raw_score`（包含当前最新原始分，含待确认），确认日期跨日时同时刷新两个日期。手动考试提交对“客观题图片作答但无结构化 `answer_json`”返回 400 且不结束考试；超时自动交卷允许按规则 0 分处理并记录 `timeout`。AI 评分提示与校验共用试卷题分作为满分。`GET /review/history` 的 `from`/`to` 使用 `YYYY-MM-DD`（默认统计时区当天），不再接受毫秒时间戳。随机组卷不足的 409 `data` 增加 `groups:[{group_index,available,requested}]` 全部分组明细；前端 `ApiError` 保留服务端 `data` 并显示逐组可用数。
 - 前端：新增 `/wrong`、`/favorites`、`/review`、`/exams`、`/exams/:id`、`/exams/:id/attempt`、`/exams/:id/result`、`/statistics`；无 ECharts 本地资源，图表使用 `frontend/js/charts.js` 原生 SVG；系统设置页仍属阶段六，复习页不放置指向不存在 `/settings` 的链接。
+
+## 15. 阶段六实现补充（2026-12-31）
+
+- 设置页 `/settings` 使用既有 `GET/PUT /settings`，不新增设置键；前端按 category 分组，复杂值以 JSON 编辑，保存只提交变化项。
+- 备份接口按 §10 落地：`GET /backups`、`GET /backups/{id}`、`POST /backups`、`GET /backups/{id}/download`、`DELETE /backups/{id}`、`POST /backups/{id}/restore`。备份记录复用 `backup_records`；`download` 为下载接口，`POST` 入队 `backup` 任务（202），`restore` 为同步管理操作。
+- 备份 zip 固定包含 `database.sqlite3` 与 `manifest.json`（`format=1`），可选 `uploads/`；清单包含 app/schema 版本、创建时间、数据库和上传文件 SHA-256、是否包含上传文件；zip 自身 SHA-256 存回记录。明确排除 `keys/`、`logs/`、`backups/` 和 `.env`。
+- 备份创建时记录 pending，Worker 执行时 running，成功写 size/sha/completed_at，失败写 error_message。单个记录最多尝试一次；自动备份由 Worker 约每 60 秒检查 `backup.auto_enabled`/间隔，存在 pending/running 时不重复创建；成功备份后按 `backup.retention_count` 清理旧备份。
+- 恢复请求必须 `confirm=true`；校验失败返回 400，运行中任务未结束返回 409，进入维护后写请求返回 503/50302。恢复完整流程、pre_restore、迁移、统计重建、失败回滚见 `docs/api.md` §3。
+- 维护标记文件 `data/maintenance.json` 跨 API/Worker 进程生效；启动时清理遗留标记。维护期间所有非 GET/HEAD/OPTIONS 请求被拒绝，Worker 不领取新任务。
+- 备份页面 `/backups` 使用真实列表/下载/删除/恢复接口；恢复要求勾选确认和浏览器二次确认，完成后自动重新加载。
+- 审查后补充：备份创建/自动调度/清理/删除使用 SQLite `BEGIN IMMEDIATE` 串行化；`pre_restore` 备份不参与保留数量清理；损坏/已缺失文件的删除幂等；崩溃遗留的 pending/running 备份记录由 Worker 对账为失败或成功；设置项响应增加 `default` 字段，设置页显示默认/已修改和 `/system/health` 健康摘要；维护锁为独占创建、owner 释放；恢复要求 DB 与 manifest 的 Alembic 版本非空且一致。

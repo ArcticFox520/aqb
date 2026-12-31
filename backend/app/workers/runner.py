@@ -51,6 +51,11 @@ class TaskWorker:
             except OSError:
                 logger.exception("failed to write worker heartbeat")
 
+    def _dispose_connections(self) -> None:
+        bind = getattr(self.session_factory, "kw", {}).get("bind")
+        if bind is not None:
+            bind.dispose()
+
     def _heartbeat_loop(
         self,
         task_id: str,
@@ -316,11 +321,17 @@ class TaskWorker:
 
     def run_once(self) -> bool:
         self._write_heartbeat()
+        from app.services import maintenance
+
+        if maintenance.is_maintenance(self.settings):
+            self._dispose_connections()
+            return False
         reclaim_expired_tasks(self.session_factory)
         task = claim_next_task(
             self.session_factory,
             worker_id=self.worker_id,
             lease_seconds=self.settings.worker_lease_seconds,
+            blocked=lambda: maintenance.is_maintenance(self.settings),
         )
         if task is None:
             self._write_heartbeat()
@@ -397,8 +408,16 @@ class TaskWorker:
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
         stop_event = stop_event or threading.Event()
         last_exam_sweep = 0.0
+        last_backup_sweep = 0.0
         while not stop_event.is_set():
             try:
+                from app.services import maintenance
+
+                if maintenance.is_maintenance(self.settings):
+                    self._dispose_connections()
+                    self._write_heartbeat()
+                    stop_event.wait(float(self.settings.worker_poll_interval_ms) / 1000)
+                    continue
                 now = time.monotonic()
                 if now - last_exam_sweep >= 5.0:
                     last_exam_sweep = now
@@ -410,6 +429,16 @@ class TaskWorker:
                         )
                     except Exception:
                         logger.exception("exam timeout sweep failed")
+                if now - last_backup_sweep >= 60.0:
+                    last_backup_sweep = now
+                    from app.services import backup_service
+
+                    try:
+                        backup_service.enqueue_auto_backup_if_due(
+                            self.session_factory, self.settings
+                        )
+                    except Exception:
+                        logger.exception("auto backup scheduling failed")
                 processed = self.run_once()
             except Exception:
                 logger.exception("worker loop error")

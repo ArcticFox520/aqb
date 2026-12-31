@@ -23,6 +23,8 @@ import { renderExamDetail } from "./pages/exam-detail.js";
 import { renderExamAttempt } from "./pages/exam-attempt.js";
 import { renderExamResult } from "./pages/exam-result.js";
 import { renderStatistics } from "./pages/statistics.js";
+import { renderSettings } from "./pages/settings.js";
+import { renderBackups } from "./pages/backups.js";
 import { startRouter } from "./router.js";
 import { renderShell, setActiveNav } from "./shell.js";
 
@@ -37,7 +39,34 @@ function describeError(error) {
   return error ? String(error.message || error) : "未知错误";
 }
 
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to the legacy selection path on LAN HTTP.
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  area.remove();
+  return copied;
+}
+
 function renderFallback(container, error) {
+  const requestId = error instanceof ApiError ? error.requestId : null;
   container.append(
     el("header", { class: "page-heading" }, [
       el("div", { class: "eyebrow", text: "// NOT FOUND" }),
@@ -51,7 +80,36 @@ function renderFallback(container, error) {
       }),
     ]),
     error ? notice("页面加载失败", describeError(error)) : null,
-    el("a", { class: "link-action", href: "/", "data-link": "" }, ["返回总览"]),
+    el("div", { class: "button-row" }, [
+      error
+        ? el("button", {
+            class: "button button-primary",
+            type: "button",
+            on: { click: () => window.location.reload() },
+            text: "重新加载",
+          })
+        : null,
+      requestId
+        ? el("button", {
+            class: "button button-ghost",
+            type: "button",
+            on: {
+              click: async () => {
+                const status = container.querySelector("#fallback-copy-status");
+                const copied = await copyText(requestId);
+                if (status) {
+                  status.textContent = copied
+                    ? "已复制请求 ID"
+                    : "复制失败，请手动选择请求 ID";
+                }
+              },
+            },
+            text: "复制请求 ID",
+          })
+        : null,
+      el("a", { class: "link-action", href: "/", "data-link": "" }, ["返回总览"]),
+    ]),
+    requestId ? el("p", { id: "fallback-copy-status", class: "small-print" }) : null,
   );
 }
 
@@ -82,6 +140,8 @@ if (root) {
       { path: "/exams/:id/attempt", handler: renderExamAttempt },
       { path: "/exams/:id/result", handler: renderExamResult },
       { path: "/statistics", handler: renderStatistics },
+      { path: "/settings", handler: renderSettings },
+      { path: "/backups", handler: renderBackups },
     ],
     pageRoot,
     renderFallback,

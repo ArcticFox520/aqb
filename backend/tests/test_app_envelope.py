@@ -117,3 +117,18 @@ def test_request_logging_includes_request_id(tmp_path):
     content = log_file.read_text(encoding="utf-8")
     assert supplied in content
     assert "logging-check" in content
+
+
+def test_logging_rotation_is_configured(tmp_path):
+    from app.core.logging import configure_logging
+
+    settings = Settings(_env_file=None, data_dir=tmp_path / "rotation-data")
+    logger = configure_logging(settings)
+    rotating = [
+        handler
+        for handler in logger.handlers
+        if isinstance(handler, logging.handlers.RotatingFileHandler)
+    ]
+    assert rotating
+    assert rotating[0].maxBytes == 5_000_000
+    assert rotating[0].backupCount == 5
