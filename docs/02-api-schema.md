@@ -716,7 +716,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/favorites` | 列表（过滤 `tag_id` 可选）、题目摘要；分页 |
+| GET | `/favorites` | 列表（过滤 `tag_id`、`question_id` 可选）、题目摘要；分页 |
 | POST | `/favorites` | `{question_id, note?}`；已收藏 409；201 |
 | PATCH | `/favorites/{id}` | `{note?}`（新增） |
 | DELETE | `/favorites/{id}` | 取消收藏 |

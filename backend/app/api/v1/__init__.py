@@ -5,6 +5,7 @@ from app.api.v1 import (
     answers,
     banks,
     documents,
+    favorites,
     generation,
     grading,
     knowledge,
@@ -28,3 +29,4 @@ api_router.include_router(practice.router)
 api_router.include_router(answers.router)
 api_router.include_router(grading.router)
 api_router.include_router(wrong.router)
+api_router.include_router(favorites.router)
