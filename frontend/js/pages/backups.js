@@ -37,6 +37,8 @@ export async function renderBackups(container, _params, route) {
   let loading = true;
   let busy = false;
   let feedback = "";
+  let loadError = "";
+  let loaded = false;
   let backups = [];
   let settings = {};
   let total = 0;
@@ -77,9 +79,14 @@ export async function renderBackups(container, _params, route) {
       backups = list.items || [];
       total = list.total || 0;
       settings = settingsData;
+      loaded = true;
+      loadError = "";
       includeUploads = Boolean(settingValue("backup.include_uploads", true));
     } catch (error) {
-      if (active) feedback = `读取备份失败：${describeError(error)}`;
+      if (active) {
+        loaded = false;
+        loadError = `读取备份失败：${describeError(error)}`;
+      }
     } finally {
       if (active) {
         loading = false;
@@ -360,6 +367,18 @@ export async function renderBackups(container, _params, route) {
     if (feedback) container.append(notice("备份提示", feedback));
     if (loading) {
       container.append(el("p", { class: "loading", text: "正在读取备份…" }));
+      return;
+    }
+    if (!loaded) {
+      container.append(notice("无法读取备份", loadError || "请稍后重试"));
+      container.append(
+        el("button", {
+          class: "button button-primary",
+          type: "button",
+          on: { click: () => load() },
+          text: "重试",
+        }),
+      );
       return;
     }
     container.append(renderSummary(), renderCreate());

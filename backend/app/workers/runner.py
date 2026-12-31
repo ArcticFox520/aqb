@@ -331,6 +331,7 @@ class TaskWorker:
             self.session_factory,
             worker_id=self.worker_id,
             lease_seconds=self.settings.worker_lease_seconds,
+            blocked=lambda: maintenance.is_maintenance(self.settings),
         )
         if task is None:
             self._write_heartbeat()

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import RequestValidationFailed
-from app.core.settings_defs import SETTING_SPECS, validate_setting
+from app.core.settings_defs import DEFAULT_SETTINGS, SETTING_SPECS, validate_setting
 from app.db.base import now_ms
 from app.models import AppSetting
 
@@ -42,6 +42,7 @@ def list_settings(session: Session) -> list[dict[str, Any]]:
                 "value": value,
                 "category": spec.category if spec else row.category,
                 "description": spec.description if spec else row.description,
+                "default": DEFAULT_SETTINGS.get(row.key),
                 "updated_at": row.updated_at,
             }
         )

@@ -39,6 +39,32 @@ function describeError(error) {
   return error ? String(error.message || error) : "未知错误";
 }
 
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to the legacy selection path on LAN HTTP.
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  area.remove();
+  return copied;
+}
+
 function renderFallback(container, error) {
   const requestId = error instanceof ApiError ? error.requestId : null;
   container.append(
@@ -69,10 +95,12 @@ function renderFallback(container, error) {
             type: "button",
             on: {
               click: async () => {
-                try {
-                  await navigator.clipboard.writeText(requestId);
-                } catch {
-                  // Copy is best-effort when the browser denies clipboard access.
+                const status = container.querySelector("#fallback-copy-status");
+                const copied = await copyText(requestId);
+                if (status) {
+                  status.textContent = copied
+                    ? "已复制请求 ID"
+                    : "复制失败，请手动选择请求 ID";
                 }
               },
             },
@@ -81,6 +109,7 @@ function renderFallback(container, error) {
         : null,
       el("a", { class: "link-action", href: "/", "data-link": "" }, ["返回总览"]),
     ]),
+    requestId ? el("p", { id: "fallback-copy-status", class: "small-print" }) : null,
   );
 }
 

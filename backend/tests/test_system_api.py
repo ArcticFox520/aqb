@@ -141,6 +141,7 @@ def test_settings_get_put(client):
     by_key = {item["key"]: item for item in items}
     assert by_key["security.upload_max_file_mb"]["value"] == 100
     assert by_key["security.upload_max_file_mb"]["category"] == "security"
+    assert by_key["security.upload_max_file_mb"]["default"] == 100
 
     response = client.put(
         "/api/v1/settings",

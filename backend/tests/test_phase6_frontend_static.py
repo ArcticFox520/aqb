@@ -24,7 +24,10 @@ def test_settings_route_and_page_use_existing_whitelist_api():
     assert "备份" in settings
     assert "review.strategy" in settings
     assert "purpose" not in settings.lower() or "/ai" in settings
-    assert 'if (type === "boolean") return { value: Boolean(raw) };' in settings
+    assert "/system/health" in settings
+    assert "默认" in settings and "已修改" in settings
+    assert "window.confirm" in settings
+    assert "重试" in settings
 
 
 def test_backups_page_uses_real_backup_restore_api_and_requires_confirmation():
@@ -47,6 +50,7 @@ def test_backups_page_uses_real_backup_restore_api_and_requires_confirmation():
     assert "pre_restore" in page
     assert "确认" in page
     assert "setInterval" in page
+    assert "重试" in page
 
 
 def test_global_fallback_offers_retry_and_request_id_copy():
@@ -54,6 +58,7 @@ def test_global_fallback_offers_retry_and_request_id_copy():
     assert "重新加载" in app
     assert "复制请求 ID" in app
     assert "navigator.clipboard" in app
+    assert "execCommand" in app
     assert "requestId" in app
 
 

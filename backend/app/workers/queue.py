@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -112,6 +112,7 @@ def claim_next_task(
     worker_id: str,
     lease_seconds: int,
     now_ms: int | None = None,
+    blocked: Callable[[], bool] | None = None,
 ) -> TaskRow | None:
     now = now_ms if now_ms is not None else current_ms()
     with session_factory() as session:
@@ -123,6 +124,8 @@ def claim_next_task(
                 .limit(1)
             )
             if candidate_id is None:
+                return None
+            if blocked is not None and blocked():
                 return None
             result = session.execute(
                 update(BackgroundTask)

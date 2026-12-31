@@ -1,12 +1,15 @@
 import hashlib
 import json
 import os
+import sqlite3
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import text
 
 from app.models import BackgroundTask
 from app.services import backup_service, maintenance
+from app.workers.queue import claim_next_task
 from app.workers.handlers import build_default_registry
 from app.workers.queue import enqueue_task
 from app.workers.runner import TaskWorker
@@ -155,6 +158,49 @@ def test_restore_rejects_future_schema_before_maintenance(
     assert after_names == before_names
 
 
+def test_restore_rejects_database_version_mismatching_manifest(
+    client, session_factory, settings
+):
+    created = _create(client, include_uploads=False)
+    backup_id = created["backup"]["id"]
+    assert _worker(session_factory, settings).run_once() is True
+    archive_path = settings.backups_dir / created["backup"]["filename"]
+    temp_db = settings.resolved_data_dir / "inspect-version.db"
+    with zipfile.ZipFile(archive_path) as archive:
+        temp_db.write_bytes(archive.read("database.sqlite3"))
+    connection = sqlite3.connect(temp_db)
+    try:
+        connection.execute(
+            "UPDATE alembic_version SET version_num='future_schema'"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    new_db_sha = hashlib.sha256(temp_db.read_bytes()).hexdigest()
+    rewrite_path = archive_path.with_suffix(".version-rewrite")
+    with zipfile.ZipFile(archive_path) as source, zipfile.ZipFile(
+        rewrite_path, "w", compression=zipfile.ZIP_DEFLATED
+    ) as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "database.sqlite3":
+                content = temp_db.read_bytes()
+            elif name == "manifest.json":
+                manifest = json.loads(content.decode("utf-8"))
+                manifest["database"]["sha256"] = new_db_sha
+                content = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
+            target.writestr(name, content)
+    os.replace(rewrite_path, archive_path)
+    temp_db.unlink(missing_ok=True)
+    with session_factory() as session:
+        record = backup_service.get_backup_or_404(session, backup_id)
+        record.sha256 = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+        session.commit()
+    response = _restore(client, backup_id)
+    assert response.status_code == 400, response.text
+    assert "Schema" in response.json()["message"] or "版本" in response.json()["message"]
+
+
 def test_maintenance_blocks_writes_and_worker_claims(client, session_factory, settings):
     maintenance.enter_maintenance(settings, "test")
     try:
@@ -165,6 +211,15 @@ def test_maintenance_blocks_writes_and_worker_claims(client, session_factory, se
         assert client.get("/api/v1/system/health").status_code == 200
         task_id = enqueue_task(
             session_factory, task_type="stats_rebuild", payload={}, max_attempts=1
+        )
+        assert (
+            claim_next_task(
+                session_factory,
+                worker_id="maintenance-check",
+                lease_seconds=60,
+                blocked=lambda: maintenance.is_maintenance(settings),
+            )
+            is None
         )
         assert _worker(session_factory, settings).run_once() is False
         with session_factory() as session:
@@ -196,3 +251,54 @@ def test_restore_failure_after_replacement_rolls_back_pre_restore(
     ]
     assert "回滚后题库" in names
     assert "回滚前题库" in names
+
+
+def test_restore_failure_after_uploads_move_rolls_back_uploads(
+    client, session_factory, settings, engine, monkeypatch
+):
+    client.post("/api/v1/banks", json={"name": "上传回滚题库"})
+    settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    (settings.uploads_dir / "documents").mkdir(parents=True, exist_ok=True)
+    (settings.uploads_dir / "documents" / "before.txt").write_text(
+        "before", encoding="utf-8"
+    )
+    created = _create(client, include_uploads=True)
+    backup_id = created["backup"]["id"]
+    assert _worker(session_factory, settings).run_once() is True
+    (settings.uploads_dir / "documents" / "after.txt").write_text(
+        "after", encoding="utf-8"
+    )
+
+    def fail_upload_install(*args, **kwargs):
+        raise OSError("forced uploads installation failure")
+
+    monkeypatch.setattr(
+        backup_service, "_install_extracted_uploads", fail_upload_install
+    )
+    engine.dispose()
+    response = _restore(client, backup_id, restore_uploads=True)
+    assert response.status_code == 503, response.text
+    assert not maintenance.is_maintenance(settings)
+    assert (settings.uploads_dir / "documents" / "before.txt").is_file()
+    assert (settings.uploads_dir / "documents" / "after.txt").is_file()
+
+
+def test_maintenance_acquire_is_exclusive_and_owner_checked(settings):
+    assert maintenance.acquire_maintenance(settings, "test-a", "owner-a")
+    assert not maintenance.acquire_maintenance(settings, "test-b", "owner-b")
+    assert maintenance.is_maintenance(settings)
+    assert not maintenance.release_maintenance(settings, "owner-b")
+    assert maintenance.is_maintenance(settings)
+    assert maintenance.release_maintenance(settings, "owner-a")
+    assert not maintenance.is_maintenance(settings)
+
+
+def test_concurrent_maintenance_acquire_allows_only_one(settings):
+    def attempt(owner):
+        return maintenance.acquire_maintenance(settings, "race", owner)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, ["owner-1", "owner-2"]))
+    assert sorted(results) == [False, True]
+    assert maintenance.is_maintenance(settings)
+    maintenance.leave_maintenance(settings)

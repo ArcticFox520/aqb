@@ -46,6 +46,20 @@ def engine(settings):
 
     eng = create_db_engine(settings)
     Base.metadata.create_all(eng)
+    from sqlalchemy import text
+
+    with eng.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS alembic_version "
+                "(version_num VARCHAR(32) NOT NULL, "
+                "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))"
+            )
+        )
+        connection.execute(text("DELETE FROM alembic_version"))
+        connection.execute(
+            text("INSERT INTO alembic_version (version_num) VALUES ('initial_schema')")
+        )
     try:
         yield eng
     finally:

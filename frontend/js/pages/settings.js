@@ -1,7 +1,7 @@
 import { apiGet, apiPut } from "../api.js";
 import { notice } from "../components/notice.js";
 import { el } from "../dom.js";
-import { describeError, formatTime } from "../document-ui.js";
+import { describeError, formatTime, statusChip } from "../document-ui.js";
 
 const CATEGORY_ORDER = [
   "app",
@@ -87,6 +87,9 @@ export async function renderSettings(container, _params, route) {
   let loading = true;
   let saving = false;
   let feedback = "";
+  let loadError = "";
+  let loaded = false;
+  let health = null;
   let items = [];
   let draft = new Map();
   let fieldErrors = new Map();
@@ -106,13 +109,22 @@ export async function renderSettings(container, _params, route) {
     loading = true;
     render();
     try {
-      const data = await apiGet("/settings");
+      const [data, healthData] = await Promise.all([
+        apiGet("/settings"),
+        apiGet("/system/health"),
+      ]);
       if (!active) return;
       items = data.items || [];
+      health = healthData;
+      loaded = true;
+      loadError = "";
       resetDraft();
       feedback = "";
     } catch (error) {
-      if (active) feedback = `读取设置失败：${describeError(error)}`;
+      if (active) {
+        loaded = false;
+        loadError = `读取设置失败：${describeError(error)}`;
+      }
     } finally {
       if (active) {
         loading = false;
@@ -243,6 +255,10 @@ export async function renderSettings(container, _params, route) {
             el("div", { class: "settings-label-row" }, [
               el("span", { class: "settings-label", text: item.description || item.key }),
               el("code", { class: "settings-key", text: item.key }),
+              statusChip(
+                sameValue(item.value, item.default) ? "默认" : "已修改",
+                sameValue(item.value, item.default) ? "background" : "warn",
+              ),
             ]),
             el("span", {
               class: "small-print",
@@ -285,6 +301,47 @@ export async function renderSettings(container, _params, route) {
     return group;
   }
 
+  function renderHealth() {
+    if (!health) {
+      return el("section", { class: "panel settings-health" }, [
+        el("p", { class: "small-print", text: "无法读取系统健康状态；设置仍可编辑。" }),
+      ]);
+    }
+    const checks = health.checks || {};
+    const rows = [
+      ["服务状态", health.status === "ok", health.status],
+      ["Worker", Boolean(checks.worker?.ok), checks.worker?.ok ? "心跳正常" : "心跳异常"],
+      ["OCR", Boolean(checks.ocr?.ok), checks.ocr?.ok ? "可用" : "不可用"],
+      [
+        "迁移",
+        Boolean(checks.migrations?.current && checks.migrations.current === checks.migrations.head),
+        `${checks.migrations?.current || "未知"} / ${checks.migrations?.head || "未知"}`,
+      ],
+      [
+        "存储",
+        Boolean(checks.storage?.uploads_writable && checks.storage?.backups_writable),
+        "上传与备份目录可写",
+      ],
+    ];
+    return el("section", { class: "panel settings-health" }, [
+      el("div", { class: "settings-section-head" }, [
+        el("h2", { text: "系统健康" }),
+        el("span", { class: "eyebrow", text: "// HEALTH" }),
+      ]),
+      el(
+        "div",
+        { class: "settings-health-row" },
+        rows.map(([label, ok, detail]) =>
+          statusChip(`${label}：${ok ? "正常" : "异常"}（${detail}）`, ok ? "ok" : "warn"),
+        ),
+      ),
+      el("p", {
+        class: "small-print",
+        text: "Worker、OCR 或迁移异常时请查看 docs/troubleshooting.md 或服务日志；修改 OCR 路径后保存并观察此面板。",
+      }),
+    ]);
+  }
+
   async function save() {
     if (saving) return;
     const { changes, errors } = collectChanges();
@@ -303,6 +360,16 @@ export async function renderSettings(container, _params, route) {
     }
     if (!Object.keys(changes).length) {
       feedback = "没有需要保存的更改。";
+      render();
+      return;
+    }
+    if (
+      Object.keys(changes).some((key) => key.startsWith("security.")) &&
+      !window.confirm(
+        "即将保存安全设置，可能影响当前设备的访问（网段、限流、扩展名等）。确认继续？",
+      )
+    ) {
+      feedback = "已取消保存安全设置。";
       render();
       return;
     }
@@ -338,6 +405,18 @@ export async function renderSettings(container, _params, route) {
       container.append(el("p", { class: "loading", text: "正在读取设置…" }));
       return;
     }
+    if (!loaded) {
+      container.append(notice("无法读取设置", loadError || "请稍后重试"));
+      container.append(
+        el("button", {
+          class: "button button-primary",
+          type: "button",
+          on: { click: () => load() },
+          text: "重试",
+        }),
+      );
+      return;
+    }
     if (!items.length) {
       container.append(
         el("p", { class: "empty-panel", text: "没有可显示的设置项。请先初始化设置。" }),
@@ -345,6 +424,7 @@ export async function renderSettings(container, _params, route) {
       return;
     }
     container.append(
+      renderHealth(),
       el("div", { class: "settings-toolbar panel" }, [
         el("div", { class: "settings-toolbar-copy" }, [
           el("span", { class: "eyebrow", text: "// WHITELIST" }),
