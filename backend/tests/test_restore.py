@@ -161,6 +161,7 @@ def test_maintenance_blocks_writes_and_worker_claims(client, session_factory, se
         blocked = client.post("/api/v1/banks", json={"name": "维护中写入"})
         assert blocked.status_code == 503
         assert blocked.json()["code"] == 50302
+        assert blocked.headers["X-Request-ID"] == blocked.json()["request_id"]
         assert client.get("/api/v1/system/health").status_code == 200
         task_id = enqueue_task(
             session_factory, task_type="stats_rebuild", payload={}, max_attempts=1

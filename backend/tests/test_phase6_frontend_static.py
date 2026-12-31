@@ -46,3 +46,11 @@ def test_backups_page_uses_real_backup_restore_api_and_requires_confirmation():
     assert "pre_restore" in page
     assert "确认" in page
     assert "setInterval" in page
+
+
+def test_global_fallback_offers_retry_and_request_id_copy():
+    app = _read("js/app.js")
+    assert "重新加载" in app
+    assert "复制请求 ID" in app
+    assert "navigator.clipboard" in app
+    assert "requestId" in app

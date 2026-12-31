@@ -40,6 +40,7 @@ function describeError(error) {
 }
 
 function renderFallback(container, error) {
+  const requestId = error instanceof ApiError ? error.requestId : null;
   container.append(
     el("header", { class: "page-heading" }, [
       el("div", { class: "eyebrow", text: "// NOT FOUND" }),
@@ -53,7 +54,33 @@ function renderFallback(container, error) {
       }),
     ]),
     error ? notice("页面加载失败", describeError(error)) : null,
-    el("a", { class: "link-action", href: "/", "data-link": "" }, ["返回总览"]),
+    el("div", { class: "button-row" }, [
+      error
+        ? el("button", {
+            class: "button button-primary",
+            type: "button",
+            on: { click: () => window.location.reload() },
+            text: "重新加载",
+          })
+        : null,
+      requestId
+        ? el("button", {
+            class: "button button-ghost",
+            type: "button",
+            on: {
+              click: async () => {
+                try {
+                  await navigator.clipboard.writeText(requestId);
+                } catch {
+                  // Copy is best-effort when the browser denies clipboard access.
+                }
+              },
+            },
+            text: "复制请求 ID",
+          })
+        : null,
+      el("a", { class: "link-action", href: "/", "data-link": "" }, ["返回总览"]),
+    ]),
   );
 }
 
