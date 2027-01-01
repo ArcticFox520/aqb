@@ -5,7 +5,7 @@ use aqb_domain::content::{normalize_optional_text, Difficulty, QuestionType};
 use aqb_domain::{
     is_empty_answer, rule_grade, select_questions, validate_draft, validate_submission,
     AiCapabilityKind, AiPurpose, AnswerMode, Job, JobLogLevel, PracticeMode, QuestionCandidate,
-    QuestionRef, SelectionError, SelectionOutcome, SelectionRequest,
+    QuestionRef, SeededRng, SelectionError, SelectionOutcome, SelectionRequest,
 };
 use base64::Engine;
 use serde::de::DeserializeOwned;
@@ -25,26 +25,31 @@ use super::clock::Clock;
 use super::dto::{
     AdjustGradingRequest, AnswerAttachmentsResult, AttachmentContent, AttachmentView,
     BatchConfirmFailure, BatchConfirmRequest, BatchConfirmResult, ConfirmRecognitionRequest,
-    CreateFavoriteRequest, CreatePracticeRequest, CreatePracticeResult, CreateReviewSessionRequest,
-    FavoriteFilter, FavoriteItem, FinishPracticeRequest, GradingActionResult, GradingDetail,
-    GradingFilter, GradingListItem, MistakeFilter, MistakeItem, PracticePreview,
-    PracticePreviewQuestion, PracticeSelectionRequest, PracticeSessionDetail,
-    PracticeSessionFilter, PracticeSessionSummary, ProcessAttachmentRequest,
-    RecognitionCapabilities, RecognitionConfirmResult, RegradeGradingResult, RejectGradingRequest,
-    ReorderAttachmentsRequest, ReviewDetail, ReviewEventFilter, ReviewEventView, ReviewFilter,
-    ReviewItem, ReviewSessionResult, ReviewSummary, SaveAnswerRequest, SubmitPracticeRequest,
-    SubmitPracticeResult, TriggerRecognitionRequest, TriggerRecognitionResult,
-    UpdateFavoriteRequest, UpdateMistakeRequest, UploadAttachmentsRequest,
+    CreateExamRequest, CreateExamResult, CreateFavoriteRequest, CreatePracticeRequest,
+    CreatePracticeResult, CreateReviewSessionRequest, ExamAttemptDetail, ExamAttemptFilter,
+    ExamAttemptSummary, ExamDetail, ExamFilter, ExamGroupInput, ExamSummary, FavoriteFilter,
+    FavoriteItem, FinishPracticeRequest, GradingActionResult, GradingDetail, GradingFilter,
+    GradingListItem, MistakeFilter, MistakeItem, PracticePreview, PracticePreviewQuestion,
+    PracticeSelectionRequest, PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary,
+    ProcessAttachmentRequest, RecognitionCapabilities, RecognitionConfirmResult,
+    RegradeGradingResult, RejectGradingRequest, ReorderAttachmentsRequest, ReviewDetail,
+    ReviewEventFilter, ReviewEventView, ReviewFilter, ReviewItem, ReviewSessionResult,
+    ReviewSummary, SaveAnswerRequest, StartExamRequest, StartExamResult, SubmitExamResult,
+    SubmitPracticeRequest, SubmitPracticeResult, SweepExpiredExamsResult,
+    TriggerRecognitionRequest, TriggerRecognitionResult, UpdateExamRequest, UpdateFavoriteRequest,
+    UpdateMistakeRequest, UploadAttachmentsRequest,
 };
 use super::error::LearningError;
 use super::images::{AnswerFileStore, AnswerImageProcessor, ImageOcr, ProcessImageSpec};
 use super::repository::{
     AddAttachmentsPlan, AiGradingProposal, AnswerSubmissionPlan, AttachmentActionContext,
-    AttachmentRecognitionOutcome, AttachmentRecord, ConfirmRecognitionPlan, CreatePracticePlan,
-    FinishPracticePlan, GradingAction, GradingActionPlan, GradingOutcome, IdempotencyRequest,
-    LearningRepository, NewAttachment, PracticeAnswerRecord, PracticeContext, RecognitionProposal,
+    AttachmentRecognitionOutcome, AttachmentRecord, ConfirmRecognitionPlan, CreateExamPlan,
+    CreatePracticePlan, ExamMissingAnswer, ExamQuestionPlan, ExamSubmitPlan, FinishPracticePlan,
+    GradingAction, GradingActionPlan, GradingOutcome, IdempotencyRequest, LearningRepository,
+    NewAttachment, PracticeAnswerRecord, PracticeContext, RecognitionProposal,
     RecognitionTriggerPlan, RegradeGradingPlan, ReviewAction, ReviewActionPlan, ReviewEventQuery,
-    SaveAnswerPlan, SubmitPracticePlan, UpdateAttachmentProcessingPlan,
+    SaveAnswerPlan, StartExamPlan, SubmitPracticePlan, UpdateAttachmentProcessingPlan,
+    UpdateExamPlan,
 };
 
 #[derive(Clone)]
@@ -1660,6 +1665,394 @@ impl LearningService {
         )))
     }
 
+    pub async fn list_exams(&self, filter: ExamFilter) -> Result<Page<ExamSummary>, LearningError> {
+        Ok(self.repo.list_exams(&filter).await?)
+    }
+
+    pub async fn get_exam(&self, exam_id: &str) -> Result<ExamDetail, LearningError> {
+        self.repo
+            .get_exam_detail(exam_id)
+            .await?
+            .ok_or_else(|| LearningError::not_found("试卷不存在"))
+    }
+
+    pub async fn create_exam(
+        &self,
+        request: CreateExamRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<CreateExamResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&request)?;
+        let scope = "exam.create".to_owned();
+        if let Some(key) = key.as_deref() {
+            if let Some(exam) = self.find_replay::<ExamDetail>(&scope, key, &hash).await? {
+                return Ok(CreateExamResult {
+                    exam,
+                    created: false,
+                });
+            }
+        }
+        let publish = request.publish.unwrap_or(false);
+        let plan = self
+            .prepare_exam_plan(
+                request,
+                publish,
+                self.clock.now_ms(),
+                key.map(|key| IdempotencyRequest {
+                    scope,
+                    key,
+                    request_hash: hash,
+                }),
+            )
+            .await?;
+        Ok(self.repo.create_exam(plan).await?)
+    }
+
+    pub async fn update_exam(
+        &self,
+        exam_id: &str,
+        request: UpdateExamRequest,
+    ) -> Result<ExamDetail, LearningError> {
+        let existing = self.get_exam(exam_id).await?;
+        let publish = request.publish.unwrap_or(existing.status == "published");
+        let plan = self
+            .prepare_exam_plan(request, publish, self.clock.now_ms(), None)
+            .await?;
+        Ok(self
+            .repo
+            .update_exam(UpdateExamPlan {
+                exam_id: exam_id.to_owned(),
+                plan,
+            })
+            .await?)
+    }
+
+    pub async fn archive_exam(&self, exam_id: &str) -> Result<ExamSummary, LearningError> {
+        Ok(self.repo.archive_exam(exam_id).await?)
+    }
+
+    pub async fn restore_exam(&self, exam_id: &str) -> Result<ExamSummary, LearningError> {
+        Ok(self.repo.restore_exam(exam_id).await?)
+    }
+
+    pub async fn publish_exam(&self, exam_id: &str) -> Result<ExamSummary, LearningError> {
+        Ok(self.repo.publish_exam(exam_id).await?)
+    }
+
+    pub async fn start_exam_attempt(
+        &self,
+        exam_id: &str,
+        request: StartExamRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<StartExamResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&request)?;
+        let scope = format!("exam.start:{exam_id}");
+        if let Some(key) = key.as_deref() {
+            if let Some(mut result) = self
+                .find_replay::<StartExamResult>(&scope, key, &hash)
+                .await?
+            {
+                result.created = false;
+                return Ok(result);
+            }
+        }
+        let seed = if request.shuffle_questions {
+            request.random_seed.or_else(|| Some(generate_seed()))
+        } else {
+            None
+        };
+        let plan = StartExamPlan {
+            exam_id: exam_id.to_owned(),
+            shuffle_questions: request.shuffle_questions,
+            random_seed: seed,
+            now: self.clock.now_ms(),
+            idempotency: key.map(|key| IdempotencyRequest {
+                scope,
+                key,
+                request_hash: hash,
+            }),
+        };
+        Ok(self.repo.start_exam_attempt(plan).await?)
+    }
+
+    pub async fn list_exam_attempts(
+        &self,
+        filter: ExamAttemptFilter,
+    ) -> Result<Page<ExamAttemptSummary>, LearningError> {
+        Ok(self.repo.list_exam_attempts(&filter).await?)
+    }
+
+    pub async fn get_exam_attempt(
+        &self,
+        attempt_id: &str,
+    ) -> Result<ExamAttemptDetail, LearningError> {
+        self.repo
+            .get_exam_attempt_detail(attempt_id)
+            .await?
+            .ok_or_else(|| LearningError::not_found("考试尝试不存在"))
+    }
+
+    pub async fn submit_exam_attempt(
+        &self,
+        attempt_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<SubmitExamResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&json!({"action": "submit"}))?;
+        let scope = format!("exam.submit:{attempt_id}");
+        if let Some(key) = key.as_deref() {
+            if let Some(result) = self
+                .find_replay::<SubmitExamResult>(&scope, key, &hash)
+                .await?
+            {
+                return Ok(result);
+            }
+        }
+        let attempt = self
+            .repo
+            .get_exam_attempt(attempt_id)
+            .await?
+            .ok_or_else(|| LearningError::not_found("考试尝试不存在"))?;
+        if attempt.status != "in_progress" {
+            return Err(LearningError::conflict("考试已提交"));
+        }
+        let context = self.load_context(&attempt.session_id).await?;
+        if context.session.session_type != "exam" {
+            return Err(LearningError::conflict("会话不是考试"));
+        }
+        let now = self.clock.now_ms();
+        if now >= attempt.deadline_at {
+            return Err(LearningError::conflict("考试已截止"));
+        }
+        let (answers, missing) = build_exam_submission_plans(self, &context, now, false).await?;
+        Ok(self
+            .repo
+            .submit_exam_attempt(ExamSubmitPlan {
+                attempt_id: attempt_id.to_owned(),
+                session_id: attempt.session_id,
+                answers,
+                missing,
+                submit_reason: "manual".to_owned(),
+                now,
+                idempotency: key.map(|key| IdempotencyRequest {
+                    scope,
+                    key,
+                    request_hash: hash,
+                }),
+            })
+            .await?)
+    }
+
+    pub async fn sweep_expired_exams(&self) -> Result<SweepExpiredExamsResult, LearningError> {
+        let enabled = self
+            .repo
+            .get_setting_json("exam.auto_submit_on_timeout")
+            .await?
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+        if !enabled {
+            return Ok(SweepExpiredExamsResult::default());
+        }
+        let now = self.clock.now_ms();
+        let expired = self.repo.list_expired_exam_attempts(now).await?;
+        let mut processed = 0;
+        let mut attempt_ids = Vec::new();
+        for attempt in expired {
+            let Ok(Some(context)) = self.repo.load_practice_context(&attempt.session_id).await
+            else {
+                continue;
+            };
+            if context.session.session_type != "exam" {
+                continue;
+            }
+            let Ok((answers, missing)) =
+                build_exam_submission_plans(self, &context, now, true).await
+            else {
+                continue;
+            };
+            let plan = ExamSubmitPlan {
+                attempt_id: attempt.id.clone(),
+                session_id: attempt.session_id.clone(),
+                answers,
+                missing,
+                submit_reason: "timeout".to_owned(),
+                now,
+                idempotency: None,
+            };
+            if self.repo.submit_exam_attempt(plan).await.is_ok() {
+                processed += 1;
+                attempt_ids.push(attempt.id);
+            }
+        }
+        Ok(SweepExpiredExamsResult {
+            processed,
+            attempt_ids,
+            elapsed_ms: self.clock.now_ms().saturating_sub(now),
+        })
+    }
+
+    async fn prepare_exam_plan(
+        &self,
+        request: CreateExamRequest,
+        publish: bool,
+        now: i64,
+        idempotency: Option<IdempotencyRequest>,
+    ) -> Result<CreateExamPlan, LearningError> {
+        let title = request.title.trim();
+        if title.is_empty() || title.chars().count() > 200 {
+            return Err(LearningError::validation("试卷标题必须为 1 到 200 个字符"));
+        }
+        let description = request
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_owned());
+        if description
+            .as_deref()
+            .is_some_and(|value| value.chars().count() > 2_000)
+        {
+            return Err(LearningError::validation("试卷描述过长"));
+        }
+        if !(1..=1440).contains(&request.duration_minutes) {
+            return Err(LearningError::validation(
+                "考试时长必须在 1 到 1440 分钟之间",
+            ));
+        }
+        let has_questions = !request.questions.is_empty();
+        let has_groups = !request.groups.is_empty();
+        if has_questions == has_groups {
+            return Err(LearningError::validation(
+                "试卷必须且只能提供手工题目或随机分组之一",
+            ));
+        }
+        let (assembly_mode, questions, assembly_config) = if has_questions {
+            let mut seen = HashSet::new();
+            let mut questions = Vec::with_capacity(request.questions.len());
+            for question in &request.questions {
+                if !seen.insert(question.question_id.clone()) {
+                    return Err(LearningError::validation("试卷题目重复"));
+                }
+                if !question.score.is_finite() || question.score <= 0.0 {
+                    return Err(LearningError::validation("题目分值必须大于 0"));
+                }
+                questions.push(ExamQuestionPlan {
+                    question_id: question.question_id.clone(),
+                    score: question.score,
+                });
+            }
+            (
+                "manual".to_owned(),
+                questions,
+                json!({"mode": "manual", "questions": request.questions}),
+            )
+        } else {
+            let candidates = self.repo.list_question_candidates().await?;
+            let mut category_ids = Vec::new();
+            for group in &request.groups {
+                for id in &group.category_ids {
+                    if !category_ids.contains(id) {
+                        category_ids.push(id.clone());
+                    }
+                }
+            }
+            let expanded_categories = self.repo.expand_category_subtree(&category_ids).await?;
+            let seed = request.random_seed.unwrap_or_else(generate_seed);
+            let mut rng = SeededRng::new(seed);
+            let mut selected = HashSet::new();
+            let mut questions = Vec::new();
+            for (index, group) in request.groups.iter().enumerate() {
+                validate_exam_group(group)?;
+                let types = parse_exam_types(&group.types)?;
+                let difficulties = parse_exam_difficulties(&group.difficulties)?;
+                let bank_filter: HashSet<&str> =
+                    group.bank_ids.iter().map(String::as_str).collect();
+                let point_filter: HashSet<&str> = group
+                    .knowledge_point_ids
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                let mut filtered = candidates
+                    .iter()
+                    .filter(|candidate| {
+                        !selected.contains(&candidate.id)
+                            && (bank_filter.is_empty()
+                                || bank_filter.contains(candidate.bank_id.as_str()))
+                            && (group.category_ids.is_empty()
+                                || candidate.category_id.as_ref().is_some_and(|category| {
+                                    expanded_categories.iter().any(|id| id == category)
+                                }))
+                            && (point_filter.is_empty()
+                                || candidate
+                                    .knowledge_point_ids
+                                    .iter()
+                                    .any(|point| point_filter.contains(point.as_str())))
+                            && (types.is_empty() || types.contains(&candidate.question_type))
+                            && (difficulties.is_empty()
+                                || difficulties.contains(&candidate.difficulty))
+                    })
+                    .collect::<Vec<_>>();
+                filtered.sort_by(|left, right| {
+                    (left.created_at, &left.id).cmp(&(right.created_at, &right.id))
+                });
+                if filtered.len() < group.count as usize {
+                    return Err(LearningError::conflict_with_data(
+                        "随机分组候选题目不足",
+                        json!({
+                            "group_index": index,
+                            "available": filtered.len(),
+                            "requested": group.count,
+                            "seed": seed,
+                        }),
+                    ));
+                }
+                for position in (1..filtered.len()).rev() {
+                    let swap = (rng.next_u64() % (position as u64 + 1)) as usize;
+                    filtered.swap(position, swap);
+                }
+                for candidate in filtered.into_iter().take(group.count as usize) {
+                    selected.insert(candidate.id.clone());
+                    questions.push(ExamQuestionPlan {
+                        question_id: candidate.id.clone(),
+                        score: group.score_each,
+                    });
+                }
+            }
+            (
+                "random".to_owned(),
+                questions,
+                json!({"mode": "random", "seed": seed, "groups": request.groups}),
+            )
+        };
+        let total: f64 = questions.iter().map(|question| question.score).sum();
+        let total = (total * 1_000_000.0).round() / 1_000_000.0;
+        if let Some(requested) = request.total_score {
+            if !requested.is_finite() || requested <= 0.0 {
+                return Err(LearningError::validation("试卷总分必须大于 0"));
+            }
+            if (requested - total).abs() > 1e-6 {
+                return Err(LearningError::validation_with_data(
+                    "试卷总分与题目分值合计不一致",
+                    json!({"expected": total, "provided": requested}),
+                ));
+            }
+        }
+        Ok(CreateExamPlan {
+            title: title.to_owned(),
+            description,
+            duration_minutes: request.duration_minutes,
+            total_score: total,
+            publish,
+            assembly_mode,
+            assembly_config,
+            bank_ids: request.bank_ids,
+            questions,
+            now,
+            idempotency,
+        })
+    }
+
     pub async fn list_mistakes(
         &self,
         filter: MistakeFilter,
@@ -2323,6 +2716,140 @@ fn answer_attachments_result(answer: PracticeAnswerRecord) -> AnswerAttachmentsR
             .map(attachment_view_from_record)
             .collect(),
     }
+}
+
+fn validate_exam_group(group: &ExamGroupInput) -> Result<(), LearningError> {
+    if !(1..=500).contains(&group.count) {
+        return Err(LearningError::validation(
+            "分组题目数量必须在 1 到 500 之间",
+        ));
+    }
+    if !group.score_each.is_finite() || group.score_each <= 0.0 {
+        return Err(LearningError::validation("分组每题分值必须大于 0"));
+    }
+    Ok(())
+}
+
+fn parse_exam_types(raw: &[String]) -> Result<Vec<QuestionType>, LearningError> {
+    let mut parsed = Vec::new();
+    for value in raw {
+        let question_type =
+            QuestionType::parse(value).ok_or_else(|| LearningError::validation("未知题型"))?;
+        if !parsed.contains(&question_type) {
+            parsed.push(question_type);
+        }
+    }
+    Ok(parsed)
+}
+
+fn parse_exam_difficulties(raw: &[String]) -> Result<Vec<Difficulty>, LearningError> {
+    let mut parsed = Vec::new();
+    for value in raw {
+        let difficulty =
+            Difficulty::parse(value).ok_or_else(|| LearningError::validation("未知难度"))?;
+        if !parsed.contains(&difficulty) {
+            parsed.push(difficulty);
+        }
+    }
+    Ok(parsed)
+}
+
+async fn build_exam_submission_plans(
+    service: &LearningService,
+    context: &PracticeContext,
+    _now: i64,
+    timeout: bool,
+) -> Result<(Vec<AnswerSubmissionPlan>, Vec<ExamMissingAnswer>), LearningError> {
+    let mut answers = Vec::new();
+    let mut missing = Vec::new();
+    let mut invalid_questions = Vec::new();
+    for (index, reference) in context.session.question_refs.iter().enumerate() {
+        let Some(answer) = latest_answer(context, &reference.question_id) else {
+            missing.push(ExamMissingAnswer {
+                question_id: reference.question_id.clone(),
+                question_version_id: reference.question_version_id.clone(),
+                question_index: index as i64,
+                max_score: reference.score,
+            });
+            continue;
+        };
+        if answer.submission_status != "draft" {
+            continue;
+        }
+        let snapshot = context
+            .snapshots
+            .get(&reference.question_version_id)
+            .ok_or_else(|| LearningError::internal("题目版本快照缺失"))?;
+        let active = context
+            .active_attachment_counts
+            .get(&answer.id)
+            .copied()
+            .unwrap_or(0);
+        if is_empty_answer(
+            answer.answer_json.as_ref(),
+            answer.answer_text.as_deref(),
+            active,
+        ) {
+            answers.push(AnswerSubmissionPlan {
+                answer_id: answer.id.clone(),
+                question_id: reference.question_id.clone(),
+                question_version_id: reference.question_version_id.clone(),
+                max_score: reference.score,
+                outcome: GradingOutcome::Rule { score: 0.0 },
+            });
+            continue;
+        }
+        let mode = AnswerMode::parse(&answer.answer_mode)
+            .ok_or_else(|| LearningError::validation("answer_mode 不合法"))?;
+        let structurally_valid = validate_submission(
+            snapshot,
+            mode,
+            answer.answer_text.as_deref(),
+            answer.answer_json.as_ref(),
+            active,
+        )
+        .is_ok();
+        let outcome = if snapshot.question_type.is_subjective() {
+            if structurally_valid {
+                service.plan_ai_grading(context, reference, answer).await
+            } else if timeout {
+                GradingOutcome::Rule { score: 0.0 }
+            } else {
+                invalid_questions.push(reference.question_id.clone());
+                continue;
+            }
+        } else if !structurally_valid {
+            if timeout {
+                GradingOutcome::Rule { score: 0.0 }
+            } else {
+                invalid_questions.push(reference.question_id.clone());
+                continue;
+            }
+        } else {
+            match rule_grade(snapshot, answer.answer_json.as_ref(), reference.score) {
+                Ok(score) => GradingOutcome::Rule { score },
+                Err(error) => GradingOutcome::Failed {
+                    method: "rule".to_owned(),
+                    code: Some(error.code.to_owned()),
+                    message: error.message,
+                },
+            }
+        };
+        answers.push(AnswerSubmissionPlan {
+            answer_id: answer.id.clone(),
+            question_id: reference.question_id.clone(),
+            question_version_id: reference.question_version_id.clone(),
+            max_score: reference.score,
+            outcome,
+        });
+    }
+    if !invalid_questions.is_empty() {
+        return Err(LearningError::validation_with_data(
+            "考试作答校验未通过",
+            json!({"question_ids": invalid_questions}),
+        ));
+    }
+    Ok((answers, missing))
 }
 
 fn normalize_grading_reason(raw: &str, label: &str) -> Result<String, LearningError> {

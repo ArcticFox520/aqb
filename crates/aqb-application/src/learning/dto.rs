@@ -752,3 +752,193 @@ pub struct ReviewSessionResult {
     pub session: PracticeSessionDetail,
     pub created: bool,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamQuestionInput {
+    pub question_id: String,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ExamGroupInput {
+    pub count: i64,
+    pub score_each: f64,
+    #[serde(default)]
+    pub bank_ids: Vec<String>,
+    #[serde(default)]
+    pub category_ids: Vec<String>,
+    #[serde(default)]
+    pub knowledge_point_ids: Vec<String>,
+    #[serde(default)]
+    pub types: Vec<String>,
+    #[serde(default)]
+    pub difficulties: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CreateExamRequest {
+    pub title: String,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub duration_minutes: i64,
+    pub total_score: Option<f64>,
+    pub publish: Option<bool>,
+    #[serde(default)]
+    pub questions: Vec<ExamQuestionInput>,
+    #[serde(default)]
+    pub groups: Vec<ExamGroupInput>,
+    #[serde(default)]
+    pub bank_ids: Vec<String>,
+    pub random_seed: Option<u64>,
+}
+
+pub type UpdateExamRequest = CreateExamRequest;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamQuestionView {
+    pub order_no: i64,
+    pub question_id: String,
+    pub question_version_id: String,
+    pub score: f64,
+    pub stem: String,
+    pub question_type: String,
+    pub difficulty: String,
+    pub options: Vec<QuestionOption>,
+    pub knowledge_points: Vec<aqb_domain::content::QuestionKnowledgePoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamSummary {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub assembly_mode: String,
+    pub duration_minutes: i64,
+    pub total_score: f64,
+    pub question_count: i64,
+    pub bank_ids: Vec<String>,
+    pub has_attempts: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamAttemptSummary {
+    pub id: String,
+    pub exam_id: String,
+    pub session_id: String,
+    pub status: String,
+    pub submit_reason: Option<String>,
+    pub started_at: i64,
+    pub deadline_at: i64,
+    pub submitted_at: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub max_score: f64,
+    pub raw_score: Option<f64>,
+    pub confirmed_score: Option<f64>,
+    pub confirmed_at: Option<i64>,
+    pub pending_count: i64,
+    pub failed_count: i64,
+    pub rejected_count: i64,
+    pub confirmed_count: i64,
+    pub question_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamDetail {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub assembly_mode: String,
+    pub duration_minutes: i64,
+    pub total_score: f64,
+    pub question_count: i64,
+    pub bank_ids: Vec<String>,
+    pub assembly_config: Option<Value>,
+    pub questions: Vec<ExamQuestionView>,
+    pub attempts: Vec<ExamAttemptSummary>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateExamResult {
+    pub exam: ExamDetail,
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamFilter {
+    pub status: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for ExamFilter {
+    fn default() -> Self {
+        Self {
+            status: None,
+            page: 1,
+            page_size: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StartExamRequest {
+    #[serde(default)]
+    pub shuffle_questions: bool,
+    pub random_seed: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartExamResult {
+    pub attempt: ExamAttemptSummary,
+    pub session: PracticeSessionDetail,
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamAttemptDetail {
+    pub attempt: ExamAttemptSummary,
+    pub session: PracticeSessionDetail,
+    pub revealed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExamAttemptFilter {
+    pub exam_id: Option<String>,
+    pub status: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for ExamAttemptFilter {
+    fn default() -> Self {
+        Self {
+            exam_id: None,
+            status: None,
+            page: 1,
+            page_size: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubmitExamResult {
+    pub attempt: ExamAttemptSummary,
+    pub session: PracticeSessionDetail,
+    pub submitted: Vec<SubmittedAnswerView>,
+    pub summary: PracticeSummary,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SweepExpiredExamsResult {
+    pub processed: i64,
+    pub attempt_ids: Vec<String>,
+    pub elapsed_ms: i64,
+}

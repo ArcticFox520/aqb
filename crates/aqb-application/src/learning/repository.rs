@@ -10,11 +10,12 @@ use crate::jobs::JobFence;
 use crate::repositories::RepositoryError;
 
 use super::dto::{
-    CompressOptions, CropRect, FavoriteFilter, FavoriteItem, GradingActionResult, GradingDetail,
-    GradingFilter, GradingListItem, MistakeFilter, MistakeItem, PracticeSessionDetail,
-    PracticeSessionFilter, PracticeSessionSummary, RecognitionConfirmResult, RegradeGradingResult,
-    ReviewEventView, ReviewFilter, ReviewItem, ReviewSummary, SubmitPracticeResult,
-    TriggerRecognitionResult,
+    CompressOptions, CreateExamResult, CropRect, ExamAttemptDetail, ExamAttemptFilter,
+    ExamAttemptSummary, ExamDetail, ExamFilter, ExamSummary, FavoriteFilter, FavoriteItem,
+    GradingActionResult, GradingDetail, GradingFilter, GradingListItem, MistakeFilter, MistakeItem,
+    PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary, RecognitionConfirmResult,
+    RegradeGradingResult, ReviewEventView, ReviewFilter, ReviewItem, ReviewSummary,
+    StartExamResult, SubmitExamResult, SubmitPracticeResult, TriggerRecognitionResult,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,6 +301,61 @@ pub struct ReviewEventQuery {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ExamQuestionPlan {
+    pub question_id: String,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreateExamPlan {
+    pub title: String,
+    pub description: Option<String>,
+    pub duration_minutes: i64,
+    pub total_score: f64,
+    pub publish: bool,
+    pub assembly_mode: String,
+    pub assembly_config: Value,
+    pub bank_ids: Vec<String>,
+    pub questions: Vec<ExamQuestionPlan>,
+    pub now: i64,
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdateExamPlan {
+    pub exam_id: String,
+    pub plan: CreateExamPlan,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartExamPlan {
+    pub exam_id: String,
+    pub shuffle_questions: bool,
+    pub random_seed: Option<u64>,
+    pub now: i64,
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExamMissingAnswer {
+    pub question_id: String,
+    pub question_version_id: String,
+    pub question_index: i64,
+    pub max_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExamSubmitPlan {
+    pub attempt_id: String,
+    pub session_id: String,
+    pub answers: Vec<AnswerSubmissionPlan>,
+    pub missing: Vec<ExamMissingAnswer>,
+    pub submit_reason: String,
+    pub now: i64,
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct GradingActionPlan {
     pub grading_id: String,
     pub action: GradingAction,
@@ -500,4 +556,35 @@ pub trait LearningRepository: Send + Sync {
         exclude_paused: bool,
         limit: i64,
     ) -> Result<Vec<String>, RepositoryError>;
+    async fn list_exams(&self, filter: &ExamFilter) -> Result<Page<ExamSummary>, RepositoryError>;
+    async fn get_exam_detail(&self, exam_id: &str) -> Result<Option<ExamDetail>, RepositoryError>;
+    async fn create_exam(&self, plan: CreateExamPlan) -> Result<CreateExamResult, RepositoryError>;
+    async fn update_exam(&self, plan: UpdateExamPlan) -> Result<ExamDetail, RepositoryError>;
+    async fn archive_exam(&self, exam_id: &str) -> Result<ExamSummary, RepositoryError>;
+    async fn restore_exam(&self, exam_id: &str) -> Result<ExamSummary, RepositoryError>;
+    async fn publish_exam(&self, exam_id: &str) -> Result<ExamSummary, RepositoryError>;
+    async fn start_exam_attempt(
+        &self,
+        plan: StartExamPlan,
+    ) -> Result<StartExamResult, RepositoryError>;
+    async fn get_exam_attempt(
+        &self,
+        attempt_id: &str,
+    ) -> Result<Option<ExamAttemptSummary>, RepositoryError>;
+    async fn list_exam_attempts(
+        &self,
+        filter: &ExamAttemptFilter,
+    ) -> Result<Page<ExamAttemptSummary>, RepositoryError>;
+    async fn get_exam_attempt_detail(
+        &self,
+        attempt_id: &str,
+    ) -> Result<Option<ExamAttemptDetail>, RepositoryError>;
+    async fn submit_exam_attempt(
+        &self,
+        plan: ExamSubmitPlan,
+    ) -> Result<SubmitExamResult, RepositoryError>;
+    async fn list_expired_exam_attempts(
+        &self,
+        now: i64,
+    ) -> Result<Vec<ExamAttemptSummary>, RepositoryError>;
 }

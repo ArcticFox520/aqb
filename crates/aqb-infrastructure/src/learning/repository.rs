@@ -4,7 +4,9 @@ use aqb_application::content::Page;
 use aqb_application::learning::{
     AddAttachmentsPlan, AiGradingProposal, AnswerGradingContext, AnswerSubmissionPlan,
     AttachmentActionContext, AttachmentRecord, AttachmentView, CompressOptions,
-    ConfirmRecognitionPlan, CreatePracticeOutcome, CreatePracticePlan, CropRect, FavoriteFilter,
+    ConfirmRecognitionPlan, CreateExamPlan, CreateExamResult, CreatePracticeOutcome,
+    CreatePracticePlan, CropRect, ExamAttemptDetail, ExamAttemptFilter, ExamAttemptSummary,
+    ExamDetail, ExamFilter, ExamMissingAnswer, ExamQuestionPlan, ExamSummary, FavoriteFilter,
     FavoriteItem, FinishPracticePlan, GradingAction, GradingActionPlan, GradingActionResult,
     GradingAdjustmentView, GradingAttachmentView, GradingDetail, GradingFilter, GradingListItem,
     GradingOutcome, IdempotencyRecord, LearningRepository, MistakeFilter, MistakeItem,
@@ -13,14 +15,15 @@ use aqb_application::learning::{
     QuestionReveal, RecognitionConfirmResult, RecognitionProposal, RecognitionTriggerPlan,
     RegradeGradingPlan, RegradeGradingResult, ReviewAction, ReviewActionPlan, ReviewEventQuery,
     ReviewEventView, ReviewFilter, ReviewItem, ReviewSummary, SaveAnswerPlan, Sm2Policy,
-    SubmitPracticeOutcome, SubmitPracticePlan, SubmitPracticeResult, SubmittedAnswerView,
-    TriggerRecognitionResult, UpdateAttachmentProcessingPlan,
+    StartExamPlan, StartExamResult, SubmitExamResult, SubmitPracticeOutcome, SubmitPracticePlan,
+    SubmitPracticeResult, SubmittedAnswerView, TriggerRecognitionResult,
+    UpdateAttachmentProcessingPlan, UpdateExamPlan,
 };
 use aqb_application::repositories::RepositoryError;
 use aqb_domain::content::QuestionVersionSnapshot;
 use aqb_domain::{
     quality_for_ratio, recompute_review, AnswerMode, Difficulty, QuestionCandidate, QuestionRef,
-    QuestionType, ReviewInput,
+    QuestionType, ReviewInput, SeededRng,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -327,6 +330,64 @@ struct ReviewScheduleStateRow {
     status: String,
     manual_mastered: i64,
     manual_mastered_at: Option<i64>,
+}
+
+#[derive(FromRow)]
+struct ExamRow {
+    id: String,
+    title: String,
+    description: Option<String>,
+    status: String,
+    assembly_mode: String,
+    assembly_config_json: Option<String>,
+    duration_minutes: i64,
+    total_score: f64,
+    question_count: i64,
+    bank_ids_json: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+    has_attempts: i64,
+}
+
+#[derive(FromRow)]
+struct ExamQuestionRow {
+    order_no: i64,
+    question_id: String,
+    question_version_id: String,
+    score: f64,
+    snapshot_json: String,
+}
+
+#[derive(FromRow)]
+struct ExamRefRow {
+    question_id: String,
+    question_version_id: String,
+    version_no: i64,
+    score: f64,
+}
+
+#[derive(FromRow)]
+struct ExamAttemptRow {
+    id: String,
+    exam_id: String,
+    session_id: String,
+    status: String,
+    submit_reason: Option<String>,
+    started_at: i64,
+    deadline_at: i64,
+    submitted_at: Option<i64>,
+    duration_ms: Option<i64>,
+    max_score: f64,
+    raw_score: Option<f64>,
+    confirmed_score: Option<f64>,
+    confirmed_at: Option<i64>,
+    pending_count: i64,
+    failed_count: i64,
+    rejected_count: i64,
+    confirmed_count: i64,
+    question_count: i64,
+    created_at: i64,
+    updated_at: i64,
 }
 
 #[derive(FromRow)]
@@ -781,7 +842,20 @@ async fn detail_conn(
         } else {
             None
         };
-        let reveal = if row.session_type != "exam"
+        let exam_attempt_status: Option<String> = if row.session_type == "exam" {
+            let status: Option<(String,)> =
+                sqlx::query_as("SELECT status FROM exam_attempts WHERE session_id = ?")
+                    .bind(&row.id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(database_error)?;
+            status.map(|(status,)| status)
+        } else {
+            None
+        };
+        let reveal_allowed =
+            row.session_type != "exam" || exam_attempt_status.as_deref() == Some("confirmed");
+        let reveal = if reveal_allowed
             && answer.is_some_and(|answer| answer.submission_status == "submitted")
         {
             Some(QuestionReveal {
@@ -2589,6 +2663,7 @@ impl LearningRepository for SqliteLearningRepository {
                 .await?;
             }
         }
+        reconcile_exam_attempt(&mut *tx, &session_id, plan.now).await?;
         refresh_finished_session_summary(&mut tx, &session_id, plan.now).await?;
         let result = GradingActionResult {
             grading_id: record.id.clone(),
@@ -3923,6 +3998,1175 @@ impl LearningRepository for SqliteLearningRepository {
         }
         Ok(selected)
     }
+
+    async fn list_exams(&self, filter: &ExamFilter) -> Result<Page<ExamSummary>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, ExamRow>(
+            "SELECT e.id, e.title, e.description, e.status, e.assembly_mode, \
+                    e.assembly_config_json, e.duration_minutes, e.total_score, e.question_count, \
+                    e.bank_ids_json, e.created_at, e.updated_at, \
+                    EXISTS(SELECT 1 FROM exam_attempts a WHERE a.exam_id = e.id) AS has_attempts \
+             FROM exams e \
+             WHERE e.deleted_at IS NULL \
+               AND ((?1 IS NULL AND e.status <> 'archived') OR (?1 IS NOT NULL AND e.status = ?1)) \
+             ORDER BY e.created_at DESC, e.id DESC",
+        )
+        .bind(filter.status.as_deref())
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let items = rows
+            .into_iter()
+            .map(exam_summary_from_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(paginate(items, filter.page, filter.page_size))
+    }
+
+    async fn get_exam_detail(&self, exam_id: &str) -> Result<Option<ExamDetail>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        exam_detail_conn(&mut conn, exam_id).await
+    }
+
+    async fn create_exam(&self, plan: CreateExamPlan) -> Result<CreateExamResult, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        if let Some(idempotency) = &plan.idempotency {
+            if let Some(existing) =
+                load_idempotency(&mut *tx, &idempotency.scope, &idempotency.key).await?
+            {
+                if existing.request_hash != idempotency.request_hash {
+                    return Err(RepositoryError::Conflict("幂等键已用于不同请求".to_owned()));
+                }
+                let exam: ExamDetail = serde_json::from_str(&existing.response_json)
+                    .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+                tx.commit().await.map_err(database_error)?;
+                return Ok(CreateExamResult {
+                    exam,
+                    created: false,
+                });
+            }
+        }
+        let exam_id = Uuid::new_v4().to_string();
+        insert_exam(&mut tx, &exam_id, &plan).await?;
+        let exam = exam_detail_conn(&mut *tx, &exam_id)
+            .await?
+            .ok_or_else(|| RepositoryError::InvalidData("试卷无法读取".to_owned()))?;
+        if let Some(idempotency) = &plan.idempotency {
+            let response_json = serde_json::to_string(&exam)
+                .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+            insert_idempotency(
+                &mut tx,
+                &idempotency.scope,
+                &idempotency.key,
+                &idempotency.request_hash,
+                &response_json,
+                plan.now,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(CreateExamResult {
+            exam,
+            created: true,
+        })
+    }
+
+    async fn update_exam(&self, plan: UpdateExamPlan) -> Result<ExamDetail, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let exists: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM exams WHERE id = ? AND deleted_at IS NULL")
+                .bind(&plan.exam_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if exists.is_none() {
+            return Err(RepositoryError::NotFound("试卷不存在".to_owned()));
+        }
+        let attempts: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ?")
+                .bind(&plan.exam_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if attempts > 0 {
+            return Err(RepositoryError::Conflict(
+                "已有尝试的试卷不能编辑".to_owned(),
+            ));
+        }
+        let (refs, bank_ids, total) =
+            resolve_exam_questions(&mut *tx, &plan.plan.questions).await?;
+        validate_exam_total(plan.plan.total_score, total)?;
+        let bank_ids = resolve_exam_banks(&mut *tx, &plan.plan.bank_ids, bank_ids).await?;
+        let status = if plan.plan.publish {
+            "published"
+        } else {
+            "draft"
+        };
+        let bank_ids_json = serde_json::to_string(&bank_ids)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let assembly_config_json = serde_json::to_string(&plan.plan.assembly_config)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query(
+            "UPDATE exams SET title = ?, description = ?, bank_ids_json = ?, status = ?, \
+                    assembly_mode = ?, assembly_config_json = ?, total_score = ?, \
+                    duration_minutes = ?, question_count = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&plan.plan.title)
+        .bind(&plan.plan.description)
+        .bind(bank_ids_json)
+        .bind(status)
+        .bind(&plan.plan.assembly_mode)
+        .bind(assembly_config_json)
+        .bind(total)
+        .bind(plan.plan.duration_minutes)
+        .bind(refs.len() as i64)
+        .bind(plan.plan.now)
+        .bind(&plan.exam_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query("DELETE FROM exam_questions WHERE exam_id = ?")
+            .bind(&plan.exam_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        insert_exam_questions(&mut *tx, &plan.exam_id, &refs, plan.plan.now).await?;
+        let exam = exam_detail_conn(&mut *tx, &plan.exam_id)
+            .await?
+            .ok_or_else(|| RepositoryError::InvalidData("试卷无法读取".to_owned()))?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(exam)
+    }
+
+    async fn archive_exam(&self, exam_id: &str) -> Result<ExamSummary, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let current = exam_summary_conn(&mut *tx, exam_id).await?;
+        if current.status != "archived" {
+            sqlx::query("UPDATE exams SET status = 'archived', updated_at = ? WHERE id = ?")
+                .bind(aqb_common::now_ms())
+                .bind(exam_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        }
+        let summary = exam_summary_conn(&mut *tx, exam_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(summary)
+    }
+
+    async fn restore_exam(&self, exam_id: &str) -> Result<ExamSummary, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let current = exam_summary_conn(&mut *tx, exam_id).await?;
+        if current.status != "archived" {
+            return Err(RepositoryError::Conflict("只有归档试卷可以恢复".to_owned()));
+        }
+        if current.has_attempts {
+            return Err(RepositoryError::Conflict(
+                "已有尝试的试卷不能恢复".to_owned(),
+            ));
+        }
+        sqlx::query("UPDATE exams SET status = 'draft', updated_at = ? WHERE id = ?")
+            .bind(aqb_common::now_ms())
+            .bind(exam_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        let summary = exam_summary_conn(&mut *tx, exam_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(summary)
+    }
+
+    async fn publish_exam(&self, exam_id: &str) -> Result<ExamSummary, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let current = exam_summary_conn(&mut *tx, exam_id).await?;
+        if current.status == "archived" {
+            return Err(RepositoryError::Conflict("归档试卷不能发布".to_owned()));
+        }
+        if current.status != "published" {
+            sqlx::query("UPDATE exams SET status = 'published', updated_at = ? WHERE id = ?")
+                .bind(aqb_common::now_ms())
+                .bind(exam_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        }
+        let summary = exam_summary_conn(&mut *tx, exam_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(summary)
+    }
+
+    async fn start_exam_attempt(
+        &self,
+        plan: StartExamPlan,
+    ) -> Result<StartExamResult, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        if let Some(idempotency) = &plan.idempotency {
+            if let Some(existing) =
+                load_idempotency(&mut *tx, &idempotency.scope, &idempotency.key).await?
+            {
+                if existing.request_hash != idempotency.request_hash {
+                    return Err(RepositoryError::Conflict("幂等键已用于不同请求".to_owned()));
+                }
+                let mut result: StartExamResult = serde_json::from_str(&existing.response_json)
+                    .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+                result.created = false;
+                tx.commit().await.map_err(database_error)?;
+                return Ok(result);
+            }
+        }
+        let exam: Option<(String, String, i64, f64, Option<i64>)> = sqlx::query_as(
+            "SELECT title, status, duration_minutes, total_score, deleted_at \
+             FROM exams WHERE id = ?",
+        )
+        .bind(&plan.exam_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some((title, status, duration_minutes, total_score, deleted_at)) = exam else {
+            return Err(RepositoryError::NotFound("试卷不存在".to_owned()));
+        };
+        if deleted_at.is_some() || status != "published" {
+            return Err(RepositoryError::Conflict("试卷当前不可开始".to_owned()));
+        }
+        let refs = sqlx::query_as::<_, ExamRefRow>(
+            "SELECT eq.question_id, eq.question_version_id, v.version_no, eq.score \
+             FROM exam_questions eq \
+             JOIN question_versions v ON v.id = eq.question_version_id \
+             WHERE eq.exam_id = ? ORDER BY eq.order_no ASC",
+        )
+        .bind(&plan.exam_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if refs.is_empty() {
+            return Err(RepositoryError::InvalidData("试卷没有题目".to_owned()));
+        }
+        let mut refs = refs;
+        let mut seed = None;
+        if plan.shuffle_questions {
+            let value = plan
+                .random_seed
+                .unwrap_or((plan.now as u64).wrapping_mul(6364136223846793005));
+            seed = Some(value);
+            let mut rng = SeededRng::new(value);
+            for index in (1..refs.len()).rev() {
+                let swap = (rng.next_u64() % (index as u64 + 1)) as usize;
+                refs.swap(index, swap);
+            }
+        }
+        let question_refs: Vec<QuestionRef> = refs
+            .iter()
+            .map(|row| QuestionRef {
+                question_id: row.question_id.clone(),
+                question_version_id: row.question_version_id.clone(),
+                version_no: row.version_no,
+                score: row.score,
+            })
+            .collect();
+        let refs_json = serde_json::to_string(&question_refs)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let config_json = serde_json::to_string(&serde_json::json!({
+            "exam_id": plan.exam_id,
+            "shuffle_questions": plan.shuffle_questions,
+            "random_seed": seed,
+        }))
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let session_id = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO practice_sessions \
+             (id, session_type, mode, title, bank_id, exam_id, status, config_json, \
+              question_refs_json, question_count, current_index, started_at, last_activity_at, \
+              paused_at, finished_at, active_duration_ms, active_since, summary_json, \
+              created_at, updated_at) \
+             VALUES (?, 'exam', ?, ?, NULL, ?, 'in_progress', ?, ?, ?, 0, ?, ?, NULL, NULL, 0, ?, \
+                     NULL, ?, ?)",
+        )
+        .bind(&session_id)
+        .bind("paper")
+        .bind(title)
+        .bind(&plan.exam_id)
+        .bind(config_json)
+        .bind(refs_json)
+        .bind(question_refs.len() as i64)
+        .bind(plan.now)
+        .bind(plan.now)
+        .bind(plan.now)
+        .bind(plan.now)
+        .bind(plan.now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let attempt_id = Uuid::new_v4().to_string();
+        let deadline_at = plan
+            .now
+            .saturating_add(duration_minutes.saturating_mul(60_000));
+        sqlx::query(
+            "INSERT INTO exam_attempts \
+             (id, exam_id, session_id, status, started_at, deadline_at, max_score, created_at, \
+              updated_at) \
+             VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?)",
+        )
+        .bind(&attempt_id)
+        .bind(&plan.exam_id)
+        .bind(&session_id)
+        .bind(plan.now)
+        .bind(deadline_at)
+        .bind(total_score)
+        .bind(plan.now)
+        .bind(plan.now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let session = detail_conn(&mut *tx, &session_id)
+            .await?
+            .ok_or_else(|| RepositoryError::InvalidData("考试会话无法读取".to_owned()))?;
+        let attempt = attempt_summary_conn(&mut *tx, &attempt_id).await?;
+        let result = StartExamResult {
+            attempt,
+            session,
+            created: true,
+        };
+        if let Some(idempotency) = &plan.idempotency {
+            let response_json = serde_json::to_string(&result)
+                .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+            insert_idempotency(
+                &mut tx,
+                &idempotency.scope,
+                &idempotency.key,
+                &idempotency.request_hash,
+                &response_json,
+                plan.now,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(result)
+    }
+
+    async fn get_exam_attempt(
+        &self,
+        attempt_id: &str,
+    ) -> Result<Option<ExamAttemptSummary>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let row = sqlx::query_as::<_, ExamAttemptRow>(sqlx::AssertSqlSafe(attempt_summary_query()))
+            .bind(attempt_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+        Ok(row.map(attempt_summary_from_row))
+    }
+
+    async fn list_exam_attempts(
+        &self,
+        filter: &ExamAttemptFilter,
+    ) -> Result<Page<ExamAttemptSummary>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, ExamAttemptRow>(sqlx::AssertSqlSafe(format!(
+            "{} WHERE (?1 IS NULL OR a.exam_id = ?1) AND (?2 IS NULL OR a.status = ?2) \
+             ORDER BY a.started_at DESC, a.id DESC",
+            attempt_summary_select()
+        )))
+        .bind(filter.exam_id.as_deref())
+        .bind(filter.status.as_deref())
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let items = rows.into_iter().map(attempt_summary_from_row).collect();
+        Ok(paginate(items, filter.page, filter.page_size))
+    }
+
+    async fn get_exam_attempt_detail(
+        &self,
+        attempt_id: &str,
+    ) -> Result<Option<ExamAttemptDetail>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let row = sqlx::query_as::<_, ExamAttemptRow>(sqlx::AssertSqlSafe(attempt_summary_query()))
+            .bind(attempt_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let attempt = attempt_summary_from_row(row);
+        let session = detail_conn(&mut conn, &attempt.session_id)
+            .await?
+            .ok_or_else(|| RepositoryError::InvalidData("考试会话缺失".to_owned()))?;
+        let revealed = attempt.status == "confirmed";
+        Ok(Some(ExamAttemptDetail {
+            attempt,
+            session,
+            revealed,
+        }))
+    }
+
+    async fn submit_exam_attempt(
+        &self,
+        plan: aqb_application::learning::ExamSubmitPlan,
+    ) -> Result<SubmitExamResult, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        if let Some(idempotency) = &plan.idempotency {
+            if let Some(existing) =
+                load_idempotency(&mut *tx, &idempotency.scope, &idempotency.key).await?
+            {
+                if existing.request_hash != idempotency.request_hash {
+                    return Err(RepositoryError::Conflict("幂等键已用于不同请求".to_owned()));
+                }
+                let result: SubmitExamResult = serde_json::from_str(&existing.response_json)
+                    .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+                tx.commit().await.map_err(database_error)?;
+                return Ok(result);
+            }
+        }
+        let attempt: Option<(String, i64, String)> = sqlx::query_as(
+            "SELECT status, deadline_at, session_id FROM exam_attempts WHERE id = ?",
+        )
+        .bind(&plan.attempt_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some((status, deadline_at, session_id)) = attempt else {
+            return Err(RepositoryError::NotFound("考试尝试不存在".to_owned()));
+        };
+        if session_id != plan.session_id {
+            return Err(RepositoryError::InvalidData(
+                "考试尝试与会话不匹配".to_owned(),
+            ));
+        }
+        if status != "in_progress" {
+            return Err(RepositoryError::Conflict("考试已提交".to_owned()));
+        }
+        if plan.submit_reason == "timeout" {
+            if plan.now < deadline_at {
+                return Err(RepositoryError::Conflict("考试尚未截止".to_owned()));
+            }
+        } else if plan.now >= deadline_at {
+            return Err(RepositoryError::Conflict("考试已截止".to_owned()));
+        }
+        let context = context_conn(&mut *tx, &plan.session_id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("考试会话不存在".to_owned()))?;
+        if context.session.session_type != "exam" {
+            return Err(RepositoryError::InvalidData("会话不是考试".to_owned()));
+        }
+        let mut submitted =
+            apply_submissions(&mut *tx, &plan.session_id, "exam", &plan.answers, plan.now).await?;
+        let eligible = review_eligible(&mut *tx, "exam").await?;
+        for missing in &plan.missing {
+            submitted.push(
+                submit_missing_exam_answer(
+                    &mut *tx,
+                    &plan.session_id,
+                    &plan.attempt_id,
+                    missing,
+                    plan.now,
+                    eligible,
+                )
+                .await?,
+            );
+        }
+        let active = context
+            .session
+            .active_since
+            .map(|since| (plan.now - since).max(0))
+            .unwrap_or(0);
+        sqlx::query(
+            "UPDATE practice_sessions SET status = 'finished', finished_at = ?, paused_at = NULL, \
+             active_since = NULL, active_duration_ms = active_duration_ms + ?, \
+             last_activity_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(plan.now)
+        .bind(active)
+        .bind(plan.now)
+        .bind(plan.now)
+        .bind(&plan.session_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE exam_attempts SET status = 'submitted', submit_reason = ?, submitted_at = ?, \
+             duration_ms = ?, updated_at = ? WHERE id = ? AND status = 'in_progress'",
+        )
+        .bind(&plan.submit_reason)
+        .bind(plan.now)
+        .bind((plan.now - context.session.started_at).max(0))
+        .bind(plan.now)
+        .bind(&plan.attempt_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        reconcile_exam_attempt(&mut *tx, &plan.session_id, plan.now).await?;
+        let summary =
+            practice_summary(&mut *tx, &plan.session_id, context.session.question_count).await?;
+        let summary_json = serde_json::to_string(&summary)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query("UPDATE practice_sessions SET summary_json = ? WHERE id = ?")
+            .bind(summary_json)
+            .bind(&plan.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        let attempt = attempt_summary_conn(&mut *tx, &plan.attempt_id).await?;
+        let session = detail_conn(&mut *tx, &plan.session_id)
+            .await?
+            .ok_or_else(|| RepositoryError::InvalidData("考试会话无法读取".to_owned()))?;
+        let result = SubmitExamResult {
+            attempt,
+            session,
+            submitted,
+            summary,
+        };
+        if let Some(idempotency) = &plan.idempotency {
+            let response_json = serde_json::to_string(&result)
+                .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+            insert_idempotency(
+                &mut tx,
+                &idempotency.scope,
+                &idempotency.key,
+                &idempotency.request_hash,
+                &response_json,
+                plan.now,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(result)
+    }
+
+    async fn list_expired_exam_attempts(
+        &self,
+        now: i64,
+    ) -> Result<Vec<ExamAttemptSummary>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, ExamAttemptRow>(sqlx::AssertSqlSafe(format!(
+            "{} WHERE a.status = 'in_progress' AND a.deadline_at <= ?1 \
+             ORDER BY a.deadline_at ASC, a.id ASC",
+            attempt_summary_select()
+        )))
+        .bind(now)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        Ok(rows.into_iter().map(attempt_summary_from_row).collect())
+    }
+}
+
+fn exam_summary_from_row(row: ExamRow) -> Result<ExamSummary, RepositoryError> {
+    let bank_ids: Vec<String> = row
+        .bank_ids_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?
+        .unwrap_or_default();
+    Ok(ExamSummary {
+        id: row.id,
+        title: row.title,
+        description: row.description,
+        status: row.status,
+        assembly_mode: row.assembly_mode,
+        duration_minutes: row.duration_minutes,
+        total_score: row.total_score,
+        question_count: row.question_count,
+        bank_ids,
+        has_attempts: row.has_attempts != 0,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    })
+}
+
+fn exam_row_query() -> &'static str {
+    "SELECT e.id, e.title, e.description, e.status, e.assembly_mode, \
+            e.assembly_config_json, e.duration_minutes, e.total_score, e.question_count, \
+            e.bank_ids_json, e.created_at, e.updated_at, \
+            EXISTS(SELECT 1 FROM exam_attempts a WHERE a.exam_id = e.id) AS has_attempts \
+     FROM exams e WHERE e.deleted_at IS NULL AND e.id = ?1"
+}
+
+async fn exam_summary_conn(
+    conn: &mut SqliteConnection,
+    exam_id: &str,
+) -> Result<ExamSummary, RepositoryError> {
+    let row = sqlx::query_as::<_, ExamRow>(exam_row_query())
+        .bind(exam_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| RepositoryError::NotFound("试卷不存在".to_owned()))?;
+    exam_summary_from_row(row)
+}
+
+async fn exam_detail_conn(
+    conn: &mut SqliteConnection,
+    exam_id: &str,
+) -> Result<Option<ExamDetail>, RepositoryError> {
+    let row = sqlx::query_as::<_, ExamRow>(exam_row_query())
+        .bind(exam_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let question_rows = sqlx::query_as::<_, ExamQuestionRow>(
+        "SELECT eq.order_no, eq.question_id, eq.question_version_id, eq.score, \
+                v.snapshot_json \
+         FROM exam_questions eq JOIN question_versions v ON v.id = eq.question_version_id \
+         WHERE eq.exam_id = ? ORDER BY eq.order_no ASC",
+    )
+    .bind(exam_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let mut questions = Vec::with_capacity(question_rows.len());
+    for question in question_rows {
+        let snapshot: QuestionVersionSnapshot = serde_json::from_str(&question.snapshot_json)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        questions.push(aqb_application::learning::ExamQuestionView {
+            order_no: question.order_no,
+            question_id: question.question_id,
+            question_version_id: question.question_version_id,
+            score: question.score,
+            stem: snapshot.stem,
+            question_type: snapshot.question_type.as_str().to_owned(),
+            difficulty: snapshot.difficulty.as_str().to_owned(),
+            options: snapshot.options,
+            knowledge_points: snapshot.knowledge_points,
+        });
+    }
+    let attempt_rows = sqlx::query_as::<_, ExamAttemptRow>(sqlx::AssertSqlSafe(format!(
+        "{} WHERE a.exam_id = ?1 ORDER BY a.started_at DESC, a.id DESC",
+        attempt_summary_select()
+    )))
+    .bind(exam_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let attempts = attempt_rows
+        .into_iter()
+        .map(attempt_summary_from_row)
+        .collect();
+    let bank_ids: Vec<String> = row
+        .bank_ids_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?
+        .unwrap_or_default();
+    let assembly_config = row
+        .assembly_config_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    Ok(Some(ExamDetail {
+        id: row.id,
+        title: row.title,
+        description: row.description,
+        status: row.status,
+        assembly_mode: row.assembly_mode,
+        duration_minutes: row.duration_minutes,
+        total_score: row.total_score,
+        question_count: row.question_count,
+        bank_ids,
+        assembly_config,
+        questions,
+        attempts,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }))
+}
+
+async fn resolve_exam_questions(
+    conn: &mut SqliteConnection,
+    questions: &[ExamQuestionPlan],
+) -> Result<(Vec<ExamRefRow>, Vec<String>, f64), RepositoryError> {
+    if questions.is_empty() {
+        return Err(RepositoryError::InvalidData("试卷题目不能为空".to_owned()));
+    }
+    let mut seen = HashSet::new();
+    let mut refs = Vec::with_capacity(questions.len());
+    let mut bank_ids = Vec::new();
+    let mut total = 0.0;
+    for question in questions {
+        if !seen.insert(question.question_id.clone()) {
+            return Err(RepositoryError::InvalidData("试卷题目重复".to_owned()));
+        }
+        if !question.score.is_finite() || question.score <= 0.0 {
+            return Err(RepositoryError::InvalidData(
+                "题目分值必须大于 0".to_owned(),
+            ));
+        }
+        let row: Option<(String, i64)> = sqlx::query_as(
+            "SELECT bank_id, current_version_no FROM questions \
+             WHERE id = ? AND review_status = 'approved' AND status = 'active' \
+               AND deleted_at IS NULL",
+        )
+        .bind(&question.question_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let Some((bank_id, version_no)) = row else {
+            return Err(RepositoryError::Conflict(format!(
+                "题目不可用: {}",
+                question.question_id
+            )));
+        };
+        let version: Option<(String, i64)> = sqlx::query_as(
+            "SELECT id, version_no FROM question_versions WHERE question_id = ? AND version_no = ?",
+        )
+        .bind(&question.question_id)
+        .bind(version_no)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let Some((version_id, version_no)) = version else {
+            return Err(RepositoryError::Conflict("题目版本不可用".to_owned()));
+        };
+        if !bank_ids.contains(&bank_id) {
+            bank_ids.push(bank_id);
+        }
+        total += question.score;
+        refs.push(ExamRefRow {
+            question_id: question.question_id.clone(),
+            question_version_id: version_id,
+            version_no,
+            score: question.score,
+        });
+    }
+    Ok((refs, bank_ids, round6(total)))
+}
+
+fn validate_exam_total(requested: f64, computed: f64) -> Result<(), RepositoryError> {
+    if requested > 0.0 && (requested - computed).abs() > 1e-6 {
+        return Err(RepositoryError::InvalidData(
+            "试卷总分与题目分值合计不一致".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+async fn resolve_exam_banks(
+    conn: &mut SqliteConnection,
+    requested: &[String],
+    derived: Vec<String>,
+) -> Result<Vec<String>, RepositoryError> {
+    if requested.is_empty() {
+        return Ok(derived);
+    }
+    let mut banks = Vec::new();
+    for bank_id in requested {
+        let exists: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM question_banks WHERE id = ? AND deleted_at IS NULL")
+                .bind(bank_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+        if exists.is_none() {
+            return Err(RepositoryError::NotFound(format!("题库不存在: {bank_id}")));
+        }
+        if !banks.contains(bank_id) {
+            banks.push(bank_id.clone());
+        }
+    }
+    Ok(banks)
+}
+
+async fn insert_exam_questions(
+    conn: &mut SqliteConnection,
+    exam_id: &str,
+    refs: &[ExamRefRow],
+    now: i64,
+) -> Result<(), RepositoryError> {
+    for (index, reference) in refs.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO exam_questions \
+             (id, exam_id, question_id, question_version_id, order_no, score, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(exam_id)
+        .bind(&reference.question_id)
+        .bind(&reference.question_version_id)
+        .bind(index as i64 + 1)
+        .bind(reference.score)
+        .bind(now)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    }
+    Ok(())
+}
+
+async fn insert_exam(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    exam_id: &str,
+    plan: &CreateExamPlan,
+) -> Result<(), RepositoryError> {
+    if plan.title.trim().is_empty() {
+        return Err(RepositoryError::InvalidData("试卷标题不能为空".to_owned()));
+    }
+    if !(1..=1440).contains(&plan.duration_minutes) {
+        return Err(RepositoryError::InvalidData(
+            "考试时长必须在 1 到 1440 分钟之间".to_owned(),
+        ));
+    }
+    let (refs, derived_banks, total) = resolve_exam_questions(&mut *tx, &plan.questions).await?;
+    validate_exam_total(plan.total_score, total)?;
+    let bank_ids = resolve_exam_banks(&mut *tx, &plan.bank_ids, derived_banks).await?;
+    let bank_ids_json = serde_json::to_string(&bank_ids)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    let assembly_config_json = serde_json::to_string(&plan.assembly_config)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    let status = if plan.publish { "published" } else { "draft" };
+    sqlx::query(
+        "INSERT INTO exams \
+         (id, title, description, bank_ids_json, status, assembly_mode, assembly_config_json, \
+          total_score, duration_minutes, question_count, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(exam_id)
+    .bind(plan.title.trim())
+    .bind(&plan.description)
+    .bind(bank_ids_json)
+    .bind(status)
+    .bind(&plan.assembly_mode)
+    .bind(assembly_config_json)
+    .bind(total)
+    .bind(plan.duration_minutes)
+    .bind(refs.len() as i64)
+    .bind(plan.now)
+    .bind(plan.now)
+    .execute(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    insert_exam_questions(&mut **tx, exam_id, &refs, plan.now).await?;
+    Ok(())
+}
+
+fn attempt_summary_select() -> &'static str {
+    "SELECT a.id, a.exam_id, a.session_id, a.status, a.submit_reason, a.started_at, \
+            a.deadline_at, a.submitted_at, a.duration_ms, a.max_score, a.raw_score, \
+            a.confirmed_score, a.confirmed_at, a.created_at, a.updated_at, \
+            (SELECT COUNT(*) FROM practice_answers pa \
+             WHERE pa.session_id = a.session_id AND pa.is_latest = 1 \
+               AND pa.submission_status = 'submitted' \
+               AND pa.grading_status IN ('queued', 'grading', 'pending_confirmation')) \
+                AS pending_count, \
+            (SELECT COUNT(*) FROM practice_answers pa \
+             WHERE pa.session_id = a.session_id AND pa.is_latest = 1 \
+               AND pa.submission_status = 'submitted' AND pa.grading_status = 'failed') \
+                AS failed_count, \
+            (SELECT COUNT(*) FROM practice_answers pa \
+             WHERE pa.session_id = a.session_id AND pa.is_latest = 1 \
+               AND pa.submission_status = 'submitted' AND pa.grading_status = 'rejected') \
+                AS rejected_count, \
+            (SELECT COUNT(*) FROM practice_answers pa \
+             WHERE pa.session_id = a.session_id AND pa.is_latest = 1 \
+               AND pa.submission_status = 'submitted' AND pa.grading_status = 'confirmed') \
+                AS confirmed_count, \
+            (SELECT question_count FROM practice_sessions ps \
+             WHERE ps.id = a.session_id) AS question_count \
+     FROM exam_attempts a"
+}
+
+fn attempt_summary_query() -> String {
+    format!("{} WHERE a.id = ?1", attempt_summary_select())
+}
+
+fn attempt_summary_from_row(row: ExamAttemptRow) -> ExamAttemptSummary {
+    let revealed = row.status == "confirmed";
+    ExamAttemptSummary {
+        id: row.id,
+        exam_id: row.exam_id,
+        session_id: row.session_id,
+        status: row.status,
+        submit_reason: row.submit_reason,
+        started_at: row.started_at,
+        deadline_at: row.deadline_at,
+        submitted_at: row.submitted_at,
+        duration_ms: row.duration_ms,
+        max_score: row.max_score,
+        raw_score: if revealed { row.raw_score } else { None },
+        confirmed_score: if revealed { row.confirmed_score } else { None },
+        confirmed_at: if revealed { row.confirmed_at } else { None },
+        pending_count: row.pending_count,
+        failed_count: row.failed_count,
+        rejected_count: row.rejected_count,
+        confirmed_count: row.confirmed_count,
+        question_count: row.question_count,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }
+}
+
+async fn attempt_summary_conn(
+    conn: &mut SqliteConnection,
+    attempt_id: &str,
+) -> Result<ExamAttemptSummary, RepositoryError> {
+    let row = sqlx::query_as::<_, ExamAttemptRow>(sqlx::AssertSqlSafe(attempt_summary_query()))
+        .bind(attempt_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| RepositoryError::NotFound("考试尝试不存在".to_owned()))?;
+    Ok(attempt_summary_from_row(row))
+}
+
+async fn submit_missing_exam_answer(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    attempt_id: &str,
+    missing: &ExamMissingAnswer,
+    now: i64,
+    eligible: bool,
+) -> Result<SubmittedAnswerView, RepositoryError> {
+    let attempt_no: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM practice_answers \
+         WHERE session_id = ? AND question_id = ?",
+    )
+    .bind(session_id)
+    .bind(&missing.question_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    sqlx::query(
+        "UPDATE practice_answers SET is_latest = 0 WHERE session_id = ? AND question_id = ? \
+         AND is_latest = 1",
+    )
+    .bind(session_id)
+    .bind(&missing.question_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let answer_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO practice_answers \
+         (id, session_id, question_id, question_version_id, question_index, attempt_no, \
+          submission_status, grading_status, answer_mode, submitted_at, is_latest, created_at, \
+          updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, 'submitted', 'confirmed', 'text', ?, 1, ?, ?)",
+    )
+    .bind(&answer_id)
+    .bind(session_id)
+    .bind(&missing.question_id)
+    .bind(&missing.question_version_id)
+    .bind(missing.question_index)
+    .bind(attempt_no)
+    .bind(now)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let grading_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO grading_records \
+         (id, answer_id, question_id, attempt_no, is_current, method, status, raw_score, \
+          max_score, final_score, confirmed_at, decision_version, created_at, updated_at) \
+         VALUES (?, ?, ?, 1, 1, 'rule', 'confirmed', 0.0, ?, 0.0, ?, 1, ?, ?)",
+    )
+    .bind(&grading_id)
+    .bind(&answer_id)
+    .bind(&missing.question_id)
+    .bind(missing.max_score)
+    .bind(now)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    sqlx::query(
+        "INSERT INTO learning_events \
+         (id, event_type, grading_id, answer_id, question_id, session_id, exam_attempt_id, \
+          decision_version, final_score, max_score, review_eligible, payload_json, created_at) \
+         VALUES (?, 'grading_confirmed', ?, ?, ?, ?, ?, 1, 0.0, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&grading_id)
+    .bind(&answer_id)
+    .bind(&missing.question_id)
+    .bind(session_id)
+    .bind(attempt_id)
+    .bind(missing.max_score)
+    .bind(if eligible { 1 } else { 0 })
+    .bind(
+        serde_json::to_string(&serde_json::json!({
+            "method": "rule",
+            "reason": "unanswered"
+        }))
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?,
+    )
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    recompute_mistakes(conn, &missing.question_id, now, false).await?;
+    if eligible {
+        recompute_review_schedule(
+            conn,
+            &missing.question_id,
+            &answer_id,
+            &missing.question_version_id,
+            &grading_id,
+            "confirm",
+            quality_for_ratio(0.0),
+            1,
+            now,
+            false,
+        )
+        .await?;
+    }
+    Ok(SubmittedAnswerView {
+        answer_id,
+        question_id: missing.question_id.clone(),
+        grading_status: "confirmed".to_owned(),
+        final_score: Some(0.0),
+        failure_code: None,
+    })
+}
+
+async fn reconcile_exam_attempt(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    let attempt: Option<(String, String, Option<i64>)> =
+        sqlx::query_as("SELECT id, status, confirmed_at FROM exam_attempts WHERE session_id = ?")
+            .bind(session_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let Some((attempt_id, status, confirmed_at)) = attempt else {
+        return Ok(());
+    };
+    if !matches!(status.as_str(), "submitted" | "confirmed") {
+        return Ok(());
+    }
+    let question_count: i64 =
+        sqlx::query_scalar("SELECT question_count FROM practice_sessions WHERE id = ?")
+            .bind(session_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let confirmed_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM practice_answers a \
+         JOIN grading_records g ON g.answer_id = a.id AND g.is_current = 1 \
+         WHERE a.session_id = ? AND a.is_latest = 1 AND a.submission_status = 'submitted' \
+           AND g.status = 'confirmed'",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let raw_score: f64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(g.raw_score), 0.0) FROM practice_answers a \
+         JOIN grading_records g ON g.answer_id = a.id AND g.is_current = 1 \
+         WHERE a.session_id = ? AND a.is_latest = 1 AND a.submission_status = 'submitted'",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let confirmed_score: f64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(g.final_score), 0.0) FROM practice_answers a \
+         JOIN grading_records g ON g.answer_id = a.id AND g.is_current = 1 \
+         WHERE a.session_id = ? AND a.is_latest = 1 AND a.submission_status = 'submitted' \
+           AND g.status = 'confirmed'",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let all_confirmed = question_count > 0 && confirmed_count == question_count;
+    let new_status = if all_confirmed || status == "confirmed" {
+        "confirmed"
+    } else {
+        "submitted"
+    };
+    let confirmed_at = if all_confirmed {
+        confirmed_at.or(Some(now))
+    } else {
+        confirmed_at
+    };
+    sqlx::query(
+        "UPDATE exam_attempts SET status = ?, raw_score = ?, confirmed_score = ?, \
+         confirmed_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(new_status)
+    .bind(round6(raw_score))
+    .bind(round6(confirmed_score))
+    .bind(confirmed_at)
+    .bind(now)
+    .bind(&attempt_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    Ok(())
 }
 
 fn paginate<T>(items: Vec<T>, page: i64, page_size: i64) -> Page<T> {
