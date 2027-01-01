@@ -54,7 +54,6 @@ def run_desktop() -> int:
     os.environ["AQB_DATA_DIR"] = str(data_root / "data")
     os.environ["AQB_HOST"] = "127.0.0.1"
     os.environ.setdefault("AQB_LOG_LEVEL", "INFO")
-    os.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("AQB")
