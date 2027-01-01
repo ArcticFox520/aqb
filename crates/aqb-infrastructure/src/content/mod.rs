@@ -1,5 +1,6 @@
 //! SQLite-backed content persistence.
 
+mod questions;
 mod repository;
 mod taxonomy;
 

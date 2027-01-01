@@ -2,12 +2,18 @@
 // and map directly to the SQL columns; the argument count is intentional.
 #![allow(clippy::too_many_arguments)]
 
-use aqb_domain::content::{BankStatus, Category, KnowledgePoint, QuestionBank, QuestionTag};
+use aqb_domain::content::{
+    BankStatus, Category, KnowledgePoint, Question, QuestionBank, QuestionSourceSnapshot,
+    QuestionTag, QuestionVersion, ReviewAction,
+};
 use async_trait::async_trait;
 
 use crate::repositories::RepositoryError;
 
-use super::dto::{CategoryFilter, KnowledgePointFilter};
+use super::dto::{
+    CategoryFilter, KnowledgePointFilter, NewQuestionRecord, Page, QuestionFilter,
+    UpdateQuestionRecord,
+};
 
 #[async_trait]
 pub trait TaxonomyRepository: Send + Sync {
@@ -129,4 +135,55 @@ pub trait TaxonomyRepository: Send + Sync {
         expected_revision: i64,
         now_ms: i64,
     ) -> Result<(), RepositoryError>;
+}
+
+#[async_trait]
+pub trait QuestionRepository: Send + Sync {
+    async fn list_questions(
+        &self,
+        filter: &QuestionFilter,
+    ) -> Result<Page<Question>, RepositoryError>;
+    async fn get_question(&self, id: &str) -> Result<Option<Question>, RepositoryError>;
+    async fn create_question(
+        &self,
+        record: &NewQuestionRecord,
+    ) -> Result<Question, RepositoryError>;
+    async fn update_question(
+        &self,
+        id: &str,
+        record: &UpdateQuestionRecord,
+    ) -> Result<Question, RepositoryError>;
+    async fn delete_question(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        now_ms: i64,
+    ) -> Result<(), RepositoryError>;
+    async fn restore_question(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        now_ms: i64,
+    ) -> Result<Question, RepositoryError>;
+    async fn list_versions(
+        &self,
+        question_id: &str,
+    ) -> Result<Vec<QuestionVersion>, RepositoryError>;
+    async fn get_version(
+        &self,
+        question_id: &str,
+        version_no: i64,
+    ) -> Result<Option<QuestionVersion>, RepositoryError>;
+    async fn review_question(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        action: ReviewAction,
+        reason: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Question, RepositoryError>;
+    async fn lookup_document_source(
+        &self,
+        document_id: &str,
+    ) -> Result<Option<QuestionSourceSnapshot>, RepositoryError>;
 }
