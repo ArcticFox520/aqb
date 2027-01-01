@@ -1,5 +1,5 @@
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent.parent
 datas = [
@@ -8,11 +8,12 @@ datas = [
     (str(ROOT / "backend" / "alembic.ini"), "backend"),
 ]
 binaries = []
-hiddenimports = ["app.run", "app.worker"]
-pkg_datas, pkg_bins, pkg_hidden = collect_all("docfgp_languages")
-datas += pkg_datas
-binaries += pkg_bins
-hiddenimports += pkg_hidden
+hiddenimports = ["app.run", "app.worker"] + collect_submodules("app")
+for package in ("docfgp_languages", "tesserocr"):
+    pkg_datas, pkg_bins, pkg_hidden = collect_all(package)
+    datas += pkg_datas
+    binaries += pkg_bins
+    hiddenimports += pkg_hidden
 
 a = Analysis(
     [str(ROOT / "desktop" / "main.py")], pathex=[str(ROOT / "backend")],
