@@ -1,0 +1,73 @@
+//! Cross-cutting types shared by the AQB application, API and desktop adapters.
+
+use thiserror::Error;
+
+/// Stable product name exposed by the server and the desktop shell.
+pub const APP_NAME: &str = "AQB Next";
+
+/// Stable API/application error codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ErrorCode {
+    Success = 0,
+    BadRequest = 40001,
+    Forbidden = 40301,
+    NotFound = 40401,
+    Conflict = 40901,
+    Validation = 42200,
+    Internal = 50001,
+    Unavailable = 50301,
+}
+
+impl ErrorCode {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// Basic identity of the running application.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AppInfo {
+    pub name: String,
+    pub version: String,
+}
+
+impl AppInfo {
+    pub fn current() -> Self {
+        Self {
+            name: APP_NAME.to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        }
+    }
+}
+
+/// Health state shared by HTTP and desktop adapters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthStatus {
+    Ok,
+    Degraded,
+}
+
+/// Minimal health report for the Phase 1 skeleton.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HealthReport {
+    pub status: HealthStatus,
+    pub version: String,
+}
+
+/// Application-layer error type with a stable numeric code.
+#[derive(Debug, Error)]
+#[error("{message}")]
+pub struct AppError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl AppError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}

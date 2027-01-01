@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/desktop/src-tauri",
+    "apps/server",
+    "crates/aqb-ai",
+    "crates/aqb-api",
+    "crates/aqb-application",
+    "crates/aqb-common",
+    "crates/aqb-document",
+    "crates/aqb-domain",
+    "crates/aqb-infrastructure",
+    "crates/aqb-jobs",
+    "crates/aqb-security",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+
+[workspace.dependencies]
+aqb-application = { path = "crates/aqb-application" }
+aqb-common = { path = "crates/aqb-common" }
+aqb-security = { path = "crates/aqb-security" }
+directories = "6.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.30"

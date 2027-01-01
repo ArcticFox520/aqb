@@ -12,3 +12,7 @@ pytest-cache-files-*/
 .superpowers/
 .tools/
 *.log
+/target/
+node_modules/
+apps/web/dist/
+apps/web/.vite/
