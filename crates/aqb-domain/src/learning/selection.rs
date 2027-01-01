@@ -224,6 +224,7 @@ mod tests {
     use super::*;
     use crate::content::{Difficulty, QuestionType};
 
+    #[allow(clippy::too_many_arguments)]
     fn candidate(
         id: &str,
         bank_id: &str,

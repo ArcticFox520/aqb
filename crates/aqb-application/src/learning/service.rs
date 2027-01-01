@@ -75,6 +75,12 @@ struct LoadedSelection {
     outcome: SelectionOutcome,
 }
 
+type MediaPorts = (
+    Arc<dyn AnswerFileStore>,
+    Arc<dyn AnswerImageProcessor>,
+    Option<Arc<dyn ImageOcr>>,
+);
+
 impl LearningService {
     pub fn new(repo: Arc<dyn LearningRepository>, clock: Arc<dyn Clock>) -> Self {
         Self {
@@ -758,16 +764,7 @@ impl LearningService {
         )))
     }
 
-    fn media_ports(
-        &self,
-    ) -> Result<
-        (
-            Arc<dyn AnswerFileStore>,
-            Arc<dyn AnswerImageProcessor>,
-            Option<Arc<dyn ImageOcr>>,
-        ),
-        LearningError,
-    > {
+    fn media_ports(&self) -> Result<MediaPorts, LearningError> {
         let file_store = self
             .file_store
             .as_ref()
@@ -1120,7 +1117,7 @@ impl LearningService {
         let vision_connection = match vision {
             Ok(connection) => connection,
             Err(message) => {
-                if method == "vision" || method == "auto" {
+                if method == "vision" {
                     return Err(LearningError::conflict_with_data(
                         "视觉识别不可用",
                         json!({"reason": "vision_unavailable", "message": message}),
@@ -1521,21 +1518,14 @@ impl LearningService {
             let mut recognized: Option<(String, Option<f64>, String)> = None;
             if method != "vision" && ocr_available && recognized.is_none() {
                 if let Some(ocr) = image_ocr.as_ref() {
-                    match file_store.resolve_path(relative_path).await {
-                        Ok(path) => match ocr.recognize(&path, ctx.cancellation_flag()).await {
-                            Ok(result) => {
-                                let text = result.text.trim();
-                                if !text.is_empty() {
-                                    recognized = Some((
-                                        text.to_owned(),
-                                        result.confidence,
-                                        "ocr".to_owned(),
-                                    ));
-                                }
+                    if let Ok(path) = file_store.resolve_path(relative_path).await {
+                        if let Ok(result) = ocr.recognize(&path, ctx.cancellation_flag()).await {
+                            let text = result.text.trim();
+                            if !text.is_empty() {
+                                recognized =
+                                    Some((text.to_owned(), result.confidence, "ocr".to_owned()));
                             }
-                            Err(_) => {}
-                        },
-                        Err(_) => {}
+                        }
                     }
                 }
             }
@@ -1679,10 +1669,11 @@ impl LearningService {
         request: UpdateLearningSettingsRequest,
     ) -> Result<LearningSettings, LearningError> {
         if !request.stats_subjective_correct_ratio.is_finite()
-            || !(0.0..=1.0).contains(&request.stats_subjective_correct_ratio)
+            || request.stats_subjective_correct_ratio <= 0.0
+            || request.stats_subjective_correct_ratio > 1.0
         {
             return Err(LearningError::validation(
-                "主观题正确率阈值必须在 0 到 1 之间",
+                "主观题正确率阈值必须大于 0 且不超过 1",
             ));
         }
         if !super::time::is_valid_timezone(&request.stats_timezone) {
@@ -1960,10 +1951,8 @@ impl LearningService {
             return Err(LearningError::conflict("会话不是考试"));
         }
         let now = self.clock.now_ms();
-        if now >= attempt.deadline_at {
-            return Err(LearningError::conflict("考试已截止"));
-        }
-        let (answers, missing) = build_exam_submission_plans(self, &context, now, false).await?;
+        let late = now >= attempt.deadline_at;
+        let (answers, missing) = build_exam_submission_plans(self, &context, now, late).await?;
         Ok(self
             .repo
             .submit_exam_attempt(ExamSubmitPlan {
@@ -1971,7 +1960,7 @@ impl LearningService {
                 session_id: attempt.session_id,
                 answers,
                 missing,
-                submit_reason: "manual".to_owned(),
+                submit_reason: if late { "timeout" } else { "manual" }.to_owned(),
                 now,
                 idempotency: key.map(|key| IdempotencyRequest {
                     scope,
@@ -2393,11 +2382,15 @@ impl LearningService {
         }
         let now = self.clock.now_ms();
         let timezone = self.timezone().await?;
-        let due_before = Some(now);
-        let due_after = if request.mode == "due" && !request.include_overdue {
-            Some(super::time::local_day_start_ms_tz(now, &timezone))
+        let (due_before, due_after) = if request.mode == "due" {
+            let due_after = if request.include_overdue {
+                None
+            } else {
+                Some(super::time::local_day_start_ms_tz(now, &timezone))
+            };
+            (Some(now), due_after)
         } else {
-            None
+            (None, None)
         };
         let question_ids = self
             .repo
@@ -2574,20 +2567,34 @@ impl LearningService {
             .answer_text
             .as_deref()
             .is_some_and(|text| !text.trim().is_empty());
-        if !has_text {
-            if !detail.attachments.is_empty() {
-                return Err(LearningError::conflict("图片评分尚未接入"));
-            }
+        let has_images = !detail.attachments.is_empty();
+        let vision = if has_images {
+            self.vision_connection_for(AiPurpose::ImageGrading, None)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let (job_kind, connection) = if let Some(connection) = vision {
+            ("image_grading", connection)
+        } else if has_text {
+            let ai_service = self
+                .ai_service
+                .as_ref()
+                .ok_or_else(|| LearningError::conflict("AI 评分服务不可用"))?;
+            let connection = ai_service
+                .resolve_connection(AiPurpose::TextGrading, None)
+                .await
+                .map_err(|error| LearningError::conflict(format!("AI 评分不可用: {error}")))?;
+            ("text_grading", connection)
+        } else if has_images {
+            return Err(LearningError::conflict(
+                "图片评分模型不可用，无法重判图片作答",
+            ));
+        } else {
             return Err(LearningError::conflict("主观题缺少可评分文本"));
-        }
-        let ai_service = self
-            .ai_service
-            .as_ref()
-            .ok_or_else(|| LearningError::conflict("AI 评分服务不可用"))?;
-        let connection = ai_service
-            .resolve_connection(AiPurpose::TextGrading, None)
-            .await
-            .map_err(|error| LearningError::conflict(format!("AI 评分不可用: {error}")))?;
+        };
         let payload = json!({
             "answer_id": detail.answer_id,
             "question_id": detail.question_id,
@@ -2596,11 +2603,11 @@ impl LearningService {
             "attempt_no": detail.attempt_no,
             "max_score": detail.max_score,
             "model_id": connection.model_id,
-            "purpose": "text_grading",
+            "purpose": job_kind,
         });
         let plan = RegradeGradingPlan {
             grading_id: grading_id.to_owned(),
-            job_kind: "text_grading".to_owned(),
+            job_kind: job_kind.to_owned(),
             job_payload: payload,
             now: self.clock.now_ms(),
             idempotency: key.map(|key| IdempotencyRequest {

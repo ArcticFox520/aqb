@@ -10,7 +10,8 @@ use aqb_application::ai::{
 };
 use aqb_application::learning::{
     Clock, CreateExamRequest, ExamAttemptFilter, ExamFilter, ExamGroupInput, ExamQuestionInput,
-    LearningError, LearningService, SaveAnswerRequest, StartExamRequest,
+    LearningError, LearningService, PracticeSessionFilter, SaveAnswerRequest, StartExamRequest,
+    UpdateLearningSettingsRequest,
 };
 use aqb_application::repositories::JobRepository;
 use aqb_domain::content::{
@@ -128,7 +129,7 @@ struct Harness {
     service: Arc<LearningService>,
     clock: Arc<TestClock>,
     client: Arc<FakeAiClient>,
-    jobs: Arc<dyn JobRepository>,
+    _jobs: Arc<dyn JobRepository>,
     worker: Arc<JobWorker>,
 }
 
@@ -197,8 +198,10 @@ async fn setup() -> Harness {
             service.clone(),
         )),
     );
-    let mut config = WorkerConfig::default();
-    config.worker_id = "exam-worker".to_owned();
+    let config = WorkerConfig {
+        worker_id: "exam-worker".to_owned(),
+        ..Default::default()
+    };
     let worker = Arc::new(JobWorker::new(
         job_repo.clone(),
         Arc::new(dispatcher),
@@ -210,7 +213,7 @@ async fn setup() -> Harness {
         service,
         clock,
         client,
-        jobs: job_repo,
+        _jobs: job_repo,
         worker,
     }
 }
@@ -429,12 +432,40 @@ async fn manual_exam_start_submit_confirm_and_timeout() {
     assert_eq!(submitted.attempt.confirmed_count, 1);
     assert_eq!(submitted.attempt.pending_count, 1);
     assert_eq!(submitted.submitted.len(), 2);
+    assert!(
+        submitted
+            .submitted
+            .iter()
+            .all(|item| item.final_score.is_none()),
+        "exam submission must not reveal per-answer scores before confirmation"
+    );
+    assert_eq!(submitted.summary.confirmed_score, 0.0);
+    assert_eq!(submitted.summary.confirmed_max_score, 0.0);
+    assert_eq!(submitted.session.summary.confirmed_score, 0.0);
+    let sessions = harness
+        .service
+        .list_practice_sessions(PracticeSessionFilter {
+            exam_id: Some(created.exam.id.clone()),
+            page: 1,
+            page_size: 20,
+            ..Default::default()
+        })
+        .await
+        .expect("exam sessions");
+    assert!(
+        sessions
+            .items
+            .iter()
+            .all(|item| item.summary.confirmed_score == 0.0),
+        "exam session lists must not reveal scores before confirmation"
+    );
     let detail = harness
         .service
         .get_exam_attempt(&started.attempt.id)
         .await
         .expect("attempt detail");
     assert!(!detail.revealed);
+    assert_eq!(detail.session.summary.confirmed_score, 0.0);
     assert!(detail
         .session
         .questions
@@ -483,33 +514,56 @@ async fn manual_exam_start_submit_confirm_and_timeout() {
     assert_eq!(q2.reveal.as_ref().unwrap().final_score, Some(1.5));
 
     harness.clock.set(1_000 + 30 * 60_000);
-    let expired_submit = harness
+    let late_submit = harness
         .service
         .submit_exam_attempt(&second.attempt.id, None)
         .await
-        .expect_err("deadline submit");
-    assert!(matches!(expired_submit, LearningError::Conflict { .. }));
-    let swept = harness.service.sweep_expired_exams().await.expect("sweep");
-    assert_eq!(swept.processed, 1);
-    assert_eq!(swept.attempt_ids, vec![second.attempt.id.clone()]);
-    let swept_detail = harness
-        .service
-        .get_exam_attempt(&second.attempt.id)
-        .await
-        .expect("swept detail");
-    assert_eq!(swept_detail.attempt.status, "confirmed");
+        .expect("late manual submit uses the timeout path");
+    assert_eq!(late_submit.attempt.status, "confirmed");
     assert_eq!(
-        swept_detail.attempt.submit_reason.as_deref(),
+        late_submit.attempt.submit_reason.as_deref(),
         Some("timeout")
     );
-    assert_eq!(swept_detail.attempt.confirmed_score, Some(0.0));
-    assert_eq!(swept_detail.attempt.confirmed_count, 2);
+    assert_eq!(late_submit.attempt.confirmed_score, Some(0.0));
+    assert_eq!(late_submit.attempt.confirmed_count, 2);
+    let swept = harness.service.sweep_expired_exams().await.expect("sweep");
+    assert_eq!(swept.processed, 0);
+    assert!(swept.attempt_ids.is_empty());
     let again = harness
         .service
         .sweep_expired_exams()
         .await
         .expect("sweep again");
     assert_eq!(again.processed, 0);
+
+    // With automatic timeout submission disabled, an expired attempt must still
+    // accept a manual (late) submit.
+    harness
+        .service
+        .update_learning_settings(UpdateLearningSettingsRequest {
+            review_include_exams: false,
+            exam_auto_submit_on_timeout: false,
+            stats_timezone: "Asia/Shanghai".to_owned(),
+            stats_subjective_correct_ratio: 0.6,
+        })
+        .await
+        .expect("disable auto submit");
+    let third = harness
+        .service
+        .start_exam_attempt(&created.exam.id, StartExamRequest::default(), None)
+        .await
+        .expect("third attempt");
+    harness.clock.set(1_000 + 91 * 60_000);
+    let manually_retaken = harness
+        .service
+        .submit_exam_attempt(&third.attempt.id, None)
+        .await
+        .expect("expired attempt can still be submitted when auto submit is off");
+    assert_eq!(
+        manually_retaken.attempt.submit_reason.as_deref(),
+        Some("timeout")
+    );
+    assert_eq!(manually_retaken.attempt.status, "confirmed");
     let submit_again = harness
         .service
         .submit_exam_attempt(&started.attempt.id, None)
@@ -777,4 +831,104 @@ async fn exam_snapshot_survives_question_edits() {
             .answer_json,
         Some(json!("A"))
     );
+}
+
+#[tokio::test]
+async fn concurrent_exam_start_and_submit_are_serialized() {
+    let harness = setup().await;
+    create_bank(&harness.database).await;
+    insert_question(
+        &harness.database,
+        "q1",
+        QuestionType::SingleChoice,
+        Some(json!("A")),
+        10,
+    )
+    .await;
+    insert_question(
+        &harness.database,
+        "q2",
+        QuestionType::SingleChoice,
+        Some(json!("A")),
+        20,
+    )
+    .await;
+    let exam = harness
+        .service
+        .create_exam(
+            exam_request(vec![("q1", 2.0), ("q2", 2.0)], true),
+            Some("race-exam"),
+        )
+        .await
+        .expect("create exam")
+        .exam;
+    let service = harness.service.clone();
+    let first =
+        service.start_exam_attempt(&exam.id, StartExamRequest::default(), Some("race-start"));
+    let second =
+        service.start_exam_attempt(&exam.id, StartExamRequest::default(), Some("race-start"));
+    let (first, second) = tokio::join!(first, second);
+    let first = first.expect("start one");
+    let second = second.expect("start replay");
+    assert_eq!(first.attempt.id, second.attempt.id);
+    assert_ne!(first.created, second.created);
+    let attempt_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM exam_attempts")
+        .fetch_one(harness.database.pool())
+        .await
+        .expect("attempt count");
+    assert_eq!(attempt_count, 1);
+
+    let session_id = first.session.id.clone();
+    for question_id in ["q1", "q2"] {
+        harness
+            .service
+            .save_answer(
+                &session_id,
+                SaveAnswerRequest {
+                    question_id: question_id.to_owned(),
+                    answer_mode: "text".to_owned(),
+                    answer_text: None,
+                    answer_json: Some(json!("A")),
+                    time_spent_ms: Some(100),
+                },
+            )
+            .await
+            .expect("save");
+    }
+    let attempt_id = first.attempt.id.clone();
+    let service = harness.service.clone();
+    let first = service.submit_exam_attempt(&attempt_id, Some("race-submit"));
+    let second = service.submit_exam_attempt(&attempt_id, Some("race-submit"));
+    let (first, second) = tokio::join!(first, second);
+    let first = first.expect("submit one");
+    let second = second.expect("submit replay");
+    assert_eq!(first.attempt.status, "confirmed");
+    assert_eq!(first.attempt.id, second.attempt.id);
+    assert_eq!(first.submitted.len(), 2);
+    let answer_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM practice_answers WHERE session_id = ?")
+            .bind(&session_id)
+            .fetch_one(harness.database.pool())
+            .await
+            .expect("answer count");
+    assert_eq!(answer_count, 2);
+
+    // Concurrent timeout sweeps must not double-submit or return backend errors.
+    let expired = service
+        .start_exam_attempt(&exam.id, StartExamRequest::default(), None)
+        .await
+        .expect("expired attempt");
+    harness.clock.set(1_000 + 31 * 60_000);
+    let (first, second) =
+        tokio::join!(service.sweep_expired_exams(), service.sweep_expired_exams());
+    let first = first.expect("sweep one");
+    let second = second.expect("sweep two");
+    assert_eq!(first.processed + second.processed, 1);
+    let swept: (String, Option<String>) =
+        sqlx::query_as("SELECT status, submit_reason FROM exam_attempts WHERE id = ?")
+            .bind(&expired.attempt.id)
+            .fetch_one(harness.database.pool())
+            .await
+            .expect("swept attempt");
+    assert_eq!(swept, ("confirmed".to_owned(), Some("timeout".to_owned())));
 }

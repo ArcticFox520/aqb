@@ -144,4 +144,4 @@ export interface SubmitExamResult {
   summary: import('./learning').PracticeSummary
 }
 
-export interface ExamAttemptPage extends Page<ExamAttemptSummary> {}
+export type ExamAttemptPage = Page<ExamAttemptSummary>

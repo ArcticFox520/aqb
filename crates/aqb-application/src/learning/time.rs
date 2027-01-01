@@ -1,191 +1,33 @@
-//! Local-day helpers for learning dates using the system TZif database.
+//! Local-day helpers for learning dates using the embedded IANA timezone database.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use chrono::{DateTime, Offset, Utc};
+use chrono_tz::Tz;
 
 const DAY_MS: i64 = 86_400_000;
 pub const DEFAULT_TIMEZONE: &str = "Asia/Shanghai";
 
-#[derive(Clone)]
-struct Zone {
-    transitions: Vec<i64>,
-    type_indices: Vec<u8>,
-    offsets: Vec<i32>,
-    default_type: usize,
-}
-
-impl Zone {
-    fn offset_ms(&self, utc_ms: i64) -> i64 {
-        let index = self
-            .transitions
-            .partition_point(|transition| *transition <= utc_ms);
-        let type_index = if index == 0 {
-            self.default_type
-        } else {
-            self.type_indices
-                .get(index - 1)
-                .copied()
-                .map(usize::from)
-                .unwrap_or(self.default_type)
-        };
-        self.offsets.get(type_index).copied().unwrap_or(0) as i64 * 1_000
-    }
-}
-
-fn cache() -> &'static Mutex<HashMap<String, Option<Zone>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Zone>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn safe_zone_path(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('/')
-        && !name.contains("..")
-        && !name.contains('\\')
-        && name
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..")
-}
-
-fn load_zone(name: &str) -> Option<Zone> {
-    if !safe_zone_path(name) {
-        return None;
-    }
-    let mut guard = cache().lock().ok()?;
-    if let Some(value) = guard.get(name) {
-        return value.clone();
-    }
-    let mut loaded = None;
-    for prefix in ["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/etc/zoneinfo"] {
-        let path = format!("{prefix}/{name}");
-        if let Ok(bytes) = std::fs::read(path) {
-            loaded = parse_tzif(&bytes);
-            if loaded.is_some() {
-                break;
-            }
-        }
-    }
-    guard.insert(name.to_owned(), loaded.clone());
-    loaded
-}
-
-fn be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset + 4)?;
-    Some(u32::from_be_bytes(slice.try_into().ok()?))
-}
-
-fn be_i32(bytes: &[u8], offset: usize) -> Option<i32> {
-    Some(be_u32(bytes, offset)? as i32)
-}
-
-fn be_i64(bytes: &[u8], offset: usize) -> Option<i64> {
-    let slice = bytes.get(offset..offset + 8)?;
-    Some(i64::from_be_bytes(slice.try_into().ok()?))
-}
-
-fn parse_tzif(bytes: &[u8]) -> Option<Zone> {
-    if bytes.len() < 44 || bytes.get(0..4) != Some(b"TZif") {
-        return None;
-    }
-    let version = *bytes.get(4)?;
-    let counts_at = |base: usize| -> Option<(usize, usize, usize, usize, usize, usize)> {
-        Some((
-            be_u32(bytes, base)? as usize,
-            be_u32(bytes, base + 4)? as usize,
-            be_u32(bytes, base + 8)? as usize,
-            be_u32(bytes, base + 12)? as usize,
-            be_u32(bytes, base + 16)? as usize,
-            be_u32(bytes, base + 20)? as usize,
-        ))
-    };
-    let (isgmt1, isstd1, leap1, time1, type1, char1) = counts_at(20)?;
-    let v1_len = 44_usize
-        .checked_add(time1.checked_mul(4)?)?
-        .checked_add(time1)?
-        .checked_add(type1.checked_mul(6)?)?
-        .checked_add(char1)?
-        .checked_add(leap1.checked_mul(8)?)?
-        .checked_add(isstd1)?
-        .checked_add(isgmt1)?;
-    let (data_offset, time_size, leap_size, timecnt, typecnt, isstd, isgmt) = if version >= b'2' {
-        if bytes.get(v1_len..v1_len + 4) != Some(b"TZif") {
-            return None;
-        }
-        let (isgmt, isstd, _leap, timecnt, typecnt, _char) = counts_at(v1_len + 20)?;
-        (
-            v1_len + 44,
-            8_usize,
-            12_usize,
-            timecnt,
-            typecnt,
-            isstd,
-            isgmt,
-        )
-    } else {
-        (44, 4_usize, 8_usize, time1, type1, isstd1, isgmt1)
-    };
-    if typecnt == 0 {
-        return None;
-    }
-    let transitions_end = data_offset.checked_add(timecnt.checked_mul(time_size)?)?;
-    if transitions_end > bytes.len() {
-        return None;
-    }
-    let mut transitions = Vec::with_capacity(timecnt);
-    if time_size == 8 {
-        for index in 0..timecnt {
-            transitions.push(be_i64(bytes, data_offset + index * 8)?);
-        }
-    } else {
-        for index in 0..timecnt {
-            transitions.push(i64::from(be_i32(bytes, data_offset + index * 4)?));
-        }
-    }
-    let indices_start = transitions_end;
-    let type_indices = bytes.get(indices_start..indices_start + timecnt)?.to_vec();
-    if type_indices
-        .iter()
-        .any(|index| usize::from(*index) >= typecnt)
-    {
-        return None;
-    }
-    let types_start = indices_start + timecnt;
-    let mut offsets = Vec::with_capacity(typecnt);
-    let mut default_type = 0_usize;
-    let mut found_non_dst = false;
-    for index in 0..typecnt {
-        let base = types_start + index * 6;
-        let offset = be_i32(bytes, base)?;
-        let is_dst = *bytes.get(base + 4)?;
-        offsets.push(offset);
-        if is_dst == 0 && !found_non_dst {
-            default_type = index;
-            found_non_dst = true;
-        }
-    }
-    let _ = (leap_size, isstd, isgmt);
-    Some(Zone {
-        transitions,
-        type_indices,
-        offsets,
-        default_type,
-    })
+fn parse_zone(name: &str) -> Option<Tz> {
+    name.trim().parse::<Tz>().ok()
 }
 
 pub fn is_valid_timezone(timezone: &str) -> bool {
-    if matches!(timezone, "UTC" | "Etc/UTC") {
-        return true;
-    }
-    load_zone(timezone).is_some()
+    parse_zone(timezone).is_some()
 }
 
 pub fn zone_offset_ms(timezone: &str, utc_ms: i64) -> i64 {
-    if matches!(timezone, "UTC" | "Etc/UTC") {
+    let Some(zone) = parse_zone(timezone) else {
         return 0;
-    }
-    load_zone(timezone)
-        .map(|zone| zone.offset_ms(utc_ms))
-        .unwrap_or(0)
+    };
+    let Some(instant) = DateTime::<Utc>::from_timestamp_millis(utc_ms) else {
+        return 0;
+    };
+    i64::from(
+        instant
+            .with_timezone(&zone)
+            .offset()
+            .fix()
+            .local_minus_utc(),
+    ) * 1_000
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
@@ -308,4 +150,38 @@ pub fn days_between(start: &str, end: &str) -> Option<i64> {
     let (y1, m1, d1) = parse_date_parts(start)?;
     let (y2, m2, d2) = parse_date_parts(end)?;
     Some(days_from_civil(y2, m2, d2) - days_from_civil(y1, m1, d1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iana_timezones_do_not_depend_on_host_files() {
+        assert!(is_valid_timezone("Asia/Shanghai"));
+        assert!(is_valid_timezone("America/New_York"));
+        assert!(is_valid_timezone("UTC"));
+        assert!(!is_valid_timezone("Not/AZone"));
+        assert!(!is_valid_timezone(""));
+        assert!(!is_valid_timezone("../etc/passwd"));
+    }
+
+    #[test]
+    fn offsets_follow_iana_dst_rules() {
+        // 2026-01-15T00:00:00Z and 2026-07-15T00:00:00Z.
+        let january = 1_768_435_200_000_i64;
+        let july = 1_784_073_600_000_i64;
+        assert_eq!(zone_offset_ms("UTC", january), 0);
+        assert_eq!(zone_offset_ms("Asia/Shanghai", january), 8 * 3_600_000);
+        assert_eq!(zone_offset_ms("America/New_York", january), -5 * 3_600_000);
+        assert_eq!(zone_offset_ms("America/New_York", july), -4 * 3_600_000);
+    }
+
+    #[test]
+    fn local_dates_respect_timezone_boundaries() {
+        // 2026-01-15T23:30:00Z is 2026-01-16 07:30 in Asia/Shanghai.
+        let instant = 1_768_519_800_000_i64;
+        assert_eq!(local_date_string(instant, "UTC"), "2026-01-15");
+        assert_eq!(local_date_string(instant, "Asia/Shanghai"), "2026-01-16");
+    }
 }

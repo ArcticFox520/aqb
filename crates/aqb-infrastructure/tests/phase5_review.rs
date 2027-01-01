@@ -384,6 +384,23 @@ async fn review_summary_actions_events_and_sessions() {
     assert_eq!(summary.timezone, "Asia/Shanghai");
     assert!(!summary.include_exams);
 
+    let manual_not_due = harness
+        .service
+        .create_review_session(
+            CreateReviewSessionRequest {
+                mode: "manual".to_owned(),
+                question_ids: vec!["q2".to_owned()],
+                ..CreateReviewSessionRequest::default()
+            },
+            None,
+        )
+        .await
+        .expect("manual review may select a not-yet-due question");
+    assert_eq!(manual_not_due.session.session_type, "review");
+    assert_eq!(manual_not_due.session.mode, "manual");
+    assert_eq!(manual_not_due.session.questions.len(), 1);
+    assert_eq!(manual_not_due.session.questions[0].question_id, "q2");
+
     let paused = harness
         .service
         .pause_review(&schedule_id)

@@ -52,13 +52,7 @@ async fn main() -> anyhow::Result<()> {
     });
     let app = router(application);
     let listener = TcpListener::bind(address).await?;
-    let database_path = DataPaths::new(&config.data_dir).database_path();
-    info!(
-        %address,
-        data_dir = %config.data_dir.display(),
-        database = %database_path.display(),
-        "AQB Next server started"
-    );
+    info!(%address, "AQB Next server started");
 
     if let Err(error) = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

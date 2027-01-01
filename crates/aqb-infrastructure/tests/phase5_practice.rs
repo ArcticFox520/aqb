@@ -768,3 +768,176 @@ async fn saving_after_submit_creates_a_new_attempt_and_does_not_replace_formal_h
         .expect("answer count");
     assert_eq!(answers, 2);
 }
+
+#[tokio::test]
+async fn concurrent_create_submit_and_save_never_return_backend_errors() {
+    let harness = setup().await;
+    create_bank(&harness.database).await;
+    for (id, created) in [("q1", 10), ("q2", 20)] {
+        insert_question(
+            &harness.database,
+            id,
+            QuestionType::SingleChoice,
+            Some(json!("A")),
+            created,
+        )
+        .await;
+    }
+    let mut custom = selection("custom");
+    custom.question_ids = vec!["q1".to_owned(), "q2".to_owned()];
+    let request = create_request(custom.clone());
+    let service = harness.service.clone();
+    let first = service.create_practice(request.clone(), Some("race-create"));
+    let second = service.create_practice(request, Some("race-create"));
+    let (first, second) = tokio::join!(first, second);
+    let first = first.expect("first create");
+    let second = second.expect("concurrent create replay");
+    assert_eq!(first.session.id, second.session.id);
+    assert_ne!(first.created, second.created);
+    let session_id = first.session.id.clone();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM practice_sessions")
+        .fetch_one(harness.database.pool())
+        .await
+        .expect("session count");
+    assert_eq!(count, 1);
+
+    let save = SaveAnswerRequest {
+        question_id: "q1".to_owned(),
+        answer_mode: "text".to_owned(),
+        answer_text: None,
+        answer_json: Some(json!("A")),
+        time_spent_ms: Some(1_000),
+    };
+    let service = harness.service.clone();
+    let save1 = service.save_answer(&session_id, save.clone());
+    let save2 = service.save_answer(&session_id, save);
+    let (save1, save2) = tokio::join!(save1, save2);
+    for result in [save1, save2] {
+        match result {
+            Ok(_) | Err(LearningError::Conflict { .. }) => {}
+            Err(error) => panic!("concurrent save must not return backend error: {error:?}"),
+        }
+    }
+    let duplicate_latest: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM practice_answers WHERE session_id = ? \
+         AND question_id = 'q1' AND is_latest = 1 GROUP BY session_id, question_id HAVING COUNT(*) > 1)",
+    )
+    .bind(&session_id)
+    .fetch_one(harness.database.pool())
+    .await
+    .expect("latest duplicates");
+    assert_eq!(duplicate_latest, 0);
+}
+
+#[tokio::test]
+async fn concurrent_submits_with_same_key_replay_and_different_keys_conflict() {
+    let harness = setup().await;
+    create_bank(&harness.database).await;
+    insert_question(
+        &harness.database,
+        "q1",
+        QuestionType::SingleChoice,
+        Some(json!("A")),
+        10,
+    )
+    .await;
+    let mut custom = selection("custom");
+    custom.question_ids = vec!["q1".to_owned()];
+    let session = harness
+        .service
+        .create_practice(create_request(custom), None)
+        .await
+        .expect("create")
+        .session;
+    harness
+        .service
+        .save_answer(
+            &session.id,
+            SaveAnswerRequest {
+                question_id: "q1".to_owned(),
+                answer_mode: "text".to_owned(),
+                answer_text: None,
+                answer_json: Some(json!("A")),
+                time_spent_ms: None,
+            },
+        )
+        .await
+        .expect("save");
+    let service = harness.service.clone();
+    let first =
+        service.submit_practice(&session.id, SubmitPracticeRequest::default(), Some("same"));
+    let second =
+        service.submit_practice(&session.id, SubmitPracticeRequest::default(), Some("same"));
+    let (first, second) = tokio::join!(first, second);
+    let first = first.expect("submit one");
+    let second = second.expect("same-key submit replay");
+    assert_eq!(
+        first.summary.confirmed_count,
+        second.summary.confirmed_count
+    );
+    let gradings: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM grading_records WHERE answer_id IN \
+         (SELECT id FROM practice_answers WHERE session_id = ?)",
+    )
+    .bind(&session.id)
+    .fetch_one(harness.database.pool())
+    .await
+    .expect("grading count");
+    assert_eq!(gradings, 1);
+
+    // A second session with two different keys must serialize to one success and
+    // one conflict, never a backend/500 error.
+    let mut custom = selection("custom");
+    custom.question_ids = vec!["q1".to_owned()];
+    let session = harness
+        .service
+        .create_practice(create_request(custom), None)
+        .await
+        .expect("create second")
+        .session;
+    harness
+        .service
+        .save_answer(
+            &session.id,
+            SaveAnswerRequest {
+                question_id: "q1".to_owned(),
+                answer_mode: "text".to_owned(),
+                answer_text: None,
+                answer_json: Some(json!("A")),
+                time_spent_ms: None,
+            },
+        )
+        .await
+        .expect("save second");
+    let service = harness.service.clone();
+    let first = service.submit_practice(&session.id, SubmitPracticeRequest::default(), Some("a"));
+    let second = service.submit_practice(&session.id, SubmitPracticeRequest::default(), Some("b"));
+    let (first, second) = tokio::join!(first, second);
+    let mut ok = 0;
+    let mut conflict = 0;
+    for result in [first, second] {
+        match result {
+            Ok(_) => ok += 1,
+            Err(LearningError::Conflict { .. }) => conflict += 1,
+            Err(error) => panic!("concurrent submit must not return backend error: {error:?}"),
+        }
+    }
+    assert!(ok >= 1, "one submit must succeed");
+    assert_eq!(ok + conflict, 2);
+    let gradings: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM grading_records WHERE answer_id IN \
+         (SELECT id FROM practice_answers WHERE session_id = ?)",
+    )
+    .bind(&session.id)
+    .fetch_one(harness.database.pool())
+    .await
+    .expect("grading count");
+    assert_eq!(gradings, 1);
+    let answers: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM practice_answers WHERE session_id = ?")
+            .bind(&session.id)
+            .fetch_one(harness.database.pool())
+            .await
+            .expect("answer count");
+    assert_eq!(answers, 1);
+}

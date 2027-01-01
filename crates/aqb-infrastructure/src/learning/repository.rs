@@ -1,3 +1,6 @@
+// sqlx transactions require explicit reborrowing as a connection for query executors.
+#![allow(clippy::explicit_auto_deref)]
+
 use std::collections::{HashMap, HashSet};
 
 use aqb_application::content::Page;
@@ -34,6 +37,12 @@ use uuid::Uuid;
 
 use crate::repositories::database_error;
 use crate::Database;
+
+type StatsUnitRow = (String, String, i64, i64, String, String, f64, f64);
+type StatsSessionRow = (String, Option<String>, i64, i64, String, Option<String>);
+type MistakeExistingRow = (String, Option<String>, i64, Option<i64>, i64);
+type ReviewScheduleExistingRow = (String, String, f64, f64, i64, i64, i64, i64, Option<i64>);
+type AnswerRecognitionRow = (String, i64, String, Option<String>, Option<String>);
 
 #[derive(Clone)]
 pub struct SqliteLearningRepository {
@@ -832,7 +841,17 @@ async fn detail_conn(
     for answer in &answers {
         answer_by_question.insert(answer.question_id.clone(), answer);
     }
-    let summary = practice_summary(conn, session_id, row.question_count).await?;
+    let exam_attempt_status = if row.session_type == "exam" {
+        exam_attempt_status_conn(conn, session_id).await?
+    } else {
+        None
+    };
+    let mut summary = practice_summary(conn, session_id, row.question_count).await?;
+    trim_hidden_exam_scores(
+        &row.session_type,
+        exam_attempt_status.as_deref(),
+        &mut summary,
+    );
     let mut questions = Vec::with_capacity(refs.len());
     for (index, reference) in refs.iter().enumerate() {
         let snapshot = snapshots
@@ -841,17 +860,6 @@ async fn detail_conn(
         let answer = answer_by_question.get(&reference.question_id).copied();
         let grading = if let Some(answer) = answer {
             current_grading(conn, &answer.id).await?
-        } else {
-            None
-        };
-        let exam_attempt_status: Option<String> = if row.session_type == "exam" {
-            let status: Option<(String,)> =
-                sqlx::query_as("SELECT status FROM exam_attempts WHERE session_id = ?")
-                    .bind(&row.id)
-                    .fetch_optional(&mut *conn)
-                    .await
-                    .map_err(database_error)?;
-            status.map(|(status,)| status)
         } else {
             None
         };
@@ -918,6 +926,30 @@ async fn detail_conn(
         summary,
         questions,
     }))
+}
+
+async fn exam_attempt_status_conn(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<Option<String>, RepositoryError> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT status FROM exam_attempts WHERE session_id = ?")
+            .bind(session_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    Ok(row.map(|(status,)| status))
+}
+
+fn trim_hidden_exam_scores(
+    session_type: &str,
+    attempt_status: Option<&str>,
+    summary: &mut PracticeSummary,
+) {
+    if session_type == "exam" && attempt_status != Some("confirmed") {
+        summary.confirmed_score = 0.0;
+        summary.confirmed_max_score = 0.0;
+    }
 }
 
 async fn context_conn(
@@ -1407,7 +1439,12 @@ impl LearningRepository for SqliteLearningRepository {
         &self,
         plan: CreatePracticePlan,
     ) -> Result<CreatePracticeOutcome, RepositoryError> {
-        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
         if let Some(idem) = &plan.idempotency {
             if let Some(record) = load_idempotency(&mut *tx, &idem.scope, &idem.key).await? {
                 if record.request_hash != idem.request_hash {
@@ -1569,7 +1606,11 @@ impl LearningRepository for SqliteLearningRepository {
             .map_err(database_error)?;
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
-            let summary = practice_summary(&mut conn, &row.id, row.question_count).await?;
+            let mut summary = practice_summary(&mut conn, &row.id, row.question_count).await?;
+            if row.session_type == "exam" {
+                let status = exam_attempt_status_conn(&mut conn, &row.id).await?;
+                trim_hidden_exam_scores("exam", status.as_deref(), &mut summary);
+            }
             items.push(PracticeSessionSummary {
                 id: row.id,
                 session_type: row.session_type,
@@ -1622,7 +1663,12 @@ impl LearningRepository for SqliteLearningRepository {
         &self,
         plan: SaveAnswerPlan,
     ) -> Result<PracticeSessionDetail, RepositoryError> {
-        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
         let context = context_conn(&mut *tx, &plan.session_id)
             .await?
             .ok_or_else(|| RepositoryError::NotFound("练习会话不存在".to_owned()))?;
@@ -1733,7 +1779,12 @@ impl LearningRepository for SqliteLearningRepository {
         &self,
         plan: SubmitPracticePlan,
     ) -> Result<SubmitPracticeOutcome, RepositoryError> {
-        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
         if let Some(idem) = &plan.idempotency {
             if let Some(record) = load_idempotency(&mut *tx, &idem.scope, &idem.key).await? {
                 if record.request_hash != idem.request_hash {
@@ -1804,7 +1855,12 @@ impl LearningRepository for SqliteLearningRepository {
         session_id: &str,
         now: i64,
     ) -> Result<PracticeSessionDetail, RepositoryError> {
-        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
         let session = session_row(&mut *tx, session_id)
             .await?
             .ok_or_else(|| RepositoryError::NotFound("练习会话不存在".to_owned()))?;
@@ -1845,7 +1901,12 @@ impl LearningRepository for SqliteLearningRepository {
         session_id: &str,
         now: i64,
     ) -> Result<PracticeSessionDetail, RepositoryError> {
-        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
         let session = session_row(&mut *tx, session_id)
             .await?
             .ok_or_else(|| RepositoryError::NotFound("练习会话不存在".to_owned()))?;
@@ -1879,7 +1940,12 @@ impl LearningRepository for SqliteLearningRepository {
         &self,
         plan: FinishPracticePlan,
     ) -> Result<PracticeSessionDetail, RepositoryError> {
-        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
         let context = context_conn(&mut *tx, &plan.session_id)
             .await?
             .ok_or_else(|| RepositoryError::NotFound("练习会话不存在".to_owned()))?;
@@ -1992,7 +2058,12 @@ impl LearningRepository for SqliteLearningRepository {
         proposal: AiGradingProposal,
     ) -> Result<(), RepositoryError> {
         let now = aqb_common::now_ms();
-        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
         let fence: Option<(String,)> = sqlx::query_as(
             "SELECT id FROM jobs WHERE id = ? AND status = 'running' AND worker_id = ? \
              AND attempt = ? AND cancel_requested = 0",
@@ -2475,7 +2546,7 @@ impl LearningRepository for SqliteLearningRepository {
                 )
             }
             GradingAction::Adjust { score, reason } => {
-                if !record.status.as_str().is_empty()
+                if !record.status.is_empty()
                     && !matches!(
                         record.status.as_str(),
                         "pending_confirmation" | "rejected" | "failed" | "confirmed"
@@ -4562,8 +4633,15 @@ impl LearningRepository for SqliteLearningRepository {
         .map_err(database_error)?;
         reconcile_exam_attempt(&mut *tx, &plan.session_id, plan.now).await?;
         mark_stats_dirty(&mut *tx).await?;
-        let summary =
+        let attempt = attempt_summary_conn(&mut *tx, &plan.attempt_id).await?;
+        let mut summary =
             practice_summary(&mut *tx, &plan.session_id, context.session.question_count).await?;
+        if attempt.status != "confirmed" {
+            trim_hidden_exam_scores("exam", Some(&attempt.status), &mut summary);
+            for item in &mut submitted {
+                item.final_score = None;
+            }
+        }
         let summary_json = serde_json::to_string(&summary)
             .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
         sqlx::query("UPDATE practice_sessions SET summary_json = ? WHERE id = ?")
@@ -4572,7 +4650,6 @@ impl LearningRepository for SqliteLearningRepository {
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        let attempt = attempt_summary_conn(&mut *tx, &plan.attempt_id).await?;
         let session = detail_conn(&mut *tx, &plan.session_id)
             .await?
             .ok_or_else(|| RepositoryError::InvalidData("考试会话无法读取".to_owned()))?;
@@ -5514,23 +5591,85 @@ fn stats_caliber_version() -> i64 {
     1
 }
 
+fn stats_is_stale(
+    settings: &aqb_application::learning::LearningSettings,
+    state: &StatsStateView,
+) -> bool {
+    state.rebuilt_at == 0
+        || state.timezone != settings.stats_timezone
+        || state.caliber_version != stats_caliber_version()
+        || (state.subjective_correct_ratio - settings.stats_subjective_correct_ratio).abs() > 1e-9
+}
+
+async fn begin_immediate_conn(conn: &mut SqliteConnection) -> Result<(), RepositoryError> {
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
+async fn commit_conn(conn: &mut SqliteConnection) -> Result<(), RepositoryError> {
+    sqlx::query("COMMIT")
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
+async fn rollback_conn(conn: &mut SqliteConnection) {
+    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+}
+
 async fn ensure_stats_current_conn(
     conn: &mut SqliteConnection,
     now: i64,
 ) -> Result<aqb_application::learning::LearningSettings, RepositoryError> {
     let settings = learning_settings_conn(conn).await?;
     let state = stats_state_view_conn(conn).await?;
-    let stale = state.rebuilt_at == 0
-        || state.timezone != settings.stats_timezone
-        || state.caliber_version != stats_caliber_version()
-        || (state.subjective_correct_ratio - settings.stats_subjective_correct_ratio).abs() > 1e-9;
-    if stale {
-        rebuild_stats_conn(conn, now).await?;
+    if !stats_is_stale(&settings, &state) {
+        return Ok(settings);
     }
-    Ok(settings)
+    begin_immediate_conn(conn).await?;
+    let result: Result<aqb_application::learning::LearningSettings, RepositoryError> = async {
+        let settings = learning_settings_conn(conn).await?;
+        let state = stats_state_view_conn(conn).await?;
+        if stats_is_stale(&settings, &state) {
+            rebuild_stats_body_conn(conn, now).await?;
+        }
+        Ok(settings)
+    }
+    .await;
+    match result {
+        Ok(settings) => {
+            commit_conn(conn).await?;
+            Ok(settings)
+        }
+        Err(error) => {
+            rollback_conn(conn).await;
+            Err(error)
+        }
+    }
 }
 
 async fn rebuild_stats_conn(
+    conn: &mut SqliteConnection,
+    now: i64,
+) -> Result<StatsRebuildResult, RepositoryError> {
+    begin_immediate_conn(conn).await?;
+    match rebuild_stats_body_conn(conn, now).await {
+        Ok(result) => {
+            commit_conn(conn).await?;
+            Ok(result)
+        }
+        Err(error) => {
+            rollback_conn(conn).await;
+            Err(error)
+        }
+    }
+}
+
+async fn rebuild_stats_body_conn(
     conn: &mut SqliteConnection,
     now: i64,
 ) -> Result<StatsRebuildResult, RepositoryError> {
@@ -5644,7 +5783,7 @@ async fn load_stats_raw(
     threshold: f64,
 ) -> Result<StatsRaw, RepositoryError> {
     use aqb_application::learning::time::local_date_string;
-    let unit_rows: Vec<(String, String, i64, i64, String, String, f64, f64)> = sqlx::query_as(
+    let unit_rows: Vec<StatsUnitRow> = sqlx::query_as(
         "SELECT a.session_id, a.question_id, a.attempt_no, a.submitted_at, s.session_type, \
                 v.snapshot_json, g.final_score, g.max_score \
          FROM practice_answers a \
@@ -5737,7 +5876,7 @@ async fn load_stats_raw(
             .unwrap_or_default();
         exam_banks.insert(id, banks);
     }
-    let session_rows: Vec<(String, Option<String>, i64, i64, String, Option<String>)> = sqlx::query_as(
+    let session_rows: Vec<StatsSessionRow> = sqlx::query_as(
         "SELECT session_type, bank_id, started_at, active_duration_ms, question_refs_json, exam_id \
          FROM practice_sessions WHERE status = 'finished'",
     )
@@ -6422,7 +6561,7 @@ async fn recompute_mistakes(
     let first_wrong_at = rows.first().map(|row| row.3).unwrap_or(now);
     let last = rows.last().expect("non-empty rows");
     let last_wrong_at = last.3;
-    let existing: Option<(String, Option<String>, i64, Option<i64>, i64)> = sqlx::query_as(
+    let existing: Option<MistakeExistingRow> = sqlx::query_as(
         "SELECT id, user_note, mastered, mastered_at, created_at FROM mistakes \
          WHERE question_id = ?",
     )
@@ -6519,16 +6658,15 @@ async fn recompute_review_schedule(
     .fetch_all(&mut *conn)
     .await
     .map_err(database_error)?;
-    let existing: Option<(String, String, f64, f64, i64, i64, i64, i64, Option<i64>)> =
-        sqlx::query_as(
-            "SELECT id, status, interval_days, ease_factor, repetitions, lapses, mastery_level, \
+    let existing: Option<ReviewScheduleExistingRow> = sqlx::query_as(
+        "SELECT id, status, interval_days, ease_factor, repetitions, lapses, mastery_level, \
                     manual_mastered, manual_mastered_at \
              FROM review_schedules WHERE question_id = ?",
-        )
-        .bind(question_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(database_error)?;
+    )
+    .bind(question_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
     let paused = existing.as_ref().is_some_and(|value| value.1 == "paused");
     let manual_before = existing.as_ref().is_some_and(|value| value.7 == 1);
     let any_nonfull = rows.iter().any(|row| row.1 + 1e-9 < row.2);
@@ -6882,7 +7020,7 @@ async fn settle_recognition_on_submit(
     answer_id: &str,
     now: i64,
 ) -> Result<(), RepositoryError> {
-    let row: Option<(String, i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<AnswerRecognitionRow> = sqlx::query_as(
         "SELECT submission_status, is_latest, recognition_status, recognition_job_id, \
                 recognized_text FROM practice_answers WHERE id = ?",
     )
@@ -6937,18 +7075,16 @@ async fn settle_recognition_on_submit(
         .await
         .map_err(database_error)?;
     }
-    if job_is_active || recognition_status == "pending" {
-        if recognition_status != "confirmed" {
-            sqlx::query(
-                "UPDATE practice_answers SET recognition_status = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(settled)
-            .bind(now)
-            .bind(answer_id)
-            .execute(&mut *conn)
-            .await
-            .map_err(database_error)?;
-        }
+    if (job_is_active || recognition_status == "pending") && recognition_status != "confirmed" {
+        sqlx::query(
+            "UPDATE practice_answers SET recognition_status = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(settled)
+        .bind(now)
+        .bind(answer_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
     }
     Ok(())
 }

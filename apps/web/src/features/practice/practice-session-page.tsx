@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Paperclip, RotateCw, Trash2, Upload } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,12 +15,43 @@ import { learningKeys } from '@/features/learning/query-keys'
 import {
   errorMessage,
   formatDateTime,
+  newIdempotencyKey,
   readFileAsBase64,
 } from '@/features/learning/shared'
 import type { PracticeSessionQuestion } from '@/lib/contracts/learning'
 
 function isObjective(type: string) {
   return !['short_answer', 'calculation', 'comprehensive'].includes(type)
+}
+
+function AttachmentImage({
+  attachmentId,
+  filename,
+}: {
+  attachmentId: string
+  filename: string
+}) {
+  const client = useAqbClient()
+  const query = useQuery({
+    queryKey: ['learning', 'attachment-content', attachmentId],
+    queryFn: () => client.practice.attachmentContent(attachmentId, 'processed'),
+    staleTime: 60_000,
+  })
+  if (query.isPending) {
+    return <Skeleton className="h-24 w-40" />
+  }
+  if (query.isError) {
+    return (
+      <span className="text-xs text-muted-foreground">图片无法加载：{filename}</span>
+    )
+  }
+  return (
+    <img
+      src={`data:${query.data.mime_type};base64,${query.data.content_base64}`}
+      alt={filename}
+      className="max-h-48 max-w-full rounded border object-contain"
+    />
+  )
 }
 
 function QuestionCard({
@@ -56,11 +87,14 @@ function QuestionCard({
     void queryClient.invalidateQueries({
       queryKey: learningKeys.practice.detail(sessionId),
     })
+    void queryClient.invalidateQueries({
+      queryKey: ['learning', 'attachment-content'],
+    })
   }
 
   const saveMutation = useMutation({
     mutationFn: () => {
-      const answerMode = answer?.attachments.length ? 'mixed' : 'text'
+      const hasAttachments = (answer?.attachments.length ?? 0) > 0
       if (isObjective(question.question_type)) {
         let value: unknown = text.trim()
         if (question.question_type === 'true_false') {
@@ -76,16 +110,24 @@ function QuestionCard({
         }
         return client.practice.saveAnswer(sessionId, {
           question_id: question.question_id,
-          answer_mode: answerMode,
+          answer_mode: hasAttachments ? 'mixed' : 'text',
           answer_text: null,
           answer_json: value,
           time_spent_ms: null,
         })
       }
+      const trimmed = text.trim()
+      const answerMode = hasAttachments
+        ? trimmed === ''
+          ? 'image'
+          : 'mixed'
+        : trimmed === ''
+          ? 'image'
+          : 'text'
       return client.practice.saveAnswer(sessionId, {
         question_id: question.question_id,
         answer_mode: answerMode,
-        answer_text: text,
+        answer_text: trimmed === '' ? null : text,
         answer_json: null,
         time_spent_ms: null,
       })
@@ -99,7 +141,20 @@ function QuestionCard({
 
   const uploadMutation = useMutation({
     mutationFn: async (files: FileList) => {
-      if (!answer) throw new Error('请先保存草稿')
+      let target = answer
+      if (!target) {
+        const saved = await client.practice.saveAnswer(sessionId, {
+          question_id: question.question_id,
+          answer_mode: 'image',
+          answer_text: null,
+          answer_json: null,
+          time_spent_ms: null,
+        })
+        target =
+          saved.questions.find((item) => item.question_id === question.question_id)
+            ?.user ?? null
+      }
+      if (!target) throw new Error('保存图片草稿失败')
       const attachments = []
       for (const file of Array.from(files)) {
         attachments.push({
@@ -107,7 +162,18 @@ function QuestionCard({
           content_base64: await readFileAsBase64(file),
         })
       }
-      return client.practice.uploadAttachments(answer.id, { attachments })
+      return client.practice.uploadAttachments(target.id, { attachments })
+    },
+    onSuccess: () => invalidate(),
+    onError: (value) => setError(errorMessage(value)),
+  })
+
+  const reorderMutation = useMutation({
+    mutationFn: (attachmentIds: string[]) => {
+      if (!answer) throw new Error('请先保存草稿')
+      return client.practice.reorderAttachments(answer.id, {
+        attachment_ids: attachmentIds,
+      })
     },
     onSuccess: () => invalidate(),
     onError: (value) => setError(errorMessage(value)),
@@ -221,7 +287,22 @@ function QuestionCard({
           </div>
         )}
 
-        {answer && editable && (
+        {answer && answer.attachments.length > 0 && !editable && (
+          <div className="space-y-2 rounded-md border p-3">
+            <span className="text-sm font-medium">作答图片</span>
+            <div className="flex flex-wrap gap-2">
+              {answer.attachments.map((attachment) => (
+                <AttachmentImage
+                  key={attachment.id}
+                  attachmentId={attachment.id}
+                  filename={attachment.original_filename}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {editable && (
           <div className="space-y-2 rounded-md border p-3">
             <div className="flex flex-wrap items-center gap-2">
               <Paperclip className="size-4" />
@@ -231,6 +312,7 @@ function QuestionCard({
                 上传图片
                 <input
                   type="file"
+                  aria-label="上传图片"
                   accept="image/png,image/jpeg,image/webp"
                   multiple
                   className="hidden"
@@ -245,40 +327,76 @@ function QuestionCard({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={answer.attachments.length === 0 || recognizeMutation.isPending}
+                disabled={
+                  !answer ||
+                  answer.attachments.length === 0 ||
+                  recognizeMutation.isPending
+                }
                 onClick={() => recognizeMutation.mutate()}
               >
                 识别
               </Button>
             </div>
-            {answer.attachments.map((attachment) => (
-              <div
-                key={attachment.id}
-                className="flex flex-wrap items-center gap-2 rounded border px-2 py-1 text-xs"
-              >
-                <span className="font-medium">{attachment.original_filename}</span>
-                <Badge variant="outline">{attachment.recognition_status}</Badge>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={rotateMutation.isPending}
-                  onClick={() => rotateMutation.mutate(attachment.id)}
+            {answer?.attachments.map((attachment, index) => {
+              const ids = answer.attachments.map((item) => item.id)
+              const swap = (from: number, to: number) => {
+                if (to < 0 || to >= ids.length) return
+                const next = [...ids]
+                ;[next[from], next[to]] = [next[to], next[from]]
+                reorderMutation.mutate(next)
+              }
+              return (
+                <div
+                  key={attachment.id}
+                  className="flex flex-wrap items-center gap-2 rounded border px-2 py-1 text-xs"
                 >
-                  <RotateCw className="size-3" />
-                  旋转
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={deleteMutation.isPending}
-                  onClick={() => deleteMutation.mutate(attachment.id)}
-                >
-                  <Trash2 className="size-3" />
-                  删除
-                </Button>
-              </div>
-            ))}
-            {answer.recognized_text && (
+                  <AttachmentImage
+                    attachmentId={attachment.id}
+                    filename={attachment.original_filename}
+                  />
+                  <span className="font-medium">{attachment.original_filename}</span>
+                  <Badge variant="outline">{attachment.recognition_status}</Badge>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={reorderMutation.isPending || index === 0}
+                    onClick={() => swap(index, index - 1)}
+                  >
+                    上移
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      reorderMutation.isPending ||
+                      index === answer.attachments.length - 1
+                    }
+                    onClick={() => swap(index, index + 1)}
+                  >
+                    下移
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={rotateMutation.isPending}
+                    onClick={() => rotateMutation.mutate(attachment.id)}
+                  >
+                    <RotateCw className="size-3" />
+                    旋转
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={deleteMutation.isPending}
+                    onClick={() => deleteMutation.mutate(attachment.id)}
+                  >
+                    <Trash2 className="size-3" />
+                    删除
+                  </Button>
+                </div>
+              )
+            })}
+            {answer?.recognized_text && (
               <div className="space-y-1">
                 <Label htmlFor={`recognition-${question.question_id}`}>
                   识别文本（确认后写入作答）
@@ -340,7 +458,7 @@ export function PracticeSessionPage() {
   const { id = '' } = useParams()
   const [autoSubmit, setAutoSubmit] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [idempotencyKey] = useState(() => `submit-${id}-${Date.now()}`)
+  const submitKey = useRef<string | null>(null)
   const sessionQuery = useQuery({
     queryKey: learningKeys.practice.detail(id),
     queryFn: () => client.practice.getSession(id),
@@ -366,8 +484,12 @@ export function PracticeSessionPage() {
   }
 
   const submitMutation = useMutation({
-    mutationFn: () => client.practice.submit(id, { question_ids: [] }, idempotencyKey),
+    mutationFn: () => {
+      if (!submitKey.current) submitKey.current = newIdempotencyKey()
+      return client.practice.submit(id, { question_ids: [] }, submitKey.current)
+    },
     onSuccess: () => {
+      submitKey.current = null
       setError(null)
       invalidate()
     },

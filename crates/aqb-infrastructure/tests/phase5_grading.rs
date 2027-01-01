@@ -133,6 +133,17 @@ fn unused_error() -> AiClientError {
     }
 }
 
+type GradingRecordRow = (
+    String,
+    f64,
+    Option<f64>,
+    String,
+    Option<String>,
+    Option<String>,
+    i64,
+    Option<String>,
+);
+
 struct Harness {
     _temp: tempfile::TempDir,
     database: Database,
@@ -210,8 +221,10 @@ async fn setup(configure_ai: bool) -> Harness {
                 service.clone(),
             )),
         );
-        let mut config = WorkerConfig::default();
-        config.worker_id = "test-worker".to_owned();
+        let config = WorkerConfig {
+            worker_id: "test-worker".to_owned(),
+            ..Default::default()
+        };
         let worker = Arc::new(JobWorker::new(
             job_repo.clone(),
             Arc::new(dispatcher),
@@ -399,16 +412,7 @@ async fn ai_submit_queues_job_and_worker_writes_pending_confirmation() {
     assert_eq!(ran.status, JobStatus::Succeeded);
     assert_eq!(harness.client.calls.load(Ordering::SeqCst), 1);
 
-    let record: (
-        String,
-        f64,
-        Option<f64>,
-        String,
-        Option<String>,
-        Option<String>,
-        i64,
-        Option<String>,
-    ) = sqlx::query_as(
+    let record: GradingRecordRow = sqlx::query_as(
         "SELECT status, raw_score, final_score, method, reason, job_id, is_current, provider_name \
              FROM grading_records WHERE answer_id = ?",
     )

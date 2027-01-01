@@ -27,7 +27,7 @@ pub async fn practice_preview_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_preview(
     state: State<'_, DesktopState>,
     request: PracticeSelectionRequest,
@@ -44,7 +44,7 @@ pub async fn practice_create_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_create(
     state: State<'_, DesktopState>,
     request: CreatePracticeRequest,
@@ -61,7 +61,7 @@ pub async fn practice_list_sessions_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_list_sessions(
     state: State<'_, DesktopState>,
     request: PracticeSessionFilter,
@@ -77,7 +77,7 @@ pub async fn practice_get_session_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_get_session(
     state: State<'_, DesktopState>,
     id: String,
@@ -94,7 +94,7 @@ pub async fn practice_save_answer_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_save_answer(
     state: State<'_, DesktopState>,
     id: String,
@@ -113,7 +113,7 @@ pub async fn practice_submit_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_submit(
     state: State<'_, DesktopState>,
     id: String,
@@ -131,7 +131,7 @@ pub async fn practice_pause_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_pause(
     state: State<'_, DesktopState>,
     id: String,
@@ -147,7 +147,7 @@ pub async fn practice_resume_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_resume(
     state: State<'_, DesktopState>,
     id: String,
@@ -164,7 +164,7 @@ pub async fn practice_finish_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_finish(
     state: State<'_, DesktopState>,
     id: String,
@@ -182,7 +182,7 @@ pub async fn practice_upload_attachments_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_upload_attachments(
     state: State<'_, DesktopState>,
     id: String,
@@ -200,7 +200,7 @@ pub async fn practice_reorder_attachments_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_reorder_attachments(
     state: State<'_, DesktopState>,
     id: String,
@@ -219,7 +219,7 @@ pub async fn practice_process_attachment_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_process_attachment(
     state: State<'_, DesktopState>,
     id: String,
@@ -238,7 +238,7 @@ pub async fn practice_delete_attachment_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_delete_attachment(
     state: State<'_, DesktopState>,
     id: String,
@@ -256,7 +256,7 @@ pub async fn learning_attachment_content_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn learning_attachment_content(
     state: State<'_, DesktopState>,
     attachment_id: String,
@@ -274,7 +274,7 @@ pub async fn practice_trigger_recognition_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_trigger_recognition(
     state: State<'_, DesktopState>,
     id: String,
@@ -292,7 +292,7 @@ pub async fn practice_confirm_recognition_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_confirm_recognition(
     state: State<'_, DesktopState>,
     id: String,
@@ -305,7 +305,7 @@ pub async fn practice_recognition_capabilities_for(
 ) -> Result<RecognitionCapabilities, CommandError> {
     Ok(learning(application)?.recognition_capabilities().await)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn practice_recognition_capabilities(
     state: State<'_, DesktopState>,
 ) -> Result<RecognitionCapabilities, CommandError> {
@@ -320,7 +320,7 @@ pub async fn grading_list_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn grading_list(
     state: State<'_, DesktopState>,
     request: GradingFilter,
@@ -336,7 +336,7 @@ pub async fn grading_get_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn grading_get(
     state: State<'_, DesktopState>,
     id: String,
@@ -353,7 +353,7 @@ pub async fn grading_confirm_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn grading_confirm(
     state: State<'_, DesktopState>,
     id: String,
@@ -372,7 +372,7 @@ pub async fn grading_adjust_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn grading_adjust(
     state: State<'_, DesktopState>,
     id: String,
@@ -392,7 +392,7 @@ pub async fn grading_reject_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn grading_reject(
     state: State<'_, DesktopState>,
     id: String,
@@ -411,7 +411,7 @@ pub async fn grading_regrade_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn grading_regrade(
     state: State<'_, DesktopState>,
     id: String,
@@ -428,7 +428,7 @@ pub async fn grading_batch_confirm_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn grading_batch_confirm(
     state: State<'_, DesktopState>,
     request: BatchConfirmRequest,
@@ -444,7 +444,7 @@ pub async fn mistakes_list_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn mistakes_list(
     state: State<'_, DesktopState>,
     request: MistakeFilter,
@@ -461,7 +461,7 @@ pub async fn mistake_update_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn mistake_update(
     state: State<'_, DesktopState>,
     id: String,
@@ -478,7 +478,7 @@ pub async fn favorites_list_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn favorites_list(
     state: State<'_, DesktopState>,
     request: FavoriteFilter,
@@ -494,7 +494,7 @@ pub async fn favorite_create_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn favorite_create(
     state: State<'_, DesktopState>,
     request: CreateFavoriteRequest,
@@ -511,7 +511,7 @@ pub async fn favorite_update_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn favorite_update(
     state: State<'_, DesktopState>,
     id: String,
@@ -528,7 +528,7 @@ pub async fn reviews_list_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn reviews_list(
     state: State<'_, DesktopState>,
     request: ReviewFilter,
@@ -541,7 +541,7 @@ pub async fn review_summary_for(application: &Application) -> Result<ReviewSumma
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_summary(state: State<'_, DesktopState>) -> Result<ReviewSummary, CommandError> {
     review_summary_for(state.application()).await
 }
@@ -554,7 +554,7 @@ pub async fn review_get_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_get(
     state: State<'_, DesktopState>,
     id: String,
@@ -574,7 +574,7 @@ pub async fn review_events_for(
         .map_err(learning_error)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_events(
     state: State<'_, DesktopState>,
     id: String,
@@ -590,7 +590,7 @@ pub async fn reviews_events_all_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn reviews_events_all(
     state: State<'_, DesktopState>,
     request: ReviewEventFilter,
@@ -606,7 +606,7 @@ pub async fn review_pause_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_pause(
     state: State<'_, DesktopState>,
     id: String,
@@ -622,7 +622,7 @@ pub async fn review_resume_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_resume(
     state: State<'_, DesktopState>,
     id: String,
@@ -638,7 +638,7 @@ pub async fn review_master_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_master(
     state: State<'_, DesktopState>,
     id: String,
@@ -654,7 +654,7 @@ pub async fn review_reopen_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_reopen(
     state: State<'_, DesktopState>,
     id: String,
@@ -671,7 +671,7 @@ pub async fn review_create_session_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn review_create_session(
     state: State<'_, DesktopState>,
     request: CreateReviewSessionRequest,
@@ -688,7 +688,7 @@ pub async fn exams_list_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exams_list(
     state: State<'_, DesktopState>,
     request: ExamFilter,
@@ -701,7 +701,7 @@ pub async fn exam_get_for(application: &Application, id: &str) -> Result<ExamDet
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_get(
     state: State<'_, DesktopState>,
     id: String,
@@ -718,7 +718,7 @@ pub async fn exam_create_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_create(
     state: State<'_, DesktopState>,
     request: CreateExamRequest,
@@ -736,7 +736,7 @@ pub async fn exam_update_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_update(
     state: State<'_, DesktopState>,
     id: String,
@@ -753,7 +753,7 @@ pub async fn exam_archive_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_archive(
     state: State<'_, DesktopState>,
     id: String,
@@ -769,7 +769,7 @@ pub async fn exam_restore_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_restore(
     state: State<'_, DesktopState>,
     id: String,
@@ -785,7 +785,7 @@ pub async fn exam_publish_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_publish(
     state: State<'_, DesktopState>,
     id: String,
@@ -803,7 +803,7 @@ pub async fn exam_start_attempt_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_start_attempt(
     state: State<'_, DesktopState>,
     id: String,
@@ -821,7 +821,7 @@ pub async fn exam_list_attempts_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_list_attempts(
     state: State<'_, DesktopState>,
     request: ExamAttemptFilter,
@@ -837,7 +837,7 @@ pub async fn exam_get_attempt_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_get_attempt(
     state: State<'_, DesktopState>,
     id: String,
@@ -854,7 +854,7 @@ pub async fn exam_submit_attempt_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn exam_submit_attempt(
     state: State<'_, DesktopState>,
     id: String,
@@ -871,7 +871,7 @@ pub async fn statistics_overview_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn statistics_overview(
     state: State<'_, DesktopState>,
     request: StatsQuery,
@@ -887,7 +887,7 @@ pub async fn statistics_trends_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn statistics_trends(
     state: State<'_, DesktopState>,
     request: StatsTrendsQuery,
@@ -903,7 +903,7 @@ pub async fn statistics_knowledge_points_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn statistics_knowledge_points(
     state: State<'_, DesktopState>,
     request: StatsQuery,
@@ -919,7 +919,7 @@ pub async fn statistics_mistakes_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn statistics_mistakes(
     state: State<'_, DesktopState>,
     request: StatsQuery,
@@ -934,7 +934,7 @@ pub async fn statistics_rebuild_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn statistics_rebuild(
     state: State<'_, DesktopState>,
 ) -> Result<StatsRebuildResult, CommandError> {
@@ -948,7 +948,7 @@ pub async fn learning_settings_get_for(
         .await
         .map_err(learning_error)
 }
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn learning_settings_get(
     state: State<'_, DesktopState>,
 ) -> Result<LearningSettingsView, CommandError> {
@@ -965,7 +965,7 @@ pub async fn favorite_delete_for(
     Ok(DeletedPayload { deleted: true })
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn favorite_delete(
     state: State<'_, DesktopState>,
     id: String,
@@ -988,10 +988,175 @@ pub async fn learning_settings_update_for(
         .map_err(learning_error)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn learning_settings_update(
     state: State<'_, DesktopState>,
     request: UpdateLearningSettingsRequest,
 ) -> Result<LearningSettingsView, CommandError> {
     learning_settings_update_for(state.application(), request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aqb_domain::content::{
+        Difficulty, QuestionOption, QuestionSource, QuestionType, QuestionVersionSnapshot,
+    };
+    use aqb_infrastructure::{DataPaths, Database};
+    use serde_json::json;
+    use tauri::test::INVOKE_KEY;
+    use tauri::webview::InvokeRequest;
+    use tempfile::tempdir;
+
+    fn invoke(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        cmd: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        tauri::test::get_ipc_response(
+            webview,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(any(windows, target_os = "android")) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .expect("url"),
+                body: tauri::ipc::InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|body| body.deserialize::<serde_json::Value>().expect("json body"))
+    }
+
+    async fn seed(root: &std::path::Path) {
+        let paths = DataPaths::new(root);
+        paths.ensure().expect("paths");
+        let database = Database::connect(&paths.database_path())
+            .await
+            .expect("connect");
+        database.migrate().await.expect("migrate");
+        sqlx::query(
+            "INSERT INTO question_banks (id, name, sort_order, status, created_at, updated_at) \
+             VALUES ('bank-1', 'Bank', 0, 'active', 1, 1)",
+        )
+        .execute(database.pool())
+        .await
+        .expect("bank");
+        let options = vec![
+            QuestionOption {
+                key: "A".to_owned(),
+                text: "A".to_owned(),
+            },
+            QuestionOption {
+                key: "B".to_owned(),
+                text: "B".to_owned(),
+            },
+        ];
+        let snapshot = QuestionVersionSnapshot {
+            snapshot_version: 1,
+            bank_id: "bank-1".to_owned(),
+            category_id: None,
+            question_type: QuestionType::SingleChoice,
+            stem: "stem q1".to_owned(),
+            options: options.clone(),
+            answer_json: Some(json!("A")),
+            reference_answer: None,
+            explanation: None,
+            difficulty: Difficulty::Medium,
+            default_score: 5.0,
+            scoring_rubric: Vec::new(),
+            knowledge_points: Vec::new(),
+            tags: Vec::new(),
+            source: QuestionSource::default(),
+        };
+        sqlx::query(
+            "INSERT INTO questions \
+             (id, bank_id, type, stem, options_json, answer_json, difficulty, default_score, \
+              review_status, status, created_via, ai_generated, current_version_no, created_at, updated_at) \
+             VALUES ('q1', 'bank-1', 'single_choice', 'stem q1', ?, '\"A\"', 'medium', 5.0, \
+              'approved', 'active', 'manual', 0, 1, 1, 1)",
+        )
+        .bind(serde_json::to_string(&options).expect("options"))
+        .execute(database.pool())
+        .await
+        .expect("question");
+        sqlx::query(
+            "INSERT INTO question_versions \
+             (id, question_id, version_no, snapshot_json, snapshot_version, change_type, created_at) \
+             VALUES ('q1-v1', 'q1', 1, ?, 1, 'create', 1)",
+        )
+        .bind(serde_json::to_string(&snapshot).expect("snapshot"))
+        .execute(database.pool())
+        .await
+        .expect("version");
+    }
+
+    #[test]
+    fn learning_commands_accept_snake_case_arguments_and_idempotency_keys() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("com.aqb.next");
+        tauri::async_runtime::block_on(seed(&root));
+        let state = crate::initialize_desktop_state(&root).expect("desktop state");
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![
+                practice_create,
+                practice_process_attachment,
+                learning_attachment_content
+            ])
+            .build(tauri::generate_context!())
+            .expect("mock app");
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("webview");
+
+        let content = invoke(
+            &webview,
+            "learning_attachment_content",
+            json!({"attachment_id": "missing-attachment"}),
+        );
+        let content_error = content.expect_err("missing attachment");
+        assert!(
+            !content_error.to_string().contains("attachmentId"),
+            "attachment_id was not accepted: {content_error}"
+        );
+        assert!(
+            content_error.to_string().contains("附件不存在"),
+            "unexpected error: {content_error}"
+        );
+
+        let processed = invoke(
+            &webview,
+            "practice_process_attachment",
+            json!({"id": "missing-answer", "request": {}, "attachment_id": "missing-attachment"}),
+        );
+        let processed_error = processed.expect_err("missing answer");
+        assert!(
+            !processed_error.to_string().contains("attachmentId"),
+            "attachment_id was not accepted: {processed_error}"
+        );
+
+        let request = json!({
+            "request": {
+                "mode": "custom",
+                "bank_id": "bank-1",
+                "count": 1,
+                "question_ids": ["q1"],
+                "title": "IPC"
+            },
+            "idempotency_key": "ipc-create"
+        });
+        let first =
+            invoke(&webview, "practice_create", request.clone()).expect("first create succeeds");
+        let second = invoke(&webview, "practice_create", request).expect("replay succeeds");
+        assert_eq!(first["created"], json!(true), "first: {first}");
+        assert_eq!(second["created"], json!(false), "second: {second}");
+        assert_eq!(first["session"]["id"], second["session"]["id"]);
+    }
 }

@@ -190,8 +190,10 @@ async fn setup() -> Harness {
             service.clone(),
         )),
     );
-    let mut config = WorkerConfig::default();
-    config.worker_id = "stats-worker".to_owned();
+    let config = WorkerConfig {
+        worker_id: "stats-worker".to_owned(),
+        ..Default::default()
+    };
     let worker = Arc::new(JobWorker::new(job_repo, Arc::new(dispatcher), config));
     Harness {
         _temp: temp,
@@ -648,11 +650,20 @@ async fn settings_threshold_timezone_rebuild_and_trends() {
         .service
         .update_learning_settings(UpdateLearningSettingsRequest {
             stats_subjective_correct_ratio: 1.5,
-            ..defaults
+            ..defaults.clone()
         })
         .await
         .expect_err("invalid ratio");
     assert!(matches!(invalid_ratio, LearningError::Validation { .. }));
+    let zero_ratio = harness
+        .service
+        .update_learning_settings(UpdateLearningSettingsRequest {
+            stats_subjective_correct_ratio: 0.0,
+            ..defaults.clone()
+        })
+        .await
+        .expect_err("zero ratio would mark every subjective answer correct");
+    assert!(matches!(zero_ratio, LearningError::Validation { .. }));
 
     sqlx::query(
         "UPDATE learning_stats_state SET timezone = 'UTC', caliber_version = 0 WHERE id = 1",
@@ -673,4 +684,32 @@ async fn settings_threshold_timezone_rebuild_and_trends() {
     assert_eq!(repaired, ("America/New_York".to_owned(), 1));
 
     let _ = json!({"ok": true});
+}
+
+#[tokio::test]
+async fn concurrent_stats_reads_and_rebuilds_are_serialized() {
+    let harness = setup().await;
+    sqlx::query("UPDATE learning_stats_state SET rebuilt_at = 0, caliber_version = 0")
+        .execute(harness.database.pool())
+        .await
+        .expect("mark stale");
+    let service = harness.service.clone();
+    let read1 = service.stats_overview(StatsQuery::default());
+    let read2 = service.stats_overview(StatsQuery::default());
+    let rebuild1 = service.stats_rebuild();
+    let rebuild2 = service.stats_rebuild();
+    let (read1, read2, rebuild1, rebuild2) = tokio::join!(read1, read2, rebuild1, rebuild2);
+    read1.expect("overview one");
+    read2.expect("overview two");
+    rebuild1.expect("rebuild one");
+    rebuild2.expect("rebuild two");
+    let state: (String, i64, i64) = sqlx::query_as(
+        "SELECT timezone, caliber_version, rebuilt_at FROM learning_stats_state WHERE id = 1",
+    )
+    .fetch_one(harness.database.pool())
+    .await
+    .expect("state");
+    assert_eq!(state.0, "Asia/Shanghai");
+    assert_eq!(state.1, 1);
+    assert!(state.2 > 0);
 }

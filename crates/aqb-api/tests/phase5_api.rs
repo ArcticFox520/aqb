@@ -1,5 +1,4 @@
 use aqb_api::router;
-use aqb_common::now_ms;
 use aqb_domain::content::{
     Difficulty, QuestionOption, QuestionSource, QuestionType, QuestionVersionSnapshot,
 };
@@ -15,7 +14,7 @@ use tower::ServiceExt;
 
 struct ApiHarness {
     _temp: tempfile::TempDir,
-    database: Database,
+    _database: Database,
     app: Router,
 }
 
@@ -33,7 +32,7 @@ async fn setup() -> ApiHarness {
         .expect("runtime");
     ApiHarness {
         _temp: temp,
-        database,
+        _database: database,
         app: router(runtime.application),
     }
 }

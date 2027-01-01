@@ -35,19 +35,40 @@ export function PracticePage() {
   const [count, setCount] = useState(10)
   const [title, setTitle] = useState('')
   const [bankId, setBankId] = useState('')
+  const [categoryIds, setCategoryIds] = useState('')
+  const [knowledgePointIds, setKnowledgePointIds] = useState('')
+  const [types, setTypes] = useState('')
+  const [difficulties, setDifficulties] = useState('')
   const [questionIds, setQuestionIds] = useState('')
+  const [seed, setSeed] = useState('')
   const [previewText, setPreviewText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  function selection() {
+  function splitList(value: string) {
+    return value
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item !== '')
+  }
+
+  function parseSeed(): number | null {
+    const trimmed = seed.trim()
+    if (trimmed === '') return null
+    const value = Number(trimmed)
+    return Number.isFinite(value) && value >= 0 ? value : null
+  }
+
+  function selection(seedOverride?: number | null) {
     return {
       mode,
       bank_id: bankId.trim() === '' ? null : bankId.trim(),
+      category_ids: splitList(categoryIds),
+      knowledge_point_ids: splitList(knowledgePointIds),
+      types: splitList(types),
+      difficulties: splitList(difficulties),
       count,
-      question_ids: questionIds
-        .split(',')
-        .map((value) => value.trim())
-        .filter((value) => value !== ''),
+      question_ids: splitList(questionIds),
+      random_seed: seedOverride ?? parseSeed(),
     }
   }
 
@@ -55,6 +76,9 @@ export function PracticePage() {
     mutationFn: () => client.practice.preview(selection()),
     onSuccess: (result) => {
       setError(null)
+      if (result.random_seed !== null) {
+        setSeed(String(result.random_seed))
+      }
       setPreviewText(
         `可用 ${result.available}，请求 ${result.requested}，将选中 ${result.selected_count} 题` +
           (result.missing_question_ids.length > 0
@@ -68,7 +92,10 @@ export function PracticePage() {
   const createMutation = useMutation({
     mutationFn: () =>
       client.practice.create(
-        { ...selection(), title: title.trim() === '' ? null : title.trim() },
+        {
+          ...selection(),
+          title: title.trim() === '' ? null : title.trim(),
+        },
         newIdempotencyKey(),
       ),
     onSuccess: (result) => {
@@ -140,6 +167,44 @@ export function PracticePage() {
                 placeholder="留空则不限题库"
               />
             </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="practice-categories">分类 ID（逗号分隔）</Label>
+                <Input
+                  id="practice-categories"
+                  value={categoryIds}
+                  onChange={(event) => setCategoryIds(event.target.value)}
+                  placeholder="可选"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="practice-knowledge">知识点 ID（逗号分隔）</Label>
+                <Input
+                  id="practice-knowledge"
+                  value={knowledgePointIds}
+                  onChange={(event) => setKnowledgePointIds(event.target.value)}
+                  placeholder="knowledge 模式必填"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="practice-types">题型（逗号分隔）</Label>
+                <Input
+                  id="practice-types"
+                  value={types}
+                  onChange={(event) => setTypes(event.target.value)}
+                  placeholder="如 single_choice,short_answer"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="practice-difficulties">难度（逗号分隔）</Label>
+                <Input
+                  id="practice-difficulties"
+                  value={difficulties}
+                  onChange={(event) => setDifficulties(event.target.value)}
+                  placeholder="easy,medium,hard"
+                />
+              </div>
+            </div>
             <div className="space-y-1">
               <Label htmlFor="practice-custom">自定义题目 ID（逗号分隔）</Label>
               <Input
@@ -147,6 +212,15 @@ export function PracticePage() {
                 value={questionIds}
                 onChange={(event) => setQuestionIds(event.target.value)}
                 placeholder="custom 模式必填"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="practice-seed">随机种子（可选）</Label>
+              <Input
+                id="practice-seed"
+                value={seed}
+                onChange={(event) => setSeed(event.target.value)}
+                placeholder="预览后会自动填入，创建时复用同一随机种子"
               />
             </div>
             <div className="space-y-1">

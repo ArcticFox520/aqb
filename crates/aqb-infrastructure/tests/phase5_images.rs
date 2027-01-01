@@ -312,8 +312,10 @@ async fn setup(config: Setup) -> Harness {
             service.clone(),
         )),
     );
-    let mut worker_config = WorkerConfig::default();
-    worker_config.worker_id = "image-test-worker".to_owned();
+    let worker_config = WorkerConfig {
+        worker_id: "image-test-worker".to_owned(),
+        ..Default::default()
+    };
     let worker = Arc::new(JobWorker::new(
         jobs.clone(),
         Arc::new(dispatcher),
@@ -1199,4 +1201,136 @@ async fn image_grading_routes_to_vision_and_falls_back_without_vision() {
         record,
         ("failed".to_owned(), Some("vision_unavailable".to_owned()))
     );
+}
+
+#[tokio::test]
+async fn auto_recognition_uses_ocr_when_vision_binding_is_missing() {
+    let harness = setup(Setup {
+        ai: true,
+        vision: false,
+        ocr: true,
+    })
+    .await;
+    let (_, answer_id) = create_draft(&harness, None).await;
+    let attachment = upload_one(&harness, &answer_id, "shot.png", png_bytes(20, 10)).await;
+    harness.ocr.push(Ok(OcrText {
+        text: "42".to_owned(),
+        confidence: Some(0.9),
+    }));
+    let triggered = harness
+        .service
+        .trigger_recognition(
+            &answer_id,
+            TriggerRecognitionRequest {
+                attachment_ids: None,
+                method: Some("auto".to_owned()),
+            },
+        )
+        .await
+        .expect("auto recognition should fall back to local OCR");
+    assert_eq!(triggered.recognition_status, "pending");
+    let ran = harness
+        .worker
+        .run_once()
+        .await
+        .expect("worker")
+        .expect("job");
+    assert_eq!(ran.status, JobStatus::Succeeded);
+    let stored: (String, Option<String>) =
+        sqlx::query_as("SELECT recognition_status, ocr_text FROM answer_attachments WHERE id = ?")
+            .bind(&attachment.id)
+            .fetch_one(harness.database.pool())
+            .await
+            .expect("attachment");
+    assert_eq!(stored, ("recognized".to_owned(), Some("42".to_owned())));
+
+    let vision_error = harness
+        .service
+        .trigger_recognition(
+            &answer_id,
+            TriggerRecognitionRequest {
+                attachment_ids: None,
+                method: Some("vision".to_owned()),
+            },
+        )
+        .await
+        .expect_err("vision-only recognition still requires a vision binding");
+    assert!(matches!(vision_error, LearningError::Conflict { .. }));
+}
+
+#[tokio::test]
+async fn regrade_keeps_image_grading_for_image_and_mixed_answers() {
+    for answer_text in [None, Some("文字答案")] {
+        let harness = setup(Setup {
+            ai: true,
+            vision: true,
+            ocr: true,
+        })
+        .await;
+        let (session_id, answer_id) = create_draft(&harness, answer_text).await;
+        upload_one(&harness, &answer_id, "shot.png", png_bytes(20, 10)).await;
+        harness.client.push_success(
+            r#"{"score":4.0,"reason":"图片评分","scoring_points":[],"confidence":0.8}"#,
+        );
+        let submitted = harness
+            .service
+            .submit_practice(&session_id, SubmitPracticeRequest::default(), None)
+            .await
+            .expect("submit");
+        assert_eq!(submitted.submitted[0].grading_status, "queued");
+        harness
+            .worker
+            .run_once()
+            .await
+            .expect("worker")
+            .expect("image grading job");
+        let grading_id: String = sqlx::query_scalar(
+            "SELECT id FROM grading_records WHERE answer_id = ? AND is_current = 1",
+        )
+        .bind(&answer_id)
+        .fetch_one(harness.database.pool())
+        .await
+        .expect("grading");
+        harness.client.push_success(
+            r#"{"score":3.5,"reason":"图片重判","scoring_points":[],"confidence":0.8}"#,
+        );
+        let regraded = harness
+            .service
+            .regrade_grading(&grading_id, None)
+            .await
+            .expect("image regrade");
+        assert_eq!(regraded.grading_status, "queued");
+        let job_kind: String = sqlx::query_scalar("SELECT kind FROM jobs WHERE id = ?")
+            .bind(&regraded.job_id)
+            .fetch_one(harness.database.pool())
+            .await
+            .expect("job kind");
+        assert_eq!(job_kind, "image_grading");
+    }
+}
+
+#[tokio::test]
+async fn concurrent_recognition_triggers_conflict_instead_of_backend_error() {
+    let harness = setup(Setup {
+        ai: false,
+        vision: false,
+        ocr: true,
+    })
+    .await;
+    let (_, answer_id) = create_draft(&harness, None).await;
+    let _ = upload_one(&harness, &answer_id, "shot.png", png_bytes(20, 10)).await;
+    let service = harness.service.clone();
+    let first = service.trigger_recognition(&answer_id, TriggerRecognitionRequest::default());
+    let second = service.trigger_recognition(&answer_id, TriggerRecognitionRequest::default());
+    let (first, second) = tokio::join!(first, second);
+    let mut ok = 0;
+    let mut conflict = 0;
+    for result in [first, second] {
+        match result {
+            Ok(_) => ok += 1,
+            Err(LearningError::Conflict { .. }) => conflict += 1,
+            Err(error) => panic!("concurrent recognition must not return backend error: {error:?}"),
+        }
+    }
+    assert_eq!((ok, conflict), (1, 1));
 }
