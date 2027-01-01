@@ -43,7 +43,8 @@ async fn settings_crud_updates_version_and_survives_reopen() {
         .unwrap();
     assert_eq!(updated.value, json!("light"));
     assert_eq!(updated.version, 2);
-    assert_eq!(repository.list().await.unwrap().len(), 1);
+    // Phase 5 seeds four learning settings; the explicit test setting is the fifth.
+    assert_eq!(repository.list().await.unwrap().len(), 5);
 
     let paths = DataPaths::new(temp.path().join("aqb-next"));
     let reopened = Database::connect(&paths.database_path())

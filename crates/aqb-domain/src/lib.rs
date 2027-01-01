@@ -6,6 +6,7 @@ pub mod content;
 pub mod document;
 pub mod generation;
 pub mod jobs;
+pub mod learning;
 pub mod settings;
 
 pub use ai::*;
@@ -14,4 +15,5 @@ pub use content::*;
 pub use document::*;
 pub use generation::*;
 pub use jobs::{Job, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
+pub use learning::*;
 pub use settings::AppSetting;

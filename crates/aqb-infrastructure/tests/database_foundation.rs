@@ -28,6 +28,8 @@ const EXPECTED_TABLES: &[&str] = &[
     "jobs",
     "knowledge_points",
     "learning_daily_stats",
+    "learning_events",
+    "learning_stats_state",
     "mistakes",
     "practice_answers",
     "practice_sessions",
@@ -38,6 +40,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "question_tags",
     "question_versions",
     "questions",
+    "request_idempotency",
     "review_events",
     "review_schedules",
 ];
@@ -580,6 +583,7 @@ async fn migrations_upgrade_an_existing_phase_2_database() {
             20270101000003,
             20270101000004,
             20270101000005,
+            20270101000006,
         ]
     );
     let surviving: i64 =
@@ -652,6 +656,7 @@ async fn phase_4_migration_adds_generation_idempotency_and_job_filter_index() {
             20270101000003,
             20270101000004,
             20270101000005,
+            20270101000006,
         ]
     );
     let existing: Option<String> = sqlx::query_scalar(
