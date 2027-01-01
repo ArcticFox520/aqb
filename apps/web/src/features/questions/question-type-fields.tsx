@@ -1,4 +1,8 @@
-import { useFieldArray, type UseFormReturn } from 'react-hook-form'
+import {
+  useFieldArray,
+  useWatch,
+  type UseFormReturn,
+} from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -34,13 +38,12 @@ export function QuestionTypeFields({
 }) {
   const {
     register,
-    watch,
     setValue,
     control,
     formState: { errors },
   } = form
-  const questionType = watch('question_type')
-  const options = watch('options') ?? []
+  const questionType = useWatch({ control, name: 'question_type' })
+  const options = useWatch({ control, name: 'options' }) ?? []
   const { fields, append, remove, replace } = useFieldArray({
     control,
     name: 'options',

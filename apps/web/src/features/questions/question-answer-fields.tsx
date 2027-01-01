@@ -1,4 +1,4 @@
-import type { UseFormReturn } from 'react-hook-form'
+import { useWatch, type UseFormReturn } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -15,16 +15,19 @@ export function QuestionAnswerFields({
 }) {
   const {
     register,
-    watch,
     setValue,
     formState: { errors },
   } = form
-  const questionType = watch('question_type')
-  const options = watch('options') ?? []
-  const singleAnswer = watch('single_answer') ?? ''
-  const multipleAnswers = watch('multiple_answers') ?? []
-  const trueFalseAnswer = watch('true_false_answer') ?? 'true'
-  const fillBlankAnswers = watch('fill_blank_answers') ?? ['']
+  const questionType = useWatch({ control: form.control, name: 'question_type' })
+  const options = useWatch({ control: form.control, name: 'options' }) ?? []
+  const singleAnswer =
+    useWatch({ control: form.control, name: 'single_answer' }) ?? ''
+  const multipleAnswers =
+    useWatch({ control: form.control, name: 'multiple_answers' }) ?? []
+  const trueFalseAnswer =
+    useWatch({ control: form.control, name: 'true_false_answer' }) ?? 'true'
+  const fillBlankAnswers =
+    useWatch({ control: form.control, name: 'fill_blank_answers' }) ?? ['']
 
   const optionKeys = options
     .map((option) => option.key.trim())

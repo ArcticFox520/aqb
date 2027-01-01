@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useFieldArray, useForm } from 'react-hook-form'
+import { useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AqbClientError } from '@/lib/api-contract'
@@ -73,7 +73,6 @@ export function QuestionForm({
   const {
     register,
     handleSubmit,
-    watch,
     setValue,
     reset,
     control,
@@ -86,11 +85,14 @@ export function QuestionForm({
     }
   }, [mode, question, reset])
 
+  const watchedBankId = useWatch({ control, name: 'bank_id' })
   const selectedBankId =
-    mode === 'edit' ? (question?.bank_id ?? '') : (watch('bank_id') ?? '')
-  const selectedKpIds = watch('knowledge_point_ids') ?? []
-  const selectedPrimaryId = watch('primary_knowledge_point_id') ?? ''
-  const selectedTagIds = watch('tag_ids') ?? []
+    mode === 'edit' ? (question?.bank_id ?? '') : (watchedBankId ?? '')
+  const selectedKpIds =
+    useWatch({ control, name: 'knowledge_point_ids' }) ?? []
+  const selectedPrimaryId =
+    useWatch({ control, name: 'primary_knowledge_point_id' }) ?? ''
+  const selectedTagIds = useWatch({ control, name: 'tag_ids' }) ?? []
 
   const categoriesQuery = useCategories(selectedBankId || undefined)
   const categories = categoriesQuery.data?.items ?? EMPTY_CATEGORIES

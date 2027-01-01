@@ -229,6 +229,7 @@ describe('QuestionEditorPage', () => {
           path="/questions/:id/edit"
           element={<QuestionEditorPage />}
         />
+        <Route path="/questions/:id" element={<div>详情</div>} />
       </Routes>,
       makeMockClient({ questions: { get, update } }),
       { initialEntries: ['/questions/q-1/edit'] },
@@ -289,6 +290,7 @@ describe('QuestionEditorPage', () => {
           path="/questions/:id/edit"
           element={<QuestionEditorPage />}
         />
+        <Route path="/questions/:id" element={<div>详情</div>} />
       </Routes>,
       makeMockClient({ questions: { get, update } }),
       { initialEntries: ['/questions/q-1/edit'] },
