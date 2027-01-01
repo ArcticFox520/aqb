@@ -1,0 +1,14 @@
+{
+  "name": "aqb-next",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "dev": "pnpm --filter @aqb/web dev",
+    "build": "pnpm --filter @aqb/web build",
+    "build:web": "pnpm --filter @aqb/web build",
+    "lint": "pnpm --filter @aqb/web lint",
+    "typecheck": "pnpm --filter @aqb/web typecheck",
+    "test": "pnpm --filter @aqb/web test"
+  }
+}
