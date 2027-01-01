@@ -58,6 +58,7 @@ impl BackupStatus {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewBackupRecord {
+    pub id: Option<String>,
     pub filename: String,
     pub relative_path: String,
     pub format_version: i32,

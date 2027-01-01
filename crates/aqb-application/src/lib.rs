@@ -7,6 +7,7 @@ use aqb_common::{AppError, AppInfo, ErrorCode, HealthReport, HealthStatus};
 use async_trait::async_trait;
 
 pub mod ai;
+pub mod backup;
 pub mod content;
 pub mod document;
 pub mod generation;
@@ -17,6 +18,7 @@ pub mod repositories;
 pub mod settings;
 
 use ai::AiService;
+use backup::BackupApplication;
 use content::ContentService;
 use document::DocumentService;
 use generation::GenerationService;
@@ -43,6 +45,7 @@ pub struct Application {
     learning: Option<Arc<LearningService>>,
     jobs: Option<Arc<JobService>>,
     settings: Option<Arc<SettingsService>>,
+    backups: Option<Arc<dyn BackupApplication>>,
     gate: OperationGate,
 }
 
@@ -59,6 +62,7 @@ impl fmt::Debug for Application {
             .field("has_learning", &self.learning.is_some())
             .field("has_jobs", &self.jobs.is_some())
             .field("has_settings", &self.settings.is_some())
+            .field("has_backups", &self.backups.is_some())
             .field("has_gate", &true)
             .finish()
     }
@@ -76,6 +80,7 @@ impl Application {
             learning: None,
             jobs: None,
             settings: None,
+            backups: None,
             gate: OperationGate::new(),
         }
     }
@@ -118,6 +123,11 @@ impl Application {
 
     pub fn with_settings(mut self, settings: Arc<SettingsService>) -> Self {
         self.settings = Some(settings);
+        self
+    }
+
+    pub fn with_backups(mut self, backups: Arc<dyn BackupApplication>) -> Self {
+        self.backups = Some(backups);
         self
     }
 
@@ -168,6 +178,12 @@ impl Application {
         self.settings
             .as_deref()
             .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "设置服务不可用"))
+    }
+
+    pub fn backups(&self) -> Result<&dyn BackupApplication, AppError> {
+        self.backups
+            .as_deref()
+            .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "备份服务不可用"))
     }
 
     pub fn jobs(&self) -> Result<&JobService, AppError> {

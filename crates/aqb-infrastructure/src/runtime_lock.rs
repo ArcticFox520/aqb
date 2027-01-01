@@ -51,3 +51,34 @@ impl Drop for DataRootLock {
         let _: io::Result<()> = self.file.unlock();
     }
 }
+
+/// Exclusive maintenance lock used by restore coordination.
+pub struct MaintenanceLock {
+    file: File,
+}
+
+impl MaintenanceLock {
+    pub fn acquire(paths: &DataPaths) -> Result<Self, StorageError> {
+        let lock_path = paths.maintenance_lock_path();
+        if let Some(parent) = lock_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { file }),
+            Err(TryLockError::WouldBlock) => Err(StorageError::MaintenanceLocked),
+            Err(TryLockError::Error(error)) => Err(StorageError::Io(error)),
+        }
+    }
+}
+
+impl Drop for MaintenanceLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}

@@ -88,7 +88,12 @@ impl BackupRepository for SqliteBackupRepository {
               includes_uploads, includes_documents, job_id, note, created_at) \
              VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?) RETURNING *",
         )
-        .bind(Uuid::new_v4().to_string())
+        .bind(
+            record
+                .id
+                .clone()
+                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+        )
         .bind(&record.filename)
         .bind(&record.relative_path)
         .bind(record.format_version)

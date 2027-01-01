@@ -7,10 +7,20 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
-use aqb_application::repositories::{BackupRepository, RepositoryError};
+use aqb_application::backup::{
+    BackupApplication, BackupFilter, BackupView, CreateBackupRequest, RestorePrepareResult,
+    RestoreStatus,
+};
+use aqb_application::content::Page;
+use aqb_application::ops::OperationGate;
+use aqb_application::repositories::{BackupRepository, RepositoryError, SettingsRepository};
 use aqb_common::now_ms;
+use aqb_common::{AppError, ErrorCode};
 use aqb_domain::{BackupRecord, BackupStatus, BackupType, NewBackupRecord};
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -27,11 +37,18 @@ pub const BACKUP_FORMAT: &str = "aqb-backup";
 pub const BACKUP_FORMAT_VERSION: i32 = 1;
 pub const BACKUP_DATABASE_FILE: &str = "database.sqlite";
 pub const BACKUP_MANIFEST_FILE: &str = "manifest.json";
+pub const CONTENT_AREAS: &[&str] = &["uploads", "documents", "pages", "answers", "config"];
+pub const PROTECTED_AREAS: &[&str] = &[
+    "backups", "logs", "indexes", "exports", "imports", "secrets",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupOptions {
     pub include_uploads: bool,
     pub include_documents: bool,
+    pub include_pages: bool,
+    pub include_answers: bool,
+    pub include_config: bool,
     pub backup_type: BackupType,
     pub job_id: Option<String>,
     pub note: Option<String>,
@@ -42,6 +59,9 @@ impl Default for BackupOptions {
         Self {
             include_uploads: true,
             include_documents: true,
+            include_pages: true,
+            include_answers: true,
+            include_config: true,
             backup_type: BackupType::Manual,
             job_id: None,
             note: None,
@@ -62,6 +82,14 @@ pub struct BackupManifest {
     pub database_sha256: String,
     pub includes_uploads: bool,
     pub includes_documents: bool,
+    #[serde(default)]
+    pub backup_id: Option<String>,
+    #[serde(default)]
+    pub backup_type: Option<String>,
+    #[serde(default)]
+    pub included_areas: Option<Vec<String>>,
+    #[serde(default)]
+    pub excluded_areas: Option<Vec<String>>,
     pub files: Vec<BackupFileEntry>,
 }
 
@@ -87,24 +115,69 @@ pub enum BackupError {
     Serialization(#[from] serde_json::Error),
     #[error("backup failed: {0}")]
     Failed(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("{0}")]
+    NotFound(String),
 }
 
 /// Creates snapshot archives and records them through [`BackupRepository`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BackupService {
     database: Database,
     paths: DataPaths,
+    gate: Option<OperationGate>,
+    settings: Option<Arc<dyn SettingsRepository>>,
 }
 
 impl BackupService {
     pub fn new(database: Database, paths: DataPaths) -> Self {
-        Self { database, paths }
+        Self {
+            database,
+            paths,
+            gate: None,
+            settings: None,
+        }
     }
 
-    /// Create a new archive. The archive name is unique and is never allowed to
-    /// overwrite an existing file.
+    pub fn with_gate(mut self, gate: OperationGate) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsRepository>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+
+    pub(crate) fn paths(&self) -> &DataPaths {
+        &self.paths
+    }
+
+    pub(crate) fn gate(&self) -> Option<&OperationGate> {
+        self.gate.as_ref()
+    }
+
+    /// Create a new archive while holding the write gate exclusively.
     pub async fn create(&self, options: BackupOptions) -> Result<BackupRecord, BackupError> {
+        let _guard = match &self.gate {
+            Some(gate) => Some(gate.clone().acquire_exclusive().await),
+            None => None,
+        };
+        self.create_inner(options).await
+    }
+
+    /// Create a new archive. Callers that already hold the write gate use this.
+    pub(crate) async fn create_inner(
+        &self,
+        options: BackupOptions,
+    ) -> Result<BackupRecord, BackupError> {
         let created_at = now_ms();
+        let backup_id = Uuid::new_v4().to_string();
         let filename = format!("aqb-backup-{created_at}-{}.zip", Uuid::new_v4().simple());
         let relative_path = format!("data/backups/{filename}");
         if let Err(error) = self.paths.ensure() {
@@ -145,6 +218,7 @@ impl BackupService {
         let repository = SqliteBackupRepository::new(self.database.clone());
         let record = repository
             .create(&NewBackupRecord {
+                id: Some(backup_id.clone()),
                 filename: filename.clone(),
                 relative_path: relative_path.clone(),
                 format_version: BACKUP_FORMAT_VERSION,
@@ -187,7 +261,12 @@ impl BackupService {
                     )
                     .await
                 {
-                    Ok(Some(updated)) => Ok(updated),
+                    Ok(Some(updated)) => {
+                        if matches!(options.backup_type, BackupType::Manual | BackupType::Auto) {
+                            self.apply_retention().await;
+                        }
+                        Ok(updated)
+                    }
                     Ok(None) => {
                         self.remove_archive(&record);
                         Err(BackupError::Failed(
@@ -227,6 +306,7 @@ impl BackupService {
         let repository = SqliteBackupRepository::new(self.database.clone());
         let record = repository
             .create(&NewBackupRecord {
+                id: None,
                 filename: filename.to_owned(),
                 relative_path: relative_path.to_owned(),
                 format_version: BACKUP_FORMAT_VERSION,
@@ -263,11 +343,10 @@ impl BackupService {
         schema_version: i64,
     ) -> Result<ArchiveArtifact, BackupError> {
         let mut collected = Vec::new();
-        if options.include_uploads {
-            collect_files("uploads", &self.paths.uploads_dir(), &mut collected)?;
-        }
-        if options.include_documents {
-            collect_files("documents", &self.paths.documents_dir(), &mut collected)?;
+        for (area, include, directory) in area_directories(&self.paths, options) {
+            if include {
+                collect_files(area, &directory, &mut collected)?;
+            }
         }
         collected.sort_by(|left, right| {
             (left.area, &left.relative_path).cmp(&(right.area, &right.relative_path))
@@ -298,6 +377,8 @@ impl BackupService {
                 });
             }
 
+            let included_areas = included_areas(options);
+            let excluded_areas = excluded_areas(options);
             let manifest = BackupManifest {
                 format: BACKUP_FORMAT.to_owned(),
                 format_version: BACKUP_FORMAT_VERSION,
@@ -309,6 +390,10 @@ impl BackupService {
                 database_sha256,
                 includes_uploads: options.include_uploads,
                 includes_documents: options.include_documents,
+                backup_id: Some(record.id.clone()),
+                backup_type: Some(options.backup_type.as_str().to_owned()),
+                included_areas: Some(included_areas),
+                excluded_areas: Some(excluded_areas),
                 files,
             };
             let manifest_json = serde_json::to_vec_pretty(&manifest)?;
@@ -327,12 +412,425 @@ impl BackupService {
         Ok(ArchiveArtifact { size_bytes, sha256 })
     }
 
+    pub async fn list(&self, filter: BackupFilter) -> Result<Page<BackupView>, BackupError> {
+        let page = filter.page.max(1);
+        let page_size = filter.page_size.clamp(1, 200);
+        let repository = SqliteBackupRepository::new(self.database.clone());
+        let include_deleted = filter.include_deleted || filter.status.as_deref() == Some("deleted");
+        let records = repository.list(500, include_deleted).await?;
+        let mut views: Vec<BackupView> = records
+            .into_iter()
+            .filter(|record| {
+                filter
+                    .backup_type
+                    .as_deref()
+                    .is_none_or(|kind| record.backup_type.as_str() == kind)
+                    && filter
+                        .status
+                        .as_deref()
+                        .is_none_or(|status| record.status.as_str() == status)
+            })
+            .map(|record| self.view_for_record(record))
+            .collect();
+        let total = views.len() as i64;
+        let offset = ((page - 1) * page_size) as usize;
+        let items = if offset >= views.len() {
+            Vec::new()
+        } else {
+            views
+                .split_off(offset)
+                .into_iter()
+                .take(page_size as usize)
+                .collect()
+        };
+        Ok(Page {
+            items,
+            total,
+            page,
+            page_size,
+        })
+    }
+
+    pub async fn get(&self, id: &str) -> Result<Option<BackupView>, BackupError> {
+        let repository = SqliteBackupRepository::new(self.database.clone());
+        Ok(repository
+            .get(id)
+            .await?
+            .map(|record| self.view_for_record(record)))
+    }
+
+    pub async fn delete(&self, id: &str) -> Result<bool, BackupError> {
+        let _guard = match &self.gate {
+            Some(gate) => Some(gate.clone().acquire_exclusive().await),
+            None => None,
+        };
+        let repository = SqliteBackupRepository::new(self.database.clone());
+        let Some(record) = repository.get(id).await? else {
+            return Err(BackupError::NotFound("备份不存在".to_owned()));
+        };
+        if record.deleted_at.is_some() {
+            return Ok(false);
+        }
+        if record.status == BackupStatus::Running || record.status == BackupStatus::Pending {
+            return Err(BackupError::Conflict("备份进行中，不能删除".to_owned()));
+        }
+        self.delete_record(&record).await?;
+        Ok(true)
+    }
+
+    async fn delete_inner(&self, record: &BackupRecord) -> Result<(), BackupError> {
+        self.delete_record(record).await
+    }
+
+    async fn delete_record(&self, record: &BackupRecord) -> Result<(), BackupError> {
+        let repository = SqliteBackupRepository::new(self.database.clone());
+        if let Some(updated) = repository
+            .get(&record.id)
+            .await?
+            .filter(|current| current.deleted_at.is_none())
+        {
+            let path = self.paths.backups_dir().join(&updated.filename);
+            if path.is_file() {
+                std::fs::remove_file(&path)?;
+            }
+            repository.mark_deleted(&updated.id, now_ms()).await?;
+        }
+        Ok(())
+    }
+
+    async fn apply_retention(&self) {
+        let retention = match &self.settings {
+            Some(settings) => settings
+                .get("backup.retention_count")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|setting| setting.value.as_i64())
+                .unwrap_or(20)
+                .clamp(1, 100),
+            None => 20,
+        };
+        let repository = SqliteBackupRepository::new(self.database.clone());
+        let Ok(records) = repository.list(500, false).await else {
+            return;
+        };
+        let mut regular: Vec<&BackupRecord> = records
+            .iter()
+            .filter(|record| {
+                matches!(record.backup_type, BackupType::Manual | BackupType::Auto)
+                    && record.status == BackupStatus::Succeeded
+                    && record.deleted_at.is_none()
+            })
+            .collect();
+        regular.sort_by_key(|record| {
+            std::cmp::Reverse((
+                record.completed_at.unwrap_or(record.created_at),
+                record.created_at,
+            ))
+        });
+        for record in regular.into_iter().skip(retention as usize) {
+            let _ = self.delete_inner(record).await;
+        }
+        let mut pre_restore: Vec<&BackupRecord> = records
+            .iter()
+            .filter(|record| {
+                record.backup_type == BackupType::PreRestore
+                    && record.status == BackupStatus::Succeeded
+                    && record.deleted_at.is_none()
+            })
+            .collect();
+        pre_restore.sort_by_key(|record| {
+            std::cmp::Reverse((
+                record.completed_at.unwrap_or(record.created_at),
+                record.created_at,
+            ))
+        });
+        for record in pre_restore.into_iter().skip(3) {
+            let _ = self.delete_inner(record).await;
+        }
+    }
+
+    fn manifest_for_record(&self, record: &BackupRecord) -> Option<BackupManifest> {
+        let path = self.paths.backups_dir().join(&record.filename);
+        let file = File::open(path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let mut entry = archive.by_name(BACKUP_MANIFEST_FILE).ok()?;
+        let mut raw = String::new();
+        entry.read_to_string(&mut raw).ok()?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    fn view_for_record(&self, record: BackupRecord) -> BackupView {
+        let manifest = self.manifest_for_record(&record);
+        let (included_areas, excluded_areas) = if let Some(manifest) = &manifest {
+            (
+                manifest.included_areas.clone().unwrap_or_else(|| {
+                    fallback_included_areas(record.includes_uploads, record.includes_documents)
+                }),
+                manifest.excluded_areas.clone().unwrap_or_else(|| {
+                    fallback_excluded_areas(record.includes_uploads, record.includes_documents)
+                }),
+            )
+        } else {
+            (
+                fallback_included_areas(record.includes_uploads, record.includes_documents),
+                fallback_excluded_areas(record.includes_uploads, record.includes_documents),
+            )
+        };
+        let backup_type = manifest
+            .and_then(|manifest| manifest.backup_type)
+            .unwrap_or_else(|| record.backup_type.as_str().to_owned());
+        BackupView {
+            id: record.id,
+            filename: record.filename,
+            backup_type,
+            status: record.status.as_str().to_owned(),
+            format_version: record.format_version,
+            size_bytes: record.size_bytes,
+            sha256: record.sha256,
+            includes_uploads: record.includes_uploads,
+            includes_documents: record.includes_documents,
+            included_areas,
+            excluded_areas,
+            note: record.note,
+            error_message: record.error_message,
+            created_at: record.created_at,
+            completed_at: record.completed_at,
+            last_restored_at: record.last_restored_at,
+            restore_count: record.restore_count,
+        }
+    }
+
+    pub async fn restore_prepare(
+        &self,
+        backup_id: &str,
+    ) -> Result<RestorePrepareResult, BackupError> {
+        crate::restore::prepare_restore(self, backup_id).await
+    }
+
+    pub async fn restore_status(&self) -> Result<RestoreStatus, BackupError> {
+        crate::restore::read_restore_status(&self.paths).await
+    }
+
+    pub async fn complete_pending_restore(
+        paths: &DataPaths,
+    ) -> Result<Option<RestoreStatus>, BackupError> {
+        crate::restore::complete_pending_restore(paths).await
+    }
+
+    pub async fn startup_reconcile(&self) -> Result<(), BackupError> {
+        crate::restore::reconcile_startup(&self.database, &self.paths).await
+    }
+
     async fn schema_version(&self) -> Result<i64, BackupError> {
         let version: Option<i64> =
             sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
                 .fetch_one(self.database.pool())
                 .await?;
         Ok(version.unwrap_or(0))
+    }
+}
+
+fn area_included(options: &BackupOptions, area: &str) -> bool {
+    match area {
+        "uploads" => options.include_uploads,
+        "documents" => options.include_documents,
+        "pages" => options.include_pages,
+        "answers" => options.include_answers,
+        "config" => options.include_config,
+        _ => false,
+    }
+}
+
+fn area_directories(
+    paths: &DataPaths,
+    options: &BackupOptions,
+) -> Vec<(&'static str, bool, PathBuf)> {
+    CONTENT_AREAS
+        .iter()
+        .map(|area| {
+            let directory = match *area {
+                "uploads" => paths.uploads_dir(),
+                "documents" => paths.documents_dir(),
+                "pages" => paths.pages_dir(),
+                "answers" => paths.answers_dir(),
+                "config" => paths.config_dir(),
+                _ => unreachable!("content area"),
+            };
+            (*area, area_included(options, area), directory)
+        })
+        .collect()
+}
+
+fn included_areas(options: &BackupOptions) -> Vec<String> {
+    CONTENT_AREAS
+        .iter()
+        .filter(|area| area_included(options, area))
+        .map(|area| (*area).to_owned())
+        .collect()
+}
+
+fn excluded_areas(options: &BackupOptions) -> Vec<String> {
+    let mut areas: Vec<String> = CONTENT_AREAS
+        .iter()
+        .filter(|area| !area_included(options, area))
+        .map(|area| (*area).to_owned())
+        .collect();
+    areas.extend(PROTECTED_AREAS.iter().map(|area| (*area).to_owned()));
+    areas
+}
+
+fn fallback_included_areas(includes_uploads: bool, includes_documents: bool) -> Vec<String> {
+    let mut areas = Vec::new();
+    if includes_uploads {
+        areas.push("uploads".to_owned());
+    }
+    if includes_documents {
+        areas.push("documents".to_owned());
+    }
+    areas
+}
+
+fn fallback_excluded_areas(includes_uploads: bool, includes_documents: bool) -> Vec<String> {
+    let mut areas = Vec::new();
+    if !includes_uploads {
+        areas.push("uploads".to_owned());
+    }
+    if !includes_documents {
+        areas.push("documents".to_owned());
+    }
+    areas.push("pages".to_owned());
+    areas.push("answers".to_owned());
+    areas.push("config".to_owned());
+    areas.extend(PROTECTED_AREAS.iter().map(|area| (*area).to_owned()));
+    areas
+}
+
+#[async_trait]
+impl BackupApplication for BackupService {
+    async fn list_backups(&self, filter: BackupFilter) -> Result<Page<BackupView>, AppError> {
+        self.list(filter).await.map_err(backup_app_error)
+    }
+
+    async fn get_backup(&self, id: &str) -> Result<Option<BackupView>, AppError> {
+        self.get(id).await.map_err(backup_app_error)
+    }
+
+    async fn create_backup(&self, request: CreateBackupRequest) -> Result<BackupView, AppError> {
+        let record = self
+            .create(BackupOptions {
+                include_uploads: request.include_uploads.unwrap_or(true),
+                include_documents: request.include_documents.unwrap_or(true),
+                include_pages: request.include_pages.unwrap_or(true),
+                include_answers: request.include_answers.unwrap_or(true),
+                include_config: request.include_config.unwrap_or(true),
+                backup_type: BackupType::Manual,
+                job_id: None,
+                note: request.note,
+            })
+            .await
+            .map_err(backup_app_error)?;
+        Ok(self.view_for_record(record))
+    }
+
+    async fn delete_backup(&self, id: &str) -> Result<bool, AppError> {
+        self.delete(id).await.map_err(backup_app_error)
+    }
+
+    async fn restore_prepare(&self, backup_id: &str) -> Result<RestorePrepareResult, AppError> {
+        BackupService::restore_prepare(self, backup_id)
+            .await
+            .map_err(backup_app_error)
+    }
+
+    async fn restore_status(&self) -> Result<RestoreStatus, AppError> {
+        BackupService::restore_status(self)
+            .await
+            .map_err(backup_app_error)
+    }
+}
+
+fn backup_app_error(error: BackupError) -> AppError {
+    match error {
+        BackupError::NotFound(message) => AppError::new(ErrorCode::NotFound, message),
+        BackupError::Conflict(message) => AppError::new(ErrorCode::Conflict, message),
+        other => AppError::new(ErrorCode::Internal, other.to_string()),
+    }
+}
+
+/// Periodic automatic backup loop. Uses the shared BackupService (which takes
+/// the exclusive operation gate) and reads `backup.*` settings live.
+#[derive(Clone)]
+pub struct BackupScheduler {
+    service: BackupService,
+    settings: Arc<dyn SettingsRepository>,
+}
+
+impl BackupScheduler {
+    pub fn new(service: BackupService, settings: Arc<dyn SettingsRepository>) -> Self {
+        Self { service, settings }
+    }
+
+    pub async fn tick(&self, now: i64) -> Result<Option<BackupRecord>, BackupError> {
+        let hours = self
+            .settings
+            .get("backup.auto_interval_hours")
+            .await?
+            .and_then(|setting| setting.value.as_i64())
+            .unwrap_or(0)
+            .clamp(0, 168);
+        if hours <= 0 {
+            return Ok(None);
+        }
+        let repository = SqliteBackupRepository::new(self.service.database.clone());
+        let records = repository.list(500, false).await?;
+        if records
+            .iter()
+            .any(|record| matches!(record.status, BackupStatus::Pending | BackupStatus::Running))
+        {
+            return Ok(None);
+        }
+        let last = records
+            .iter()
+            .filter(|record| {
+                matches!(record.backup_type, BackupType::Manual | BackupType::Auto)
+                    && record.status == BackupStatus::Succeeded
+                    && record.deleted_at.is_none()
+            })
+            .filter_map(|record| record.completed_at.or(Some(record.created_at)))
+            .max();
+        let interval_ms = hours * 3_600_000;
+        if last.is_some_and(|last| now.saturating_sub(last) < interval_ms) {
+            return Ok(None);
+        }
+        let record = self
+            .service
+            .create(BackupOptions {
+                backup_type: BackupType::Auto,
+                ..BackupOptions::default()
+            })
+            .await?;
+        Ok(Some(record))
+    }
+
+    pub async fn run_with_shutdown(self, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+        if *shutdown.borrow() {
+            return;
+        }
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {
+                    if let Err(error) = self.tick(now_ms()).await {
+                        tracing::error!(%error, "backup scheduler iteration failed");
+                    }
+                }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 

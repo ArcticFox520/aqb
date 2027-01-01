@@ -23,6 +23,7 @@ use aqb_domain::JobKind;
 use aqb_jobs::{JobDispatcher, JobWorker, WorkerConfig};
 
 use crate::ai::{SecretApiKeyStore, SqliteAiRepository};
+use crate::backup::{BackupScheduler, BackupService};
 use crate::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
 use crate::document::{FileDocumentFileStore, SqliteDocumentRepository};
 use crate::files::FileStorage;
@@ -43,6 +44,8 @@ pub struct AppRuntime {
     pub sweeper: Arc<ExamExpirySweeper>,
     pub gate: OperationGate,
     pub data_root_lock: Arc<DataRootLock>,
+    pub backups: Arc<BackupService>,
+    pub backup_scheduler: Arc<BackupScheduler>,
 }
 
 /// Periodic exam timeout sweeper; it never adds a job kind.
@@ -77,9 +80,15 @@ impl ExamExpirySweeper {
 /// database themselves so the lock always precedes the SQLite connection.
 pub async fn bootstrap_runtime(paths: DataPaths) -> Result<AppRuntime, StorageError> {
     paths.ensure()?;
+    crate::restore::complete_pending_restore(&paths)
+        .await
+        .map_err(|error| StorageError::Restore(error.to_string()))?;
     let data_root_lock = Arc::new(DataRootLock::acquire(&paths)?);
     let database = Database::connect(&paths.database_path()).await?;
     database.migrate().await?;
+    crate::restore::reconcile_startup(&database, &paths)
+        .await
+        .map_err(|error| StorageError::Restore(error.to_string()))?;
     build_application_locked(paths, database, data_root_lock).await
 }
 
@@ -99,6 +108,7 @@ async fn build_application_locked(
     database: Database,
     data_root_lock: Arc<DataRootLock>,
 ) -> Result<AppRuntime, StorageError> {
+    let gate = OperationGate::new();
     let chunk_max_chars = chunk_max_chars_from_env();
     let limits = DocumentLimits {
         chunk_max_chars,
@@ -216,7 +226,15 @@ async fn build_application_locked(
         WorkerConfig::default(),
     ));
 
-    let gate = OperationGate::new();
+    let backup_service = Arc::new(
+        BackupService::new(database.clone(), paths.clone())
+            .with_gate(gate.clone())
+            .with_settings(settings_repository.clone()),
+    );
+    let backup_scheduler = Arc::new(BackupScheduler::new(
+        (*backup_service).clone(),
+        settings_repository.clone(),
+    ));
     let application = Arc::new(
         Application::with_storage(Arc::new(database))
             .with_gate(gate.clone())
@@ -226,7 +244,8 @@ async fn build_application_locked(
             .with_generations(generation_service)
             .with_learning(learning_service)
             .with_jobs(job_service)
-            .with_settings(settings_service),
+            .with_settings(settings_service)
+            .with_backups(backup_service.clone()),
     );
     let sweeper = Arc::new(ExamExpirySweeper::new(application.clone()));
     Ok(AppRuntime {
@@ -235,6 +254,8 @@ async fn build_application_locked(
         sweeper,
         gate,
         data_root_lock,
+        backups: backup_service,
+        backup_scheduler,
     })
 }
 

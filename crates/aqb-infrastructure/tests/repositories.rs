@@ -580,6 +580,7 @@ async fn backup_records_crud_and_soft_delete() {
 
     let record = repository
         .create(&NewBackupRecord {
+            id: None,
             filename: "backup-1.zip".to_owned(),
             relative_path: "backup-1.zip".to_owned(),
             format_version: 1,

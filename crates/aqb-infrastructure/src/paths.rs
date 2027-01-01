@@ -57,6 +57,26 @@ impl DataPaths {
         self.data_dir().join("exports")
     }
 
+    pub fn imports_dir(&self) -> PathBuf {
+        self.data_dir().join("imports")
+    }
+
+    pub fn restore_staging_dir(&self) -> PathBuf {
+        self.data_dir().join(".restore-staging")
+    }
+
+    pub fn restore_journal_path(&self) -> PathBuf {
+        self.data_dir().join(".restore-journal.json")
+    }
+
+    pub fn restore_history_path(&self) -> PathBuf {
+        self.logs_dir().join("restore.jsonl")
+    }
+
+    pub fn security_log_path(&self) -> PathBuf {
+        self.logs_dir().join("security.jsonl")
+    }
+
     pub fn backups_dir(&self) -> PathBuf {
         self.data_dir().join("backups")
     }
@@ -86,6 +106,7 @@ impl DataPaths {
             self.pages_dir(),
             self.answers_dir(),
             self.exports_dir(),
+            self.imports_dir(),
             self.backups_dir(),
             self.indexes_dir(),
             self.logs_dir(),

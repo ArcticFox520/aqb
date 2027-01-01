@@ -22,6 +22,10 @@ pub enum StorageError {
     Secret(#[from] crate::secrets::SecretError),
     #[error("data root is already in use by another instance")]
     DataRootLocked,
+    #[error("restore maintenance is already in progress")]
+    MaintenanceLocked,
+    #[error("restore error: {0}")]
+    Restore(String),
 }
 
 #[derive(Debug, Clone)]
