@@ -4,7 +4,7 @@
 //! `v1:<base64(nonce || ciphertext)>` format with ChaCha20-Poly1305
 //! authenticated encryption.
 
-use std::fs::OpenOptions;
+use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -55,6 +55,7 @@ impl SecretStore {
     /// Load `secrets/master.key`, generating it on first use with mode 0600.
     pub fn open(paths: &DataPaths) -> Result<Self, SecretError> {
         paths.ensure()?;
+        harden_permissions(paths)?;
         let key_path = paths.master_key_path();
         let key_bytes = match load_key(&key_path)? {
             Some(key) => key,
@@ -117,37 +118,65 @@ fn load_key(path: &Path) -> Result<Option<Vec<u8>>, SecretError> {
     }
 }
 
-/// Create the key atomically enough for first-run races: `create_new` ensures
-/// only one process can create the file. If another process won the race, its
-/// key is loaded instead.
+/// Publish a fully written and synced temporary file without replacing an
+/// existing key. Readers therefore never observe a partially written key.
 fn generate_key(path: &Path) -> Result<Vec<u8>, SecretError> {
     let key = ChaCha20Poly1305::generate_key(&mut OsRng);
     let encoded = STANDARD.encode(key.as_slice());
-    let mut file = match create_private_file(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            return load_key(path)?.ok_or(SecretError::InvalidKey);
-        }
-        Err(error) => return Err(SecretError::Io(error)),
-    };
-    file.write_all(encoded.as_bytes())?;
-    file.write_all(b"\n")?;
-    file.flush()?;
-    Ok(key.as_slice().to_vec())
-}
-
-fn create_private_file(path: &Path) -> io::Result<std::fs::File> {
+    let directory = path.parent().ok_or(SecretError::InvalidKey)?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".master-key-")
+        .tempfile_in(directory)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
+        use std::os::unix::fs::PermissionsExt;
+        temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    {
+        let file = temporary.as_file_mut();
+        file.write_all(encoded.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+    }
+    match temporary.persist_noclobber(path) {
+        Ok(_persisted) => {
+            sync_directory(directory)?;
+            Ok(key.as_slice().to_vec())
+        }
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            load_key(path)?.ok_or(SecretError::InvalidKey)
+        }
+        Err(error) => Err(SecretError::Io(error.error)),
+    }
+}
+
+fn harden_permissions(paths: &DataPaths) -> Result<(), SecretError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(paths.secrets_dir(), fs::Permissions::from_mode(0o700))?;
+        let key_path = paths.master_key_path();
+        if key_path.exists() {
+            fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))?;
+        }
     }
     #[cfg(not(unix))]
     {
-        OpenOptions::new().write(true).create_new(true).open(path)
+        let _ = paths;
     }
+    Ok(())
+}
+
+fn sync_directory(directory: &Path) -> Result<(), SecretError> {
+    #[cfg(unix)]
+    {
+        fs::File::open(directory)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = directory;
+    }
+    Ok(())
 }

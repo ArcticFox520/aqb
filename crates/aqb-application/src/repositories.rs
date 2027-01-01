@@ -56,6 +56,17 @@ pub trait JobRepository: Send + Sync {
         error_message: &str,
         now_ms: i64,
     ) -> Result<bool, RepositoryError>;
+    async fn heartbeat(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        lease_expires_at: i64,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError>;
+    /// Reclaim running jobs whose lease has expired. Retryable jobs return to
+    /// `pending` with the next attempt; exhausted jobs become `failed`.
+    async fn reclaim_expired(&self, now_ms: i64) -> Result<Vec<Job>, RepositoryError>;
     async fn cancel(&self, id: &str, now_ms: i64) -> Result<Option<Job>, RepositoryError>;
 }
 

@@ -6,7 +6,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use aqb_application::repositories::{BackupRepository, RepositoryError};
 use aqb_common::now_ms;
@@ -107,6 +107,20 @@ impl BackupService {
         let created_at = now_ms();
         let filename = format!("aqb-backup-{created_at}-{}.zip", Uuid::new_v4().simple());
         let relative_path = format!("data/backups/{filename}");
+
+        // Snapshot before inserting this backup's own record so the archived
+        // database never contains an unfinished copy of itself.
+        let snapshot_dir = tempfile::tempdir_in(self.paths.backups_dir())?;
+        let snapshot_path = snapshot_dir.path().join(BACKUP_DATABASE_FILE);
+        let snapshot_name = snapshot_path
+            .to_str()
+            .ok_or_else(|| BackupError::Failed("snapshot path is not valid UTF-8".to_owned()))?;
+        sqlx::query("VACUUM INTO ?")
+            .bind(snapshot_name)
+            .execute(self.database.pool())
+            .await?;
+        let schema_version = self.schema_version().await?;
+
         let repository = SqliteBackupRepository::new(self.database.clone());
         let record = repository
             .create(&NewBackupRecord {
@@ -120,13 +134,28 @@ impl BackupService {
                 note: options.note.clone(),
             })
             .await?;
+        let record = repository
+            .update_status(&record.id, BackupStatus::Running, None, None, None, None)
+            .await?
+            .ok_or_else(|| {
+                BackupError::Failed("backup record disappeared while starting".to_owned())
+            })?;
 
-        match self.write_archive(&record, &options, created_at).await {
+        match self
+            .write_archive(
+                &record,
+                &snapshot_path,
+                &options,
+                created_at,
+                schema_version,
+            )
+            .await
+        {
             Ok(artifact) => {
                 let size_bytes = i64::try_from(artifact.size_bytes).map_err(|_| {
                     BackupError::Failed("backup archive is too large to record".to_owned())
                 })?;
-                repository
+                match repository
                     .update_status(
                         &record.id,
                         BackupStatus::Succeeded,
@@ -135,10 +164,20 @@ impl BackupService {
                         None,
                         Some(now_ms()),
                     )
-                    .await?
-                    .ok_or_else(|| {
-                        BackupError::Failed("backup record disappeared while completing".to_owned())
-                    })
+                    .await
+                {
+                    Ok(Some(updated)) => Ok(updated),
+                    Ok(None) => {
+                        self.remove_archive(&record);
+                        Err(BackupError::Failed(
+                            "backup record disappeared while completing".to_owned(),
+                        ))
+                    }
+                    Err(error) => {
+                        self.remove_archive(&record);
+                        Err(error.into())
+                    }
+                }
             }
             Err(error) => {
                 let _ = repository
@@ -156,24 +195,18 @@ impl BackupService {
         }
     }
 
+    fn remove_archive(&self, record: &BackupRecord) {
+        let _ = std::fs::remove_file(self.paths.backups_dir().join(&record.filename));
+    }
+
     async fn write_archive(
         &self,
         record: &BackupRecord,
+        snapshot_path: &Path,
         options: &BackupOptions,
         created_at: i64,
+        schema_version: i64,
     ) -> Result<ArchiveArtifact, BackupError> {
-        let schema_version = self.schema_version().await?;
-
-        let snapshot_dir = tempfile::tempdir_in(self.paths.backups_dir())?;
-        let snapshot_path = snapshot_dir.path().join(BACKUP_DATABASE_FILE);
-        let snapshot_name = snapshot_path
-            .to_str()
-            .ok_or_else(|| BackupError::Failed("snapshot path is not valid UTF-8".to_owned()))?;
-        sqlx::query("VACUUM INTO ?")
-            .bind(snapshot_name)
-            .execute(self.database.pool())
-            .await?;
-
         let mut collected = Vec::new();
         if options.include_uploads {
             collect_files("uploads", &self.paths.uploads_dir(), &mut collected)?;
@@ -195,7 +228,7 @@ impl BackupService {
                 SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
             writer.start_file(BACKUP_DATABASE_FILE, entry_options)?;
-            let (database_size_bytes, database_sha256) = copy_hashed(&mut writer, &snapshot_path)?;
+            let (database_size_bytes, database_sha256) = copy_hashed(&mut writer, snapshot_path)?;
 
             let mut files = Vec::with_capacity(collected.len());
             for file in &collected {
@@ -235,6 +268,7 @@ impl BackupService {
         temporary
             .persist_noclobber(&final_path)
             .map_err(|error| BackupError::Io(error.error))?;
+        sync_directory(&self.paths.backups_dir())?;
         Ok(ArchiveArtifact { size_bytes, sha256 })
     }
 
@@ -265,6 +299,15 @@ fn collect_files(
     directory: &Path,
     collected: &mut Vec<CollectedFile>,
 ) -> Result<(), BackupError> {
+    collect_files_in(area, directory, directory, collected)
+}
+
+fn collect_files_in(
+    area: &'static str,
+    area_root: &Path,
+    directory: &Path,
+    collected: &mut Vec<CollectedFile>,
+) -> Result<(), BackupError> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -276,28 +319,58 @@ fn collect_files(
         let metadata = fs::symlink_metadata(&path)?;
         let file_type = metadata.file_type();
         if file_type.is_dir() {
-            collect_files(area, &path, collected)?;
+            collect_files_in(area, area_root, &path, collected)?;
             continue;
         }
         if !file_type.is_file() {
             continue;
         }
-        let relative = path.strip_prefix(directory).map_err(|_| {
+        let relative = path.strip_prefix(area_root).map_err(|_| {
             BackupError::Failed(format!("file is outside area {area}: {}", path.display()))
         })?;
-        let Some(relative_path) = relative.to_str() else {
-            return Err(BackupError::Failed(format!(
-                "file name is not valid UTF-8: {}",
-                path.display()
-            )));
-        };
+        let relative_path = archive_relative_path(relative)?;
         collected.push(CollectedFile {
             area,
-            relative_path: relative_path.replace('\\', "/"),
+            relative_path,
             path,
         });
     }
     Ok(())
+}
+
+/// Convert a relative filesystem path into a portable zip path. Backslashes
+/// are rejected rather than normalized, so a Unix file named `..\evil` can
+/// never become a traversal-like archive entry.
+fn archive_relative_path(relative: &Path) -> Result<String, BackupError> {
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => {
+                let Some(text) = part.to_str() else {
+                    return Err(BackupError::Failed(format!(
+                        "file name is not valid UTF-8: {}",
+                        relative.display()
+                    )));
+                };
+                if text.is_empty() || text == "." || text == ".." || text.contains('\\') {
+                    return Err(BackupError::Failed(format!(
+                        "unsafe archive path component: {text}"
+                    )));
+                }
+                parts.push(text);
+            }
+            _ => {
+                return Err(BackupError::Failed(format!(
+                    "unsafe archive path: {}",
+                    relative.display()
+                )));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err(BackupError::Failed("empty archive path".to_owned()));
+    }
+    Ok(parts.join("/"))
 }
 
 fn copy_hashed<W: Write>(writer: &mut W, path: &Path) -> Result<(u64, String), BackupError> {
@@ -331,4 +404,16 @@ fn file_size_and_hash(path: &Path) -> Result<(u64, String), BackupError> {
         size_bytes += read as u64;
     }
     Ok((size_bytes, hex::encode(hasher.finalize())))
+}
+
+fn sync_directory(directory: &Path) -> Result<(), BackupError> {
+    #[cfg(unix)]
+    {
+        File::open(directory)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = directory;
+    }
+    Ok(())
 }

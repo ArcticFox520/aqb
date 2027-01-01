@@ -157,7 +157,7 @@ impl BackupRepository for SqliteBackupRepository {
         let row = sqlx::query_as::<_, BackupRow>(
             "UPDATE backup_records \
              SET status = ?, size_bytes = ?, sha256 = ?, error_message = ?, completed_at = ? \
-             WHERE id = ? RETURNING *",
+             WHERE id = ? AND deleted_at IS NULL RETURNING *",
         )
         .bind(status.as_str())
         .bind(size_bytes)

@@ -1,4 +1,6 @@
 use aqb_infrastructure::{DataPaths, Database};
+use sqlx::migrate::Migrator;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tempfile::tempdir;
 
 const EXPECTED_TABLES: &[&str] = &[
@@ -44,6 +46,63 @@ async fn migrated_database(paths: &DataPaths) -> Database {
         .expect("database should open");
     database.migrate().await.expect("migration should run");
     database
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_grading_record(
+    connection: &mut sqlx::SqliteConnection,
+    id: &str,
+    answer_id: &str,
+    attempt_no: i64,
+    is_current: i64,
+    status: &str,
+    raw_score: Option<f64>,
+    final_score: Option<f64>,
+    confirmed_at: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO grading_records \
+         (id, answer_id, question_id, attempt_no, is_current, method, status, raw_score, \
+          max_score, final_score, confirmed_at, created_at, updated_at) \
+         VALUES (?, ?, 'q1', ?, ?, 'rule', ?, ?, 10, ?, ?, 1, 1)",
+    )
+    .bind(id)
+    .bind(answer_id)
+    .bind(attempt_no)
+    .bind(is_current)
+    .bind(status)
+    .bind(raw_score)
+    .bind(final_score)
+    .bind(confirmed_at)
+    .execute(connection)
+    .await
+    .map(|_| ())
+}
+
+async fn insert_exam_attempt(
+    connection: &mut sqlx::SqliteConnection,
+    id: &str,
+    session_id: &str,
+    status: &str,
+    raw_score: Option<f64>,
+    confirmed_score: Option<f64>,
+    confirmed_at: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO exam_attempts \
+         (id, exam_id, session_id, status, started_at, deadline_at, max_score, raw_score, \
+          confirmed_score, confirmed_at, created_at, updated_at) \
+         VALUES (?, 'e1', ?, ?, 1, 100, 10, ?, ?, ?, 1, 1)",
+    )
+    .bind(id)
+    .bind(session_id)
+    .bind(status)
+    .bind(raw_score)
+    .bind(confirmed_score)
+    .bind(confirmed_at)
+    .execute(connection)
+    .await
+    .map(|_| ())
 }
 
 #[test]
@@ -179,4 +238,253 @@ async fn data_survives_closing_and_reopening_the_database() {
     .await
     .expect("read setting");
     assert_eq!(value, "\"dark\"");
+}
+
+#[tokio::test]
+async fn schema_enforces_grading_and_exam_cross_field_invariants() {
+    let temp = tempdir().expect("tempdir");
+    let paths = DataPaths::new(temp.path().join("aqb-next"));
+    paths.ensure().expect("directories");
+    let database = migrated_database(&paths).await;
+    let mut connection = database.pool().acquire().await.expect("connection");
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&mut *connection)
+        .await
+        .expect("disable foreign keys");
+
+    assert!(
+        insert_grading_record(
+            &mut connection,
+            "g-missing-final",
+            "a1",
+            1,
+            1,
+            "confirmed",
+            Some(8.0),
+            None,
+            Some(5),
+        )
+        .await
+        .is_err(),
+        "confirmed grading must have a final score and confirmed_at"
+    );
+    assert!(
+        insert_grading_record(
+            &mut connection,
+            "g-rejected-final",
+            "a1",
+            1,
+            1,
+            "rejected",
+            None,
+            Some(8.0),
+            None,
+        )
+        .await
+        .is_err(),
+        "rejected grading must not have a final score"
+    );
+    assert!(
+        insert_grading_record(
+            &mut connection,
+            "g-raw-over",
+            "a1",
+            1,
+            1,
+            "pending_confirmation",
+            Some(11.0),
+            None,
+            None,
+        )
+        .await
+        .is_err(),
+        "grading raw score must stay within max_score"
+    );
+
+    insert_grading_record(
+        &mut connection,
+        "g-high",
+        "a2",
+        2,
+        0,
+        "pending_confirmation",
+        Some(5.0),
+        None,
+        None,
+    )
+    .await
+    .expect("higher attempt");
+    insert_grading_record(
+        &mut connection,
+        "g-low",
+        "a2",
+        1,
+        0,
+        "pending_confirmation",
+        Some(5.0),
+        None,
+        None,
+    )
+    .await
+    .expect("lower non-current attempt");
+    let lower_current = sqlx::query("UPDATE grading_records SET is_current = 1 WHERE id = 'g-low'")
+        .execute(&mut *connection)
+        .await;
+    assert!(
+        lower_current.is_err(),
+        "a lower attempt must not become the current grading"
+    );
+    insert_grading_record(
+        &mut connection,
+        "g-ok",
+        "a3",
+        1,
+        1,
+        "confirmed",
+        Some(8.0),
+        Some(8.0),
+        Some(5),
+    )
+    .await
+    .expect("valid confirmed grading");
+    let rejected_with_final =
+        sqlx::query("UPDATE grading_records SET status = 'rejected' WHERE id = 'g-ok'")
+            .execute(&mut *connection)
+            .await;
+    assert!(
+        rejected_with_final.is_err(),
+        "rejecting a grading must not leave a final score"
+    );
+
+    assert!(
+        insert_exam_attempt(
+            &mut connection,
+            "e-missing",
+            "s1",
+            "confirmed",
+            None,
+            None,
+            Some(5),
+        )
+        .await
+        .is_err(),
+        "confirmed exam attempt must have a confirmed score and time"
+    );
+    assert!(
+        insert_exam_attempt(
+            &mut connection,
+            "e-over",
+            "s2",
+            "confirmed",
+            None,
+            Some(11.0),
+            Some(5),
+        )
+        .await
+        .is_err(),
+        "confirmed exam score must stay within max_score"
+    );
+    assert!(
+        insert_exam_attempt(
+            &mut connection,
+            "e-raw-over",
+            "s3",
+            "submitted",
+            Some(11.0),
+            None,
+            None,
+        )
+        .await
+        .is_err(),
+        "exam raw score must stay within max_score"
+    );
+    insert_exam_attempt(
+        &mut connection,
+        "e-ok",
+        "s4",
+        "confirmed",
+        Some(7.0),
+        Some(8.0),
+        Some(5),
+    )
+    .await
+    .expect("valid confirmed exam attempt");
+    let unconfirm =
+        sqlx::query("UPDATE exam_attempts SET status = 'in_progress' WHERE id = 'e-ok'")
+            .execute(&mut *connection)
+            .await;
+    assert!(
+        unconfirm.is_err(),
+        "a non-confirmed exam attempt must not retain confirmed_at"
+    );
+
+    sqlx::query("PRAGMA foreign_keys = ON")
+        .execute(&mut *connection)
+        .await
+        .expect("enable foreign keys");
+}
+
+#[tokio::test]
+async fn migrations_upgrade_an_existing_phase_2_database() {
+    let temp = tempdir().expect("tempdir");
+    let paths = DataPaths::new(temp.path().join("aqb-next"));
+    paths.ensure().expect("directories");
+    let old_migrations = temp.path().join("old-migrations");
+    std::fs::create_dir_all(&old_migrations).expect("old migration directory");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("migrations");
+    for name in [
+        "20270101000001_initial_schema.sql",
+        "20270101000002_backup_includes_documents.sql",
+    ] {
+        std::fs::copy(source.join(name), old_migrations.join(name)).expect("copy old migration");
+    }
+
+    let migrator = Migrator::new(old_migrations).await.expect("old migrator");
+    let old_pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(paths.database_path())
+                .create_if_missing(true),
+        )
+        .await
+        .expect("old database");
+    migrator.run(&old_pool).await.expect("apply old migrations");
+    sqlx::query(
+        "INSERT INTO backup_records \
+         (id, filename, relative_path, format_version, status, backup_type, includes_uploads, \
+          includes_documents, restore_count, created_at) \
+         VALUES ('existing', 'a.zip', 'data/backups/a.zip', 1, 'succeeded', 'manual', 1, 1, 0, 1)",
+    )
+    .execute(&old_pool)
+    .await
+    .expect("insert existing data");
+    old_pool.close().await;
+
+    let database = migrated_database(&paths).await;
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(database.pool())
+            .await
+            .expect("migration versions");
+    assert_eq!(
+        versions,
+        vec![20270101000001, 20270101000002, 20270101000003]
+    );
+    let surviving: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM backup_records WHERE id = 'existing'")
+            .fetch_one(database.pool())
+            .await
+            .expect("existing row");
+    assert_eq!(surviving, 1);
+    let triggers: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_%'",
+    )
+    .fetch_one(database.pool())
+    .await
+    .expect("trigger count");
+    assert!(triggers >= 4, "new invariant triggers must be installed");
 }

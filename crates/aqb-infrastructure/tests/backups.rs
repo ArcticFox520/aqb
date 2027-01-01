@@ -1,12 +1,12 @@
 use std::fs::File;
 use std::io::Read;
 
-use aqb_application::repositories::SettingsRepository;
+use aqb_application::repositories::{BackupRepository, SettingsRepository};
 use aqb_domain::BackupStatus;
 use aqb_infrastructure::backup::{
-    BackupManifest, BackupOptions, BackupService, BACKUP_FORMAT, BACKUP_FORMAT_VERSION,
+    BackupError, BackupManifest, BackupOptions, BackupService, BACKUP_FORMAT, BACKUP_FORMAT_VERSION,
 };
-use aqb_infrastructure::repositories::SqliteSettingsRepository;
+use aqb_infrastructure::repositories::{SqliteBackupRepository, SqliteSettingsRepository};
 use aqb_infrastructure::{DataPaths, Database, FileStorage, StorageArea};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -98,6 +98,16 @@ async fn backup_creates_an_openable_snapshot_with_a_verified_manifest() {
     let snapshot_db = Database::connect(&extracted_path)
         .await
         .expect("open snapshot");
+    let current_record_in_snapshot: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM backup_records WHERE id = ?")
+            .bind(&record.id)
+            .fetch_one(snapshot_db.pool())
+            .await
+            .expect("snapshot backup records");
+    assert_eq!(
+        current_record_in_snapshot, 0,
+        "the snapshot must not contain its own unfinished backup record"
+    );
     let value: String =
         sqlx::query_scalar("SELECT value_json FROM app_settings WHERE key = 'backup.marker'")
             .fetch_one(snapshot_db.pool())
@@ -233,4 +243,77 @@ async fn repeated_backups_never_overwrite_existing_archives() {
         second.sha256.as_deref(),
         "distinct archives must have distinct hashes"
     );
+}
+
+#[tokio::test]
+async fn backup_preserves_nested_directory_structure() {
+    let (_temp, paths, database) = initialized().await;
+    let uploads = paths.uploads_dir();
+    std::fs::create_dir_all(uploads.join("nested").join("deep")).expect("nested dirs");
+    std::fs::create_dir_all(uploads.join("other")).expect("other dir");
+    std::fs::write(
+        uploads.join("nested").join("deep").join("same.txt"),
+        b"deep",
+    )
+    .expect("write deep file");
+    std::fs::write(uploads.join("other").join("same.txt"), b"other").expect("write other file");
+
+    let service = BackupService::new(database, paths.clone());
+    let record = service
+        .create(BackupOptions {
+            include_uploads: true,
+            include_documents: false,
+            ..BackupOptions::default()
+        })
+        .await
+        .expect("create backup");
+
+    let archive_path = paths.root().join(&record.relative_path);
+    let mut archive = open_archive(&archive_path);
+    let manifest: BackupManifest =
+        serde_json::from_slice(&read_entry(&mut archive, "manifest.json")).expect("manifest json");
+    let entries: Vec<(&str, &str)> = manifest
+        .files
+        .iter()
+        .map(|entry| (entry.area.as_str(), entry.relative_path.as_str()))
+        .collect();
+    assert_eq!(
+        entries,
+        vec![
+            ("uploads", "nested/deep/same.txt"),
+            ("uploads", "other/same.txt"),
+        ]
+    );
+    assert_eq!(
+        read_entry(&mut archive, "uploads/nested/deep/same.txt"),
+        b"deep"
+    );
+    assert_eq!(read_entry(&mut archive, "uploads/other/same.txt"), b"other");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn backup_rejects_unsafe_archive_paths_and_records_failure() {
+    let (_temp, paths, database) = initialized().await;
+    std::fs::write(paths.uploads_dir().join("..\\evil.txt"), b"bad")
+        .expect("write unsafe file name");
+
+    let service = BackupService::new(database.clone(), paths.clone());
+    let error = service
+        .create(BackupOptions::default())
+        .await
+        .expect_err("unsafe archive paths must be rejected");
+    assert!(matches!(error, BackupError::Failed(_)));
+
+    let repository = SqliteBackupRepository::new(database);
+    let records = repository.list(10, true).await.expect("list records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, BackupStatus::Failed);
+    assert!(records[0].error_message.is_some());
+    let published_archives = std::fs::read_dir(paths.backups_dir())
+        .expect("read backups dir")
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".zip"))
+        .count();
+    assert_eq!(published_archives, 0);
 }

@@ -5,7 +5,6 @@
 //! against the resolved storage directory to prevent traversal and symlink
 //! escapes.
 
-use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -87,24 +86,25 @@ impl FileStorage {
         let target = dir.join(&stored_name);
         ensure_inside(&dir, &target)?;
 
+        let mut temporary = tempfile::Builder::new()
+            .prefix(".aqb-file-")
+            .tempfile_in(&dir)?;
         #[cfg(unix)]
-        let file = {
-            use std::os::unix::fs::OpenOptionsExt;
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&target)?
-        };
-        #[cfg(not(unix))]
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)?;
-
-        let mut file = file;
-        file.write_all(bytes)?;
-        file.flush()?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            temporary
+                .as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        {
+            let file = temporary.as_file_mut();
+            file.write_all(bytes)?;
+            file.flush()?;
+            file.sync_all()?;
+        }
+        temporary
+            .persist_noclobber(&target)
+            .map_err(|error| FileStorageError::Io(error.error))?;
 
         Ok(StoredFile {
             original_filename,
@@ -153,8 +153,7 @@ impl FileStorage {
         Ok(dir.canonicalize()?)
     }
 
-    /// Resolve an existing storage area; missing areas are an error for reads
-    /// and deletes.
+    /// Ensure the storage area exists before resolving it for reads/deletes.
     fn area_dir(&self, area: StorageArea) -> Result<PathBuf, FileStorageError> {
         let dir = area.dir(&self.paths);
         std::fs::create_dir_all(&dir)?;

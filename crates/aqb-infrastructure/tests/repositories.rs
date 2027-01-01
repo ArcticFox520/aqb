@@ -169,6 +169,133 @@ async fn concurrent_claims_never_return_the_same_job() {
 }
 
 #[tokio::test]
+async fn cancelling_a_running_job_is_terminal_and_fences_late_results() {
+    let (_temp, database) = database().await;
+    let repository = SqliteJobRepository::new(database);
+    let job = repository
+        .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+        .await
+        .unwrap();
+    let claimed = repository
+        .claim_next("worker-1", 10_000, 1_000)
+        .await
+        .unwrap()
+        .expect("claim");
+
+    let cancelled = repository
+        .cancel(&claimed.id, 2_000)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    assert_eq!(cancelled.finished_at, Some(2_000));
+    assert!(!repository
+        .complete(
+            &claimed.id,
+            "worker-1",
+            claimed.attempt,
+            JobStatus::Succeeded,
+            Some(&json!({"late": true})),
+            3_000,
+        )
+        .await
+        .unwrap());
+    assert!(!repository
+        .fail(
+            &claimed.id,
+            "worker-1",
+            claimed.attempt,
+            "late_failure",
+            "worker finished after cancellation",
+            3_000,
+        )
+        .await
+        .unwrap());
+    assert_eq!(
+        repository.get(&job.id).await.unwrap().unwrap().status,
+        JobStatus::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn heartbeat_and_expired_leases_are_fenced_and_reclaimed() {
+    let (_temp, database) = database().await;
+    let repository = SqliteJobRepository::new(database);
+    let mut spec = NewJob::new(JobKind::Backup, json!({}));
+    spec.max_attempts = 2;
+    let job = repository.enqueue(&spec).await.unwrap();
+    let claimed = repository
+        .claim_next("worker-1", 1_000, 100)
+        .await
+        .unwrap()
+        .expect("claim");
+    assert_eq!(claimed.attempt, 1);
+
+    assert!(!repository
+        .heartbeat(&claimed.id, "worker-2", 1, 5_000, 200)
+        .await
+        .unwrap());
+    assert!(!repository
+        .heartbeat(&claimed.id, "worker-1", 99, 5_000, 200)
+        .await
+        .unwrap());
+    assert!(repository
+        .heartbeat(&claimed.id, "worker-1", 1, 5_000, 200)
+        .await
+        .unwrap());
+    let alive = repository.get(&job.id).await.unwrap().unwrap();
+    assert_eq!(alive.lease_expires_at, Some(5_000));
+    assert_eq!(alive.heartbeat_at, Some(200));
+
+    assert!(!repository
+        .complete(
+            &claimed.id,
+            "worker-2",
+            claimed.attempt,
+            JobStatus::Succeeded,
+            None,
+            300,
+        )
+        .await
+        .unwrap());
+    assert!(!repository
+        .fail(
+            &claimed.id,
+            "worker-1",
+            claimed.attempt + 1,
+            "wrong_attempt",
+            "stale attempt",
+            300,
+        )
+        .await
+        .unwrap());
+
+    let reclaimed = repository.reclaim_expired(6_000).await.unwrap();
+    assert_eq!(reclaimed.len(), 1);
+    assert_eq!(reclaimed[0].status, JobStatus::Pending);
+    assert_eq!(reclaimed[0].attempt, 2);
+    assert_eq!(reclaimed[0].worker_id, None);
+    assert_eq!(reclaimed[0].lease_expires_at, None);
+
+    let reclaimed_job = repository
+        .claim_next("worker-2", 7_000, 6_100)
+        .await
+        .unwrap()
+        .expect("reclaimed claim");
+    assert_eq!(reclaimed_job.id, job.id);
+    assert_eq!(reclaimed_job.attempt, 2);
+
+    let exhausted = repository.reclaim_expired(8_000).await.unwrap();
+    assert_eq!(exhausted.len(), 1);
+    assert_eq!(exhausted[0].status, JobStatus::Failed);
+    assert_eq!(exhausted[0].attempt, 2);
+    assert_eq!(exhausted[0].error_code.as_deref(), Some("lease_expired"));
+    assert_eq!(exhausted[0].worker_id, None);
+    assert_eq!(exhausted[0].finished_at, Some(8_000));
+}
+
+#[tokio::test]
 async fn backup_records_crud_and_soft_delete() {
     let (_temp, database) = database().await;
     let repository = SqliteBackupRepository::new(database);
@@ -214,4 +341,9 @@ async fn backup_records_crud_and_soft_delete() {
     assert_eq!(deleted.status, BackupStatus::Deleted);
     assert_eq!(repository.list(10, false).await.unwrap().len(), 0);
     assert_eq!(repository.list(10, true).await.unwrap().len(), 1);
+    assert!(repository
+        .update_status(&record.id, BackupStatus::Succeeded, None, None, None, None,)
+        .await
+        .unwrap()
+        .is_none());
 }

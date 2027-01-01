@@ -161,7 +161,7 @@ export function DashboardPage() {
             '文件存储、SHA-256 与路径校验',
             'ChaCha20-Poly1305 主密钥加密',
             '服务器与 Tauri 各自独立数据库',
-            'VACUUM INTO 备份与 manifest 校验',
+            'VACUUM INTO 备份与 manifest 记录',
           ].map((item) => (
             <div
               key={item}

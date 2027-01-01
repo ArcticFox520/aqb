@@ -201,8 +201,7 @@ impl JobRepository for SqliteJobRepository {
              SET status = ?, result_json = ?, progress = 100, error_code = NULL, \
                  error_message = NULL, finished_at = ?, updated_at = ?, \
                  lease_expires_at = NULL, heartbeat_at = NULL \
-             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
-               AND cancel_requested = 0",
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
         )
         .bind(status.as_str())
         .bind(result_json)
@@ -230,8 +229,7 @@ impl JobRepository for SqliteJobRepository {
             "UPDATE jobs \
              SET status = 'failed', error_code = ?, error_message = ?, finished_at = ?, \
                  updated_at = ?, lease_expires_at = NULL, heartbeat_at = NULL \
-             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
-               AND cancel_requested = 0",
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
         )
         .bind(error_code)
         .bind(error_message)
@@ -246,13 +244,79 @@ impl JobRepository for SqliteJobRepository {
         Ok(updated.rows_affected() == 1)
     }
 
-    async fn cancel(&self, id: &str, now_ms: i64) -> Result<Option<Job>, RepositoryError> {
-        let pending = sqlx::query(
+    async fn heartbeat(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        lease_expires_at: i64,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError> {
+        let updated = sqlx::query(
             "UPDATE jobs \
-             SET status = 'cancelled', finished_at = ?, error_code = 'cancelled', \
+             SET heartbeat_at = ?, lease_expires_at = ?, updated_at = ? \
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
+        )
+        .bind(now_ms)
+        .bind(lease_expires_at)
+        .bind(now_ms)
+        .bind(id)
+        .bind(worker_id)
+        .bind(attempt)
+        .execute(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn reclaim_expired(&self, now_ms: i64) -> Result<Vec<Job>, RepositoryError> {
+        let rows = sqlx::query_as::<_, JobRow>(
+            "UPDATE jobs \
+             SET status = CASE \
+                     WHEN cancel_requested = 1 THEN 'cancelled' \
+                     WHEN attempt < max_attempts THEN 'pending' \
+                     ELSE 'failed' \
+                 END, \
+                 attempt = CASE \
+                     WHEN cancel_requested = 0 AND attempt < max_attempts THEN attempt + 1 \
+                     ELSE attempt \
+                 END, \
+                 worker_id = NULL, lease_expires_at = NULL, heartbeat_at = NULL, \
+                 error_code = CASE \
+                     WHEN cancel_requested = 1 THEN 'cancelled' \
+                     WHEN attempt >= max_attempts THEN 'lease_expired' \
+                     ELSE error_code \
+                 END, \
+                 error_message = CASE \
+                     WHEN cancel_requested = 1 THEN 'job cancelled' \
+                     WHEN attempt >= max_attempts THEN 'job lease expired' \
+                     ELSE error_message \
+                 END, \
+                 finished_at = CASE \
+                     WHEN cancel_requested = 1 OR attempt >= max_attempts THEN ? \
+                     ELSE NULL \
+                 END, \
+                 updated_at = ? \
+             WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ? \
+             RETURNING *",
+        )
+        .bind(now_ms)
+        .bind(now_ms)
+        .bind(now_ms)
+        .fetch_all(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        rows.into_iter().map(JobRow::into_domain).collect()
+    }
+
+    async fn cancel(&self, id: &str, now_ms: i64) -> Result<Option<Job>, RepositoryError> {
+        sqlx::query(
+            "UPDATE jobs \
+             SET status = 'cancelled', cancel_requested = 1, finished_at = ?, \
+                 error_code = 'cancelled', \
                  error_message = 'job cancelled', updated_at = ?, \
                  lease_expires_at = NULL, heartbeat_at = NULL \
-             WHERE id = ? AND status = 'pending'",
+             WHERE id = ? AND status IN ('pending', 'running')",
         )
         .bind(now_ms)
         .bind(now_ms)
@@ -260,17 +324,6 @@ impl JobRepository for SqliteJobRepository {
         .execute(self.database.pool())
         .await
         .map_err(database_error)?;
-        if pending.rows_affected() == 0 {
-            sqlx::query(
-                "UPDATE jobs SET cancel_requested = 1, updated_at = ? \
-                 WHERE id = ? AND status = 'running'",
-            )
-            .bind(now_ms)
-            .bind(id)
-            .execute(self.database.pool())
-            .await
-            .map_err(database_error)?;
-        }
         self.get(id).await
     }
 }

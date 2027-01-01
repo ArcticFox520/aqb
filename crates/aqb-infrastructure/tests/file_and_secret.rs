@@ -1,7 +1,8 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+use std::sync::{Arc, Barrier};
 
-use aqb_infrastructure::{DataPaths, FileStorage, SecretStore, StorageArea};
+use aqb_infrastructure::{DataPaths, FileStorage, SecretError, SecretStore, StorageArea};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tempfile::tempdir;
 
@@ -91,6 +92,12 @@ fn secret_store_creates_a_private_key_and_roundtrips() {
     assert!(paths.master_key_path().is_file());
     #[cfg(unix)]
     {
+        let dir_mode = std::fs::metadata(paths.secrets_dir())
+            .expect("secrets dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
         let mode = std::fs::metadata(paths.master_key_path())
             .expect("metadata")
             .permissions()
@@ -136,4 +143,50 @@ fn secret_store_rejects_tampering_wrong_key_and_malformed_tokens() {
 
     assert!(store.decrypt("v1:not-base64").is_err());
     assert!(store.decrypt("plain-token").is_err());
+}
+
+#[test]
+fn secret_store_concurrent_first_opens_publish_one_complete_key() {
+    let temp = tempdir().expect("tempdir");
+    let paths = DataPaths::new(temp.path().join("aqb-next"));
+    let barrier = Arc::new(Barrier::new(8));
+    let handles: Vec<_> = (0..8)
+        .map(|index| {
+            let paths = paths.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                let store = SecretStore::open(&paths).expect("concurrent open");
+                store.encrypt(&format!("value-{index}")).expect("encrypt")
+            })
+        })
+        .collect();
+    let tokens: Vec<String> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("thread"))
+        .collect();
+
+    let store = SecretStore::open(&paths).expect("reopen");
+    for (index, token) in tokens.iter().enumerate() {
+        assert_eq!(
+            store.decrypt(token).expect("decrypt"),
+            format!("value-{index}")
+        );
+    }
+}
+
+#[test]
+fn secret_store_refuses_to_overwrite_a_truncated_key() {
+    let temp = tempdir().expect("tempdir");
+    let paths = DataPaths::new(temp.path().join("aqb-next"));
+    paths.ensure().expect("ensure");
+    std::fs::write(paths.master_key_path(), "truncated").expect("write truncated key");
+
+    let result = SecretStore::open(&paths);
+
+    assert!(matches!(result, Err(SecretError::InvalidKey)));
+    assert_eq!(
+        std::fs::read_to_string(paths.master_key_path()).expect("read key"),
+        "truncated"
+    );
 }
