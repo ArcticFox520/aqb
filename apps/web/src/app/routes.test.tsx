@@ -9,6 +9,13 @@ import {
   NAV_GROUPS,
   READY_NAV_ITEMS,
 } from '@/components/layout/nav-config'
+import {
+  mockDocument,
+  mockDocumentCapabilities,
+  mockDocumentPage,
+  mockDocumentPageDetail,
+  mockJob,
+} from '@/test/mock-client'
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -18,6 +25,11 @@ function jsonResponse(body: unknown): Response {
 }
 
 function stubFetch() {
+  const document = mockDocument({
+    id: 'document-1',
+    title: '资料路由',
+    latest_job_id: 'job-1',
+  })
   const question = {
     id: 'question-1',
     bank_id: 'bank-1',
@@ -66,6 +78,23 @@ function stubFetch() {
         data = { items: [], total: 0, page: 1, page_size: 20 }
       } else if (path === '/api/v1/questions/question-1') {
         data = question
+      } else if (path === '/api/v1/documents') {
+        data = { items: [document], total: 1, page: 1, page_size: 20 }
+      } else if (path === '/api/v1/documents/capabilities') {
+        data = mockDocumentCapabilities()
+      } else if (path === '/api/v1/documents/document-1') {
+        data = document
+      } else if (path === '/api/v1/documents/document-1/pages') {
+        data = {
+          items: [mockDocumentPage({ page_no: 1 })],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }
+      } else if (path === '/api/v1/documents/document-1/pages/1') {
+        data = mockDocumentPageDetail()
+      } else if (path === '/api/v1/jobs/job-1') {
+        data = mockJob()
       } else if (path.endsWith('/versions')) {
         data = { items: [], total: 0 }
       } else if (
@@ -186,5 +215,52 @@ describe('Phase 3 navigation', () => {
     expect(findNavLabel('/categories')).toBe('分类')
     expect(findNavLabel('/knowledge-points')).toBe('知识点')
     expect(findNavLabel('/not-a-route')).toBe('页面')
+  })
+})
+
+describe('Phase 4 routes', () => {
+  it('renders document list and detail routes', async () => {
+    stubFetch()
+    const routes: Array<[string, string]> = [
+      ['/documents', '资料'],
+      ['/documents/document-1', '资料详情'],
+    ]
+
+    for (const [path, heading] of routes) {
+      window.history.pushState({}, '', path)
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>,
+      )
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: heading }),
+        path,
+      ).toBeInTheDocument()
+      expect(screen.queryByText('页面不存在')).not.toBeInTheDocument()
+
+      view.unmount()
+      queryClient.clear()
+    }
+  })
+
+  it('marks documents ready and keeps remaining phase 4 targets planned', () => {
+    expect(READY_NAV_ITEMS.map((item) => item.id)).toContain('documents')
+    expect(
+      READY_NAV_ITEMS.find((item) => item.id === 'documents')?.to,
+    ).toBe('/documents')
+    expect(findNavLabel('/documents')).toBe('资料')
+    expect(findNavLabel('/documents/document-1')).toBe('资料')
+
+    const items = NAV_GROUPS.flatMap((group) => group.items)
+    for (const id of ['ai-generation', 'ai-providers', 'jobs']) {
+      const item = items.find((candidate) => candidate.id === id)
+      expect(item?.status, id).toBe('planned')
+      expect(item?.to, id).toBeUndefined()
+    }
   })
 })

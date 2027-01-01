@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Info, LockKeyhole, Server } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
@@ -10,6 +11,17 @@ import {
 } from '@/components/ui/card'
 import { useAqbClient } from '@/lib/client-context'
 import { isTauriRuntime } from '@/lib/client'
+import { useDocumentCapabilities } from '@/features/documents/content-hooks'
+
+function formatBytes(value: number): string {
+  if (value < 1024) {
+    return `${value} B`
+  }
+  if (value < 1024 * 1024) {
+    return `${(value / 1024).toFixed(1)} KB`
+  }
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`
+}
 
 export function SettingsPage() {
   const client = useAqbClient()
@@ -17,6 +29,8 @@ export function SettingsPage() {
     queryKey: ['health'],
     queryFn: () => client.getHealth(),
   })
+  const capabilitiesQuery = useDocumentCapabilities()
+  const capabilities = capabilitiesQuery.data
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
@@ -70,6 +84,108 @@ export function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>文档解析引擎</CardTitle>
+          <CardDescription>
+            Poppler / Tesseract 与解析限制（只读诊断）
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          {capabilitiesQuery.isPending ? (
+            <p className="text-muted-foreground">加载中…</p>
+          ) : capabilitiesQuery.isError ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-muted-foreground">
+                无法获取解析引擎状态
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void capabilitiesQuery.refetch()}
+              >
+                重试
+              </Button>
+            </div>
+          ) : capabilities ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    capabilities.poppler.available ? 'default' : 'destructive'
+                  }
+                >
+                  Poppler：
+                  {capabilities.poppler.available ? '可用' : '不可用'}
+                </Badge>
+                <Badge
+                  variant={
+                    capabilities.tesseract.available
+                      ? 'default'
+                      : 'destructive'
+                  }
+                >
+                  Tesseract：
+                  {capabilities.tesseract.available ? '可用' : '不可用'}
+                </Badge>
+                <span className="text-muted-foreground">
+                  OCR 语言：
+                  {capabilities.ocr_languages.length > 0
+                    ? capabilities.ocr_languages.join(', ')
+                    : '—'}
+                </span>
+              </div>
+              {capabilities.poppler.message ? (
+                <p className="text-muted-foreground">
+                  Poppler 诊断：{capabilities.poppler.message}
+                </p>
+              ) : null}
+              {capabilities.tesseract.message ? (
+                <p className="text-muted-foreground">
+                  Tesseract 诊断：{capabilities.tesseract.message}
+                </p>
+              ) : null}
+              <dl className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <dt className="text-muted-foreground">最大文件</dt>
+                  <dd>{formatBytes(capabilities.limits.max_file_bytes)}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">最大请求</dt>
+                  <dd>
+                    {formatBytes(capabilities.limits.max_request_bytes)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">最大页数</dt>
+                  <dd>{capabilities.limits.max_pages}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">分块上限</dt>
+                  <dd>{capabilities.limits.chunk_max_chars} 字符</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">页文本上限</dt>
+                  <dd>{capabilities.limits.max_page_text_chars} 字符</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">命令超时</dt>
+                  <dd>{capabilities.limits.command_timeout_seconds} 秒</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">PDF DPI</dt>
+                  <dd>{capabilities.limits.pdf_dpi}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">默认 OCR 语言</dt>
+                  <dd>{capabilities.limits.default_ocr_languages}</dd>
+                </div>
+              </dl>
+            </>
+          ) : null}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

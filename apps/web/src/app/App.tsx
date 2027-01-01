@@ -5,6 +5,8 @@ import { AppShell } from '@/components/layout/app-shell'
 import { Toaster } from '@/components/ui/sonner'
 import { CategoriesPage } from '@/features/categories/categories-page'
 import { DashboardPage } from '@/features/dashboard/dashboard-page'
+import { DocumentDetailPage } from '@/features/documents/document-detail-page'
+import { DocumentsPage } from '@/features/documents/documents-page'
 import { KnowledgePointsPage } from '@/features/knowledge-points/knowledge-points-page'
 import { NotFoundPage } from '@/features/not-found/not-found-page'
 import { QuestionBanksPage } from '@/features/question-banks/question-banks-page'
@@ -33,6 +35,8 @@ export default function App() {
             />
             <Route path="categories" element={<CategoriesPage />} />
             <Route path="knowledge-points" element={<KnowledgePointsPage />} />
+            <Route path="documents" element={<DocumentsPage />} />
+            <Route path="documents/:id" element={<DocumentDetailPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
