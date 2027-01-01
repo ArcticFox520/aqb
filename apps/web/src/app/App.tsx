@@ -12,6 +12,7 @@ import { DashboardPage } from '@/features/dashboard/dashboard-page'
 import { DocumentDetailPage } from '@/features/documents/document-detail-page'
 import { DocumentsPage } from '@/features/documents/documents-page'
 import { KnowledgePointsPage } from '@/features/knowledge-points/knowledge-points-page'
+import { JobsPage } from '@/features/jobs/jobs-page'
 import { NotFoundPage } from '@/features/not-found/not-found-page'
 import { QuestionBanksPage } from '@/features/question-banks/question-banks-page'
 import { QuestionDetailPage } from '@/features/questions/question-detail-page'
@@ -48,6 +49,7 @@ export default function App() {
               path="generations/:id"
               element={<GenerationDetailPage />}
             />
+            <Route path="jobs" element={<JobsPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>

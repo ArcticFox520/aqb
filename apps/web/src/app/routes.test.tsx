@@ -107,6 +107,8 @@ function stubFetch() {
         data = mockJob()
       } else if (path === '/api/v1/jobs/job-1/logs') {
         data = { items: [], total: 0, page: 1, page_size: 20 }
+      } else if (path === '/api/v1/jobs') {
+        data = { items: [], total: 0, page: 1, page_size: 20 }
       } else if (path === '/api/v1/ai/generations') {
         data = {
           items: [generation],
@@ -269,6 +271,7 @@ describe('Phase 4 routes', () => {
       ['/generate', 'AI 生成'],
       ['/generations', '生成记录'],
       ['/generations/generation-1', '生成详情'],
+      ['/jobs', '任务'],
     ]
 
     for (const [path, heading] of routes) {
@@ -314,9 +317,14 @@ describe('Phase 4 routes', () => {
     expect(findNavLabel('/generations')).toBe('AI 生成')
     expect(findNavLabel('/generations/generation-1')).toBe('AI 生成')
     expect(findNavLabel('/generate')).toBe('AI 生成')
+    expect(READY_NAV_ITEMS.map((item) => item.id)).toContain('jobs')
+    expect(
+      READY_NAV_ITEMS.find((item) => item.id === 'jobs')?.to,
+    ).toBe('/jobs')
+    expect(findNavLabel('/jobs')).toBe('任务')
 
     const items = NAV_GROUPS.flatMap((group) => group.items)
-    for (const id of ['jobs']) {
+    for (const id of ['backups']) {
       const item = items.find((candidate) => candidate.id === id)
       expect(item?.status, id).toBe('planned')
       expect(item?.to, id).toBeUndefined()

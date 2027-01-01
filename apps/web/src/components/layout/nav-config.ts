@@ -196,8 +196,9 @@ export const NAV_GROUPS: NavGroup[] = [
         label: '任务',
         description: '持久化任务与日志',
         icon: ListTodo,
-        status: 'planned',
+        status: 'ready',
         phase: 'Phase 2',
+        to: '/jobs',
       },
       {
         id: 'settings',
