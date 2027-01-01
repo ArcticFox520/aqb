@@ -23,7 +23,7 @@ use crate::ai::{
 use crate::content::{ContentError, ContentService, NewQuestionRecord, Page, ReviewQuestion};
 use crate::document::DocumentRepository;
 use crate::jobs::{JobContext, JobFailure, JobFence, JobOutcome};
-use crate::repositories::RepositoryError;
+use crate::repositories::{RepositoryError, SettingsRepository};
 
 use super::dto::{
     CreateGeneration, CreateGenerationResult, CreateKnowledgeExtraction, GenerationConfig,
@@ -47,6 +47,7 @@ pub struct GenerationService {
     prompt_builder: Arc<dyn AiPromptBuilder>,
     ai_client: Arc<dyn AiClient>,
     config: GenerationConfig,
+    settings: Option<Arc<dyn SettingsRepository>>,
 }
 
 impl GenerationService {
@@ -68,7 +69,51 @@ impl GenerationService {
             prompt_builder,
             ai_client,
             config,
+            settings: None,
         }
+    }
+
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsRepository>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// Read live `generation.default_*` settings, falling back to bootstrap
+    /// configuration for missing/invalid values.
+    async fn effective_generation_config(&self) -> Result<GenerationConfig, GenerationError> {
+        let Some(settings) = self.settings.as_ref() else {
+            return Ok(self.config.clone());
+        };
+        let mut config = self.config.clone();
+        if let Some(setting) = settings.get("generation.default_count").await? {
+            if let Some(count) = setting
+                .value
+                .as_i64()
+                .filter(|value| (1..=50).contains(value))
+            {
+                config.default_count = count;
+            }
+        }
+        if let Some(setting) = settings.get("generation.default_types").await? {
+            if let Some(items) = setting.value.as_array() {
+                let parsed: Vec<QuestionType> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|raw| QuestionType::parse(raw.trim()))
+                    .collect();
+                if !parsed.is_empty() {
+                    config.default_types = parsed;
+                }
+            }
+        }
+        if let Some(setting) = settings.get("generation.default_difficulty").await? {
+            if let Some(raw) = setting.value.as_str() {
+                if let Some(difficulty) = Difficulty::parse(raw.trim()) {
+                    config.default_difficulty = difficulty;
+                }
+            }
+        }
+        Ok(config)
     }
 
     pub async fn create_knowledge_extraction(
@@ -502,13 +547,14 @@ impl GenerationService {
         request: CreateGeneration,
     ) -> Result<CreateGenerationResult, GenerationError> {
         let idempotency_key = normalize_idempotency_key(request.idempotency_key.as_deref())?;
+        let defaults = self.effective_generation_config().await?;
         if let Some(key) = idempotency_key.as_deref() {
             if let Some(existing) = self
                 .generation_repo
                 .get_generation_by_idempotency(key)
                 .await?
             {
-                if generation_request_matches(&existing.params, &request, &self.config) {
+                if generation_request_matches(&existing.params, &request, &defaults) {
                     return Ok(CreateGenerationResult {
                         generation_id: existing.id,
                         job_id: existing.job_id.unwrap_or_default(),
@@ -577,15 +623,14 @@ impl GenerationService {
                 return Err(GenerationError::Validation("分类不存在或已删除".to_owned()));
             }
         }
-        let count = raw_count.unwrap_or(self.config.default_count);
+        let count = raw_count.unwrap_or(defaults.default_count);
         if !(1..=50).contains(&count) {
             return Err(GenerationError::Validation(
                 "生成数量必须在 1 到 50 之间".to_owned(),
             ));
         }
-        let question_types =
-            normalize_question_types(raw_question_types, &self.config.default_types)?;
-        let difficulty = raw_difficulty.unwrap_or(self.config.default_difficulty);
+        let question_types = normalize_question_types(raw_question_types, &defaults.default_types)?;
+        let difficulty = raw_difficulty.unwrap_or(defaults.default_difficulty);
         let instructions = normalize_optional_text(
             raw_instructions.as_deref(),
             "生成要求",

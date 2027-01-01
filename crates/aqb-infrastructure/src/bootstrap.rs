@@ -16,6 +16,7 @@ use aqb_application::learning::{
     ImageGradingHandler, ImageRecognitionHandler, LearningService, SystemClock, TextGradingHandler,
 };
 use aqb_application::ops::OperationGate;
+use aqb_application::settings::SettingsService;
 use aqb_application::Application;
 use aqb_document::{DocumentEngineOptions, ExternalDocumentParser};
 use aqb_domain::JobKind;
@@ -116,6 +117,7 @@ async fn build_application_locked(
         Arc::new(SpreadsheetQuestionCodec),
     ));
 
+    let settings_repository = Arc::new(SqliteSettingsRepository::new(database.clone()));
     let document_repository = Arc::new(SqliteDocumentRepository::new(database.clone()));
     let job_repository = Arc::new(SqliteJobRepository::new(database.clone()));
     let files = Arc::new(FileDocumentFileStore::new(storage.clone()));
@@ -126,39 +128,48 @@ async fn build_application_locked(
     let answer_files = Arc::new(FileAnswerFileStore::new(storage));
     let image_processor = Arc::new(DefaultAnswerImageProcessor::new());
     let image_ocr = Arc::new(DocumentParserOcr::new(parser.clone(), None));
-    let document_service = Arc::new(DocumentService::new(
-        document_repository.clone(),
-        files,
-        parser,
-        job_repository.clone(),
-        limits,
-    ));
+    let document_service = Arc::new(
+        DocumentService::new(
+            document_repository.clone(),
+            files,
+            parser,
+            job_repository.clone(),
+            limits,
+        )
+        .with_settings(settings_repository.clone()),
+    );
 
     let secret_store = Arc::new(SecretStore::open(&paths)?);
     let key_store = Arc::new(SecretApiKeyStore::new(secret_store));
     let ai_repository = Arc::new(SqliteAiRepository::new(database.clone()));
-    let settings_repository = Arc::new(SqliteSettingsRepository::new(database.clone()));
     let ai_client: Arc<dyn AiClient> = Arc::new(OpenAiCompatibleClient::new());
     let prompt_builder: Arc<dyn AiPromptBuilder> = Arc::new(DefaultPromptBuilder);
     let ai_service = Arc::new(AiService::new(
         ai_repository,
-        settings_repository,
+        settings_repository.clone(),
         key_store,
         ai_client.clone(),
     ));
 
     let generation_repository = Arc::new(SqliteGenerationRepository::new(database.clone()));
-    let generation_service = Arc::new(GenerationService::new(
-        generation_repository,
-        content.clone(),
-        document_repository,
-        ai_service.clone(),
-        prompt_builder.clone(),
-        ai_client.clone(),
-        generation_config,
-    ));
+    let generation_service = Arc::new(
+        GenerationService::new(
+            generation_repository,
+            content.clone(),
+            document_repository,
+            ai_service.clone(),
+            prompt_builder.clone(),
+            ai_client.clone(),
+            generation_config,
+        )
+        .with_settings(settings_repository.clone()),
+    );
 
     let learning_repository = Arc::new(SqliteLearningRepository::new(database.clone()));
+    let settings_service = Arc::new(SettingsService::new(
+        settings_repository.clone(),
+        learning_repository.clone(),
+    ));
     let learning_service = Arc::new(
         LearningService::with_ai(
             learning_repository,
@@ -214,7 +225,8 @@ async fn build_application_locked(
             .with_ai(ai_service)
             .with_generations(generation_service)
             .with_learning(learning_service)
-            .with_jobs(job_service),
+            .with_jobs(job_service)
+            .with_settings(settings_service),
     );
     let sweeper = Arc::new(ExamExpirySweeper::new(application.clone()));
     Ok(AppRuntime {

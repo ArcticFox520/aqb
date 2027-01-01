@@ -5543,17 +5543,42 @@ async fn upsert_setting(
 ) -> Result<(), RepositoryError> {
     let value_json = serde_json::to_string(&value)
         .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    let existing: Option<(String, String, i64)> =
+        sqlx::query_as("SELECT id, value_json, version FROM app_settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let (id, old_value_json, version) = match existing {
+        Some((id, old_value_json, version)) => (id, Some(old_value_json), version + 1),
+        None => (Uuid::new_v4().to_string(), None, 1),
+    };
     sqlx::query(
         "INSERT INTO app_settings \
          (id, key, value_json, category, version, created_at, updated_at) \
-         VALUES (?, ?, ?, 'learning', 1, ?, ?) \
+         VALUES (?, ?, ?, 'learning', ?, ?, ?) \
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, \
-             updated_at = excluded.updated_at",
+             version = excluded.version, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(key)
+    .bind(&value_json)
+    .bind(version)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    sqlx::query(
+        "INSERT INTO settings_audit \
+         (id, setting_key, old_value_json, new_value_json, actor, version, created_at) \
+         VALUES (?, ?, ?, ?, 'learning-service', ?, ?)",
     )
     .bind(Uuid::new_v4().to_string())
     .bind(key)
-    .bind(value_json)
-    .bind(now)
+    .bind(old_value_json)
+    .bind(&value_json)
+    .bind(version)
     .bind(now)
     .execute(&mut *conn)
     .await

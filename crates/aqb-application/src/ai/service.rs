@@ -688,11 +688,14 @@ impl AiService {
 
     async fn save_binding_object(&self, object: &Map<String, Value>) -> Result<(), AiError> {
         self.settings
-            .upsert(
+            .upsert_audited(
                 BINDINGS_KEY,
                 &Value::Object(object.clone()),
                 BINDINGS_CATEGORY,
                 Some(BINDINGS_DESCRIPTION),
+                None,
+                "ai-service",
+                now_ms(),
             )
             .await?;
         Ok(())

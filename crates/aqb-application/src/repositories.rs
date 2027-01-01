@@ -11,6 +11,7 @@ use thiserror::Error;
 
 use crate::content::Page;
 use crate::jobs::{JobFailureOutcome, JobFilter};
+use crate::settings::{SettingWrite, SettingsAuditEntry};
 
 #[derive(Debug, Error)]
 pub enum RepositoryError {
@@ -35,6 +36,30 @@ pub trait SettingsRepository: Send + Sync {
         category: &str,
         description: Option<&str>,
     ) -> Result<AppSetting, RepositoryError>;
+    /// Write one setting and a settings_audit row in a single transaction.
+    async fn upsert_audited(
+        &self,
+        key: &str,
+        value: &Value,
+        category: &str,
+        description: Option<&str>,
+        expected_version: Option<i64>,
+        actor: &str,
+        now: i64,
+    ) -> Result<AppSetting, RepositoryError>;
+    /// Atomically validate versions, write settings and append audit rows.
+    async fn upsert_many_audited(
+        &self,
+        writes: &[SettingWrite],
+        now: i64,
+    ) -> Result<Vec<AppSetting>, RepositoryError>;
+    async fn list_audit(
+        &self,
+        key: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Page<SettingsAuditEntry>, RepositoryError>;
+    async fn schema_version(&self) -> Result<i64, RepositoryError>;
     async fn delete(&self, key: &str) -> Result<bool, RepositoryError>;
 }
 

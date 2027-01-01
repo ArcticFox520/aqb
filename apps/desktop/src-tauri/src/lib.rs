@@ -6,6 +6,7 @@ pub mod commands_content;
 pub mod commands_documents;
 pub mod commands_jobs;
 pub mod commands_learning;
+pub mod commands_settings;
 
 use std::path::Path;
 
@@ -176,7 +177,11 @@ pub fn run() {
             commands_learning::statistics_rebuild,
             commands_learning::learning_settings_get,
             commands_learning::favorite_delete,
-            commands_learning::learning_settings_update
+            commands_learning::learning_settings_update,
+            commands_settings::settings_get,
+            commands_settings::settings_update,
+            commands_settings::settings_update_batch,
+            commands_settings::settings_audit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AQB Next desktop");

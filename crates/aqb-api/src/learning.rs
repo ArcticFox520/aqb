@@ -113,10 +113,6 @@ pub(crate) fn router() -> Router<ApiState> {
         )
         .route("/api/v1/statistics/mistakes", get(stats_mistakes))
         .route("/api/v1/statistics/rebuild", post(stats_rebuild))
-        .route(
-            "/api/v1/settings/learning",
-            get(get_learning_settings).put(update_learning_settings),
-        )
 }
 
 fn service<'a>(
@@ -1095,46 +1091,4 @@ async fn stats_rebuild(
         Err(response) => return response,
     };
     respond_result(request_id, StatusCode::OK, service.stats_rebuild().await)
-}
-
-async fn get_learning_settings(
-    State(state): State<ApiState>,
-    Extension(request_id): Extension<RequestId>,
-) -> Response {
-    let service = match service(&state, &request_id) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
-    respond_result(
-        request_id,
-        StatusCode::OK,
-        service.learning_settings_view().await,
-    )
-}
-
-async fn update_learning_settings(
-    State(state): State<ApiState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<UpdateLearningSettingsRequest>, JsonRejection>,
-) -> Response {
-    let request = match parse_json(&request_id, payload) {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    let service = match service(&state, &request_id) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
-    let settings = match service.update_learning_settings(request).await {
-        Ok(settings) => settings,
-        Err(error) => {
-            return app_error_response(request_id, error.into());
-        }
-    };
-    let view = match service.learning_settings_view().await {
-        Ok(view) => view,
-        Err(error) => return app_error_response(request_id, error.into()),
-    };
-    let _ = settings;
-    respond_result(request_id, StatusCode::OK, Ok::<_, LearningError>(view))
 }

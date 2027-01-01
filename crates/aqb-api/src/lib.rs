@@ -20,6 +20,7 @@ mod content;
 mod documents;
 mod jobs;
 mod learning;
+mod settings;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -80,6 +81,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .merge(jobs::router())
         .merge(ai::router())
         .merge(learning::router())
+        .merge(settings::router())
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(with_request_id))

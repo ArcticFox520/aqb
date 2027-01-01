@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::content::Page;
 use crate::jobs::{JobContext, JobFailure, JobOutcome};
-use crate::repositories::{JobRepository, RepositoryError};
+use crate::repositories::{JobRepository, RepositoryError, SettingsRepository};
 
 use super::dto::{
     CreateDocument, DocumentCapabilitiesView, DocumentChunkWrite, DocumentFilter, DocumentJobView,
@@ -42,6 +42,7 @@ pub struct DocumentService {
     #[allow(dead_code)]
     jobs: Arc<dyn JobRepository>,
     limits: DocumentLimits,
+    settings: Option<Arc<dyn SettingsRepository>>,
 }
 
 impl DocumentService {
@@ -58,7 +59,32 @@ impl DocumentService {
             parser,
             jobs,
             limits,
+            settings: None,
         }
+    }
+
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsRepository>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    async fn effective_ocr_languages(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<Option<String>, DocumentError> {
+        if requested.is_some() {
+            return normalize_ocr_languages(requested);
+        }
+        if let Some(settings) = self.settings.as_ref() {
+            if let Some(setting) = settings.get("document.ocr_languages").await? {
+                if let Some(raw) = setting.value.as_str() {
+                    if !raw.trim().is_empty() {
+                        return normalize_ocr_languages(Some(raw));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     pub async fn create_document(
@@ -116,8 +142,11 @@ impl DocumentService {
             .await
             .map_err(|_| DocumentError::Internal("保存资料文件失败".to_owned()))?;
         let id = Uuid::new_v4().to_string();
-        let parse_config = serde_json::to_value(ParseConfig::default())
-            .map_err(|_| DocumentError::Internal("解析配置无法序列化".to_owned()))?;
+        let parse_config = serde_json::to_value(ParseConfig {
+            ocr_languages: self.effective_ocr_languages(None).await?,
+            ..ParseConfig::default()
+        })
+        .map_err(|_| DocumentError::Internal("解析配置无法序列化".to_owned()))?;
         let document = NewDocument {
             id: id.clone(),
             bank_id,
@@ -249,7 +278,9 @@ impl DocumentService {
     ) -> Result<DocumentJobView, DocumentError> {
         let _ = self.require_document(document_id).await?;
         self.validate_limits()?;
-        let languages = normalize_ocr_languages(request.ocr_languages.as_deref())?;
+        let languages = self
+            .effective_ocr_languages(request.ocr_languages.as_deref())
+            .await?;
         let config = serde_json::to_value(ParseConfig {
             force_ocr: request.force_ocr,
             ocr_languages: languages,
@@ -267,7 +298,9 @@ impl DocumentService {
     ) -> Result<DocumentJobView, DocumentError> {
         let _ = self.require_document(document_id).await?;
         self.validate_limits()?;
-        let languages = normalize_ocr_languages(request.ocr_languages.as_deref())?;
+        let languages = self
+            .effective_ocr_languages(request.ocr_languages.as_deref())
+            .await?;
         let pages = self.repository.list_all_pages(document_id).await?;
         if !pages.iter().any(|page| {
             page.image_relative_path

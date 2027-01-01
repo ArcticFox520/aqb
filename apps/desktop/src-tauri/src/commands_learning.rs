@@ -943,10 +943,12 @@ pub async fn statistics_rebuild(
 pub async fn learning_settings_get_for(
     application: &Application,
 ) -> Result<LearningSettingsView, CommandError> {
-    learning(application)?
+    application
+        .settings()
+        .map_err(CommandError::from)?
         .learning_settings_view()
         .await
-        .map_err(learning_error)
+        .map_err(CommandError::from)
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn learning_settings_get(
@@ -977,15 +979,15 @@ pub async fn learning_settings_update_for(
     application: &Application,
     request: UpdateLearningSettingsRequest,
 ) -> Result<LearningSettingsView, CommandError> {
-    let service = learning(application)?;
+    let service = application.settings().map_err(CommandError::from)?;
     service
-        .update_learning_settings(request)
+        .update_learning_settings(request, "desktop")
         .await
-        .map_err(learning_error)?;
+        .map_err(CommandError::from)?;
     service
         .learning_settings_view()
         .await
-        .map_err(learning_error)
+        .map_err(CommandError::from)
 }
 
 #[tauri::command(rename_all = "snake_case")]
