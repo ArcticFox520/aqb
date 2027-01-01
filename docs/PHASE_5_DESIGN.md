@@ -1,6 +1,6 @@
 # AQB Next Phase 5 设计：学习业务
 
-- 状态：**待用户批准**
+- 状态：**已批准并实现完成**（2027-01-02；见 [PHASE_5_REPORT.md](PHASE_5_REPORT.md)）
 - 日期：2027-01-01
 - 分支：`phase-5-learning`（基于 `main` `46db820`）
 - 依据：`AGENT_EXECUTION.md` 第 5/8/9/10/11/12/13/14/18 节；`docs/DOMAIN_SPECIFICATION.md` 2.4/2.5/3.5–3.7/4/5.1–5.7/6.2/8/9；`docs/MIGRATION_PLAN.md` Phase 5；`docs/FEATURE_MATRIX.md` §4/§7；[PHASE_4_REPORT.md](PHASE_4_REPORT.md) 的延期项。

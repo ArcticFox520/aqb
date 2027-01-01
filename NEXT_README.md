@@ -7,9 +7,21 @@ AQB Next 的 Rust + React 重构实现。旧项目（`backend/`、`frontend/`、
 - Phase 2：数据库与基础设施
 - Phase 3：题库核心（本文件当前阶段，已完成）
 - Phase 4：资料解析与 AI 生成（本文件当前阶段，已完成）
-- Phase 5–7：尚未开始
+- Phase 5：学习业务（本文件当前阶段，已完成）
+- Phase 6–7：尚未开始
 
 要求：Rust 1.94+（SQLx 0.9.1 的最低版本要求；本地以 Rust 1.101 验证）、Node 24、pnpm 12.23.0。
+
+## Phase 5 已完成
+
+- **练习与作答**：八种练习模式（顺序/随机/知识点/难度/题型/错题/收藏/自定义）、预览/创建一致与随机种子复用、固定题目版本/分值/顺序、草稿/提交/暂停/恢复/结束/自动提交；Web 创建页提供完整筛选输入，会话 runner 支持答案草稿、图片作答、识别确认与按操作生成的幂等键。
+- **评分与图片**：客观题规则判分；主观题与图片 AI 评分只产生待确认建议；确认/改分（审计+不可变调整记录）/驳回/重判/批量确认；同 job 唯一、当前评分唯一、晚到 job 栅栏；答案图片上传校验、旋转/裁剪/压缩、内容读取、排序、真实 Tesseract OCR 与视觉识别兜底；AI 失败/超时/取消落 failed 记录。
+- **错题、收藏与复习**：确认评分/改分/驳回/考试纳入设置同步重算；错题掌握不因答对消失、复发重置；收藏可见性/重复冲突；SM-2 公式、ReviewEvent 追加不可变、暂停恢复、人工掌握/重新学习、到期与手动会话。
+- **考试与统计**：手工/随机组卷、快照冻结、多 attempt、交卷幂等、超时 sweeper、迟到交卷 timeout 路径；确认前裁剪答案/解析/分数（attempt、会话详情、会话列表、提交响应），确认后揭晓；统计只取 current+confirmed、趋势/题型/知识点/错题分布、缓存重建在单事务内完成、跨平台内嵌 IANA 时区（DST）。
+- **设置与契约**：`GET/PUT /settings/learning`（四项学习设置、SM-2 策略、统计口径状态，阈值 `(0,1]`、有效 IANA 时区）；完整 Phase 5 HTTP 路由；58 个 Tauri 学习命令（snake_case 参数契约）；Web 契约/HTTP/Tauri/Mock、查询键、全部 Phase 5 页面与导航。
+- **测试与证据**：Rust 全量 281/281、Web 164/164（28 文件）、Clippy/格式/Lint/Typecheck/Build/Tauri no-bundle 全部通过；真实 Tesseract + 本地假 OpenAI-compatible 服务 HTTP 全流程与数据库/脱敏核对；14 张 Tauri Xvfb 截图见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md)。
+
+Phase 5 明确延期：SSE/OpenAPI、异步导入导出、备份恢复/设置审计、LAN 安全、跨平台便携打包与真实外部 AI 验收（进入 Phase 6/7，见 [docs/PHASE_6_7_DESIGN.md](docs/PHASE_6_7_DESIGN.md)）。详见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) 第 8/9 节。
 
 ## Phase 4 已完成
 
@@ -52,7 +64,7 @@ Phase 3 明确延期：异步导入导出 job、批量编辑、题目编辑页�
 apps/
   server/            Axum 服务器入口（独立数据根 + SQLx + 内容/资料/AI/生成/任务服务 + worker）
   desktop/           Tauri 2 桌面入口（独立 app data + 同一 Application/worker + Commands）
-  web/               React 前端（Phase 4 资料、AI、审核与任务页面）
+  web/               React 前端（含 Phase 5 练习/阅卷/错题/收藏/复习/考试/统计页面）
 crates/
   aqb-common/        跨层共享 DTO/错误码/CommandError/时间戳
   aqb-domain/        领域实体与规则（Settings/Jobs/Backups + content）
@@ -63,8 +75,8 @@ crates/
   aqb-ai/            OpenAI-compatible 客户端、prompt 与能力探测
   aqb-document/      PDF/Office/图片解析与 OCR 适配器
   aqb-jobs/          持久化任务派发、worker、租约/心跳/取消/恢复
-migrations/          新实例 SQL 迁移（Migration 1–5）
-docs/                计划、阶段报告、引擎说明与验证截图
+migrations/          新实例 SQL 迁移（Migration 1–6）
+docs/                计划、阶段报告、引擎说明与验证截图（含 phase5-*.png）
 ```
 
 ## 运行
@@ -100,6 +112,20 @@ cargo run -p aqb-server -- --port 8787
 ```
 
 服务器只允许回环绑定；显式指定非回环地址会被拒绝。LAN 模式与 Token/配对在 Phase 6 实现。
+
+Phase 5 可验证接口（示例）：
+
+```bash
+curl -sS http://127.0.0.1:8787/api/v1/practice/preview -X POST -H 'Content-Type: application/json' -d '{"mode":"sequential","count":5}'
+curl -sS http://127.0.0.1:8787/api/v1/practice/sessions
+curl -sS http://127.0.0.1:8787/api/v1/grading
+curl -sS http://127.0.0.1:8787/api/v1/mistakes
+curl -sS http://127.0.0.1:8787/api/v1/favorites
+curl -sS http://127.0.0.1:8787/api/v1/reviews/summary
+curl -sS http://127.0.0.1:8787/api/v1/exams
+curl -sS http://127.0.0.1:8787/api/v1/statistics/overview
+curl -sS http://127.0.0.1:8787/api/v1/settings/learning
+```
 
 Phase 3 可验证接口（示例）：
 
@@ -146,7 +172,7 @@ pnpm --dir apps/web dev
 
 浏览器访问 `http://127.0.0.1:5173`。Vite 将 `/api` 代理到 `http://127.0.0.1:8787`。
 
-已接入页面：`/banks`、`/questions`、`/questions/new`、`/questions/:id`、`/questions/:id/edit`、`/categories`、`/knowledge-points`、`/documents`、`/documents/:id`、`/generate`、`/generations`、`/generations/:id`、`/ai/providers`、`/jobs`、`/settings`。练习、阅卷、错题、复习、考试、统计与备份等未实现模块在导航中明确标记“未实现”。
+已接入页面：`/banks`、`/questions`、`/questions/new`、`/questions/:id`、`/questions/:id/edit`、`/categories`、`/knowledge-points`、`/documents`、`/documents/:id`、`/generate`、`/generations`、`/generations/:id`、`/ai/providers`、`/jobs`、`/settings`、`/practice`、`/practice/sessions/:id`、`/grading`、`/grading/:id`、`/mistakes`、`/favorites`、`/reviews`、`/exams`、`/exams/:id`、`/exams/attempts/:id`、`/statistics`。备份仍为 Phase 6/7 未实现模块，在导航中标记“未实现”。
 
 ### 桌面
 
@@ -195,9 +221,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-当前验证结果见 [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md)：Rust 全量测试、Web 149/149（24 文件）、真实 Poppler/Tesseract 解析/OCR、HTTP 全流程（假 OpenAI 服务）、取消/重启恢复与 Tauri 桌面截图证据。Phase 3 的验证记录保留在 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)。
+当前验证结果见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md)：Rust 281/281、Web 164/164（28 文件）、真实 Tesseract OCR + 假 OpenAI 服务 HTTP 全流程、数据库/脱敏核对、独立审查与 14 张 Tauri 桌面截图。Phase 4/3 的验证记录分别保留在 [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) 与 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)。
 
-Phase 4 桌面截图见 [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) 第 6 节。
+Phase 5 桌面截图见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) 第 6 节。
 
 ## 安全边界
 
@@ -207,15 +233,13 @@ Phase 4 桌面截图见 [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) 第 6 �
 - 已有主密钥损坏/截断时 fail-closed；密钥文件缺失会被视为首次运行并生成新密钥，既有密文随之不可解密；没有密钥轮换流程。
 - 备份默认不含主密钥；备份归档尚未加密。
 - 新前端不引入 CDN；字体、图标、Base Nova 组件与 CSS 均随构建产物本地打包。
-- 服务器日志只记录数据目录/数据库路径，不记录密钥值；导入导出行错误不泄露文件系统路径。
+- 服务器日志只记录绑定地址、运行状态与脱敏后的错误信息，不记录数据目录/数据库路径或密钥值；导入导出行错误不泄露文件系统路径。
 - AI 题目必须从 `pending_review` 开始，无法通过 SQL 直接写入 approved AI 题；默认列表/导出隐藏 pending。
 - AI API Key 只在服务端内存中解密使用；HTTP/Tauri/Web 只返回 `has_api_key` 与末 4 位提示，日志/usage/job 结果不包含 Key、Authorization、原始 prompt 或完整输入；文档存储路径不进入 API。
 - Poppler/Tesseract 是外部系统依赖；缺失时能力接口明确返回不可用，PDF/图片解析给出可操作错误并保留旧页，核心题库与资料管理仍可用。
 
 ## 后续阶段
 
-Phase 5：练习、图片作答、阅卷、错题、复习、考试与统计。
+Phase 6：OpenAPI/SSE、异步导入导出 job、Settings 完整配置/审计、双入口运行打包、LAN Token/配对、备份恢复与统一客户端（详见 [docs/PHASE_6_7_DESIGN.md](docs/PHASE_6_7_DESIGN.md) 与 [docs/PHASE_6_7_PLAN.md](docs/PHASE_6_7_PLAN.md)）。
 
-Phase 6：OpenAPI/SSE、异步导入导出 job、Settings 完整配置/审计、双入口运行打包、LAN Token/配对、备份恢复与统一客户端。
-
-Phase 7：三平台打包、离线资源、安装/升级与备份恢复验证。
+Phase 7：Windows/Linux 便携版（zip/tar.gz）、离线资源、启动/备份恢复验证；不制作安装器，macOS 不纳入。
