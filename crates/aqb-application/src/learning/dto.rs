@@ -10,7 +10,7 @@ fn default_count() -> i64 {
 
 pub type PracticePage<T> = Page<T>;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PracticeSelectionRequest {
     pub mode: String,
     pub bank_id: Option<String>,
@@ -30,7 +30,7 @@ pub struct PracticeSelectionRequest {
     pub random_seed: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreatePracticeRequest {
     #[serde(flatten)]
     pub selection: PracticeSelectionRequest,
@@ -38,7 +38,7 @@ pub struct CreatePracticeRequest {
     pub title: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PracticePreviewQuestion {
     pub question_id: String,
     pub question_type: String,
@@ -47,7 +47,7 @@ pub struct PracticePreviewQuestion {
     pub score: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PracticePreview {
     pub valid: bool,
     pub mode: String,
@@ -60,7 +60,7 @@ pub struct PracticePreview {
     pub questions: Vec<PracticePreviewQuestion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 pub struct PracticeSummary {
     pub question_count: i64,
     pub submitted_count: i64,
@@ -72,7 +72,7 @@ pub struct PracticeSummary {
     pub confirmed_max_score: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CropRect {
     pub x: u32,
     pub y: u32,
@@ -80,13 +80,13 @@ pub struct CropRect {
     pub height: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CompressOptions {
     pub max_side: Option<u32>,
     pub quality: Option<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AttachmentView {
     pub id: String,
     pub answer_id: String,
@@ -109,7 +109,7 @@ pub struct AttachmentView {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AnswerView {
     pub id: String,
     pub question_id: String,
@@ -132,7 +132,7 @@ pub struct AnswerView {
     pub attachments: Vec<AttachmentView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct QuestionReveal {
     pub answer_json: Option<Value>,
     pub reference_answer: Option<String>,
@@ -142,7 +142,7 @@ pub struct QuestionReveal {
     pub max_score: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PracticeSessionQuestion {
     pub index: i64,
     pub question_id: String,
@@ -157,7 +157,7 @@ pub struct PracticeSessionQuestion {
     pub reveal: Option<QuestionReveal>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PracticeSessionDetail {
     pub id: String,
     pub session_type: String,
@@ -180,7 +180,7 @@ pub struct PracticeSessionDetail {
     pub questions: Vec<PracticeSessionQuestion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PracticeSessionSummary {
     pub id: String,
     pub session_type: String,
@@ -195,13 +195,13 @@ pub struct PracticeSessionSummary {
     pub summary: PracticeSummary,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreatePracticeResult {
     pub session: PracticeSessionDetail,
     pub created: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SaveAnswerRequest {
     pub question_id: String,
     pub answer_mode: String,
@@ -210,13 +210,13 @@ pub struct SaveAnswerRequest {
     pub time_spent_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SubmitPracticeRequest {
     #[serde(default)]
     pub question_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SubmittedAnswerView {
     pub answer_id: String,
     pub question_id: String,
@@ -225,19 +225,19 @@ pub struct SubmittedAnswerView {
     pub failure_code: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SubmitPracticeResult {
     pub submitted: Vec<SubmittedAnswerView>,
     pub summary: PracticeSummary,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct FinishPracticeRequest {
     #[serde(default)]
     pub auto_submit: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct PracticeSessionFilter {
     pub session_type: Option<String>,
@@ -261,7 +261,7 @@ impl Default for PracticeSessionFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct GradingFilter {
     pub status: Option<String>,
@@ -289,7 +289,7 @@ impl Default for GradingFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GradingListItem {
     pub grading_id: Option<String>,
     pub answer_id: String,
@@ -308,7 +308,7 @@ pub struct GradingListItem {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GradingAttachmentView {
     pub id: String,
     pub original_filename: String,
@@ -321,7 +321,7 @@ pub struct GradingAttachmentView {
     pub sort_order: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GradingAdjustmentView {
     pub id: String,
     pub sequence: i64,
@@ -331,7 +331,7 @@ pub struct GradingAdjustmentView {
     pub adjusted_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GradingDetail {
     pub id: String,
     pub answer_id: String,
@@ -372,36 +372,36 @@ pub struct GradingDetail {
     pub adjustments: Vec<GradingAdjustmentView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AdjustGradingRequest {
     pub score: f64,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RejectGradingRequest {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BatchConfirmRequest {
     #[serde(default)]
     pub grading_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BatchConfirmFailure {
     pub grading_id: String,
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BatchConfirmResult {
     pub succeeded: Vec<String>,
     pub failed: Vec<BatchConfirmFailure>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GradingActionResult {
     pub grading_id: String,
     pub answer_id: String,
@@ -413,7 +413,7 @@ pub struct GradingActionResult {
     pub confirmed_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RegradeGradingResult {
     pub grading_id: String,
     pub answer_id: String,
@@ -422,19 +422,19 @@ pub struct RegradeGradingResult {
     pub superseded_grading_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AttachmentUpload {
     pub filename: String,
     pub content_base64: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UploadAttachmentsRequest {
     #[serde(default)]
     pub attachments: Vec<AttachmentUpload>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ProcessAttachmentRequest {
     #[serde(default)]
     pub rotation_degrees: i64,
@@ -444,12 +444,12 @@ pub struct ProcessAttachmentRequest {
     pub compress: Option<CompressOptions>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReorderAttachmentsRequest {
     pub attachment_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct TriggerRecognitionRequest {
     #[serde(default)]
     pub attachment_ids: Option<Vec<String>>,
@@ -457,19 +457,19 @@ pub struct TriggerRecognitionRequest {
     pub method: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct TriggerRecognitionResult {
     pub job_id: String,
     pub recognition_status: String,
     pub attachment_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ConfirmRecognitionRequest {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RecognitionConfirmResult {
     pub answer_id: String,
     pub recognition_status: String,
@@ -477,13 +477,13 @@ pub struct RecognitionConfirmResult {
     pub recognition_confirmed_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AttachmentContent {
     pub mime_type: String,
     pub content_base64: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RecognitionCapabilities {
     pub ocr_available: bool,
     pub ocr_message: Option<String>,
@@ -491,13 +491,13 @@ pub struct RecognitionCapabilities {
     pub vision_message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AnswerAttachmentsResult {
     pub answer_id: String,
     pub attachments: Vec<AttachmentView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct MistakeFilter {
     pub mastered: Option<bool>,
@@ -519,7 +519,7 @@ impl Default for MistakeFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct MistakeItem {
     pub id: String,
     pub question_id: String,
@@ -541,13 +541,13 @@ pub struct MistakeItem {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UpdateMistakeRequest {
     pub mastered: Option<bool>,
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct FavoriteFilter {
     pub bank_id: Option<String>,
@@ -569,7 +569,7 @@ impl Default for FavoriteFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct FavoriteItem {
     pub id: String,
     pub question_id: String,
@@ -583,18 +583,18 @@ pub struct FavoriteItem {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateFavoriteRequest {
     pub question_id: String,
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UpdateFavoriteRequest {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct ReviewFilter {
     pub status: Option<String>,
@@ -628,7 +628,7 @@ impl Default for ReviewFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReviewItem {
     pub id: String,
     pub question_id: String,
@@ -654,7 +654,7 @@ pub struct ReviewItem {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Sm2Policy {
     pub initial_interval_days: f64,
     pub ease_default: f64,
@@ -662,7 +662,7 @@ pub struct Sm2Policy {
     pub mastered_interval_days: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReviewSummary {
     pub due_now: i64,
     pub due_today: i64,
@@ -676,7 +676,7 @@ pub struct ReviewSummary {
     pub timezone: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReviewEventView {
     pub id: String,
     pub schedule_id: String,
@@ -703,7 +703,7 @@ pub struct ReviewEventView {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct ReviewEventFilter {
     pub schedules: Vec<String>,
@@ -714,13 +714,13 @@ pub struct ReviewEventFilter {
     pub page_size: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReviewDetail {
     pub review: ReviewItem,
     pub events: Vec<ReviewEventView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateReviewSessionRequest {
     pub mode: String,
     #[serde(default)]
@@ -753,19 +753,19 @@ impl Default for CreateReviewSessionRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReviewSessionResult {
     pub session: PracticeSessionDetail,
     pub created: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExamQuestionInput {
     pub question_id: String,
     pub score: f64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExamGroupInput {
     pub count: i64,
     pub score_each: f64,
@@ -781,7 +781,7 @@ pub struct ExamGroupInput {
     pub difficulties: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateExamRequest {
     pub title: String,
     pub description: Option<String>,
@@ -800,7 +800,7 @@ pub struct CreateExamRequest {
 
 pub type UpdateExamRequest = CreateExamRequest;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExamQuestionView {
     pub order_no: i64,
     pub question_id: String,
@@ -813,7 +813,7 @@ pub struct ExamQuestionView {
     pub knowledge_points: Vec<aqb_domain::content::QuestionKnowledgePoint>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExamSummary {
     pub id: String,
     pub title: String,
@@ -829,7 +829,7 @@ pub struct ExamSummary {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExamAttemptSummary {
     pub id: String,
     pub exam_id: String,
@@ -853,7 +853,7 @@ pub struct ExamAttemptSummary {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExamDetail {
     pub id: String,
     pub title: String,
@@ -871,13 +871,13 @@ pub struct ExamDetail {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateExamResult {
     pub exam: ExamDetail,
     pub created: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct ExamFilter {
     pub status: Option<String>,
@@ -895,28 +895,28 @@ impl Default for ExamFilter {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StartExamRequest {
     #[serde(default)]
     pub shuffle_questions: bool,
     pub random_seed: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StartExamResult {
     pub attempt: ExamAttemptSummary,
     pub session: PracticeSessionDetail,
     pub created: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ExamAttemptDetail {
     pub attempt: ExamAttemptSummary,
     pub session: PracticeSessionDetail,
     pub revealed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct ExamAttemptFilter {
     pub exam_id: Option<String>,
@@ -936,7 +936,7 @@ impl Default for ExamAttemptFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SubmitExamResult {
     pub attempt: ExamAttemptSummary,
     pub session: PracticeSessionDetail,
@@ -944,14 +944,14 @@ pub struct SubmitExamResult {
     pub summary: PracticeSummary,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SweepExpiredExamsResult {
     pub processed: i64,
     pub attempt_ids: Vec<String>,
     pub elapsed_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct LearningSettings {
     pub review_include_exams: bool,
     pub exam_auto_submit_on_timeout: bool,
@@ -961,7 +961,7 @@ pub struct LearningSettings {
 
 pub type UpdateLearningSettingsRequest = LearningSettings;
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct StatsQuery {
     pub from_date: Option<String>,
@@ -971,7 +971,7 @@ pub struct StatsQuery {
     pub knowledge_point_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct StatsTrendsQuery {
     pub from_date: Option<String>,
@@ -982,7 +982,7 @@ pub struct StatsTrendsQuery {
     pub granularity: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsBreakdownItem {
     pub key: String,
     pub label: Option<String>,
@@ -992,7 +992,7 @@ pub struct StatsBreakdownItem {
     pub accuracy: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsOverview {
     pub from_date: Option<String>,
     pub to_date: Option<String>,
@@ -1012,7 +1012,7 @@ pub struct StatsOverview {
     pub by_type: Vec<StatsBreakdownItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsTrendPoint {
     pub date: String,
     pub answer_count: i64,
@@ -1030,7 +1030,7 @@ pub struct StatsTrendPoint {
     pub by_type: Vec<StatsBreakdownItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsTrends {
     pub granularity: String,
     pub from_date: String,
@@ -1038,12 +1038,12 @@ pub struct StatsTrends {
     pub points: Vec<StatsTrendPoint>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsKnowledgePoints {
     pub items: Vec<StatsBreakdownItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsMistakeDistribution {
     pub total: i64,
     pub unmastered: i64,
@@ -1052,7 +1052,7 @@ pub struct StatsMistakeDistribution {
     pub by_bank: Vec<StatsBreakdownItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsStateView {
     pub timezone: String,
     pub subjective_correct_ratio: f64,
@@ -1060,13 +1060,13 @@ pub struct StatsStateView {
     pub rebuilt_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatsRebuildResult {
     pub rows: i64,
     pub state: StatsStateView,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct LearningSettingsView {
     pub settings: LearningSettings,
     pub sm2_policy: Sm2Policy,

@@ -1,4 +1,4 @@
-import type { QuestionVersionSnapshot } from './content'
+import type { QuestionVersionSnapshot, ScoringPoint } from './content'
 
 export interface Page<T> {
   items: T[]
@@ -114,7 +114,7 @@ export interface QuestionReveal {
   answer_json: unknown
   reference_answer: string | null
   explanation: string | null
-  scoring_rubric: unknown[]
+  scoring_rubric: ScoringPoint[]
   final_score: number | null
   max_score: number | null
 }

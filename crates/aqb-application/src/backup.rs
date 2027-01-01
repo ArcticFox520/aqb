@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::content::Page;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BackupView {
     pub id: String,
     pub filename: String,
@@ -27,7 +27,7 @@ pub struct BackupView {
     pub restore_count: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BackupFilter {
     pub backup_type: Option<String>,
     pub status: Option<String>,
@@ -48,7 +48,7 @@ impl Default for BackupFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 pub struct RestoreStatus {
     pub phase: String,
     pub backup_id: Option<String>,
@@ -64,7 +64,7 @@ pub struct BackupArchive {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 pub struct RestorePrepareResult {
     pub backup_id: String,
     pub pre_restore_backup_id: Option<String>,
@@ -73,7 +73,7 @@ pub struct RestorePrepareResult {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 pub struct CreateBackupRequest {
     pub include_uploads: Option<bool>,
     pub include_documents: Option<bool>,

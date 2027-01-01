@@ -25,7 +25,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/api/v1/settings/{key}", put(update_setting))
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 struct AuditQuery {
     key: Option<String>,
@@ -43,6 +43,22 @@ fn service<'a>(
         .map_err(|error| app_error_response(request_id.clone(), error))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings",
+    tag = "settings",
+    operation_id = "settings_list_settings",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_settings(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -54,6 +70,26 @@ async fn list_settings(
     respond_result(request_id, StatusCode::OK, service.list().await)
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/{key}",
+    tag = "settings",
+    operation_id = "settings_update_setting",
+    params(
+        ("key" = String, Path, description = "路径参数"),
+    ),
+    request_body = UpdateSettingRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn update_setting(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -79,6 +115,23 @@ async fn update_setting(
     )
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings",
+    tag = "settings",
+    operation_id = "settings_update_batch",
+    request_body = BatchUpdateSettingsRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn update_batch(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -99,6 +152,22 @@ async fn update_batch(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/audit",
+    tag = "settings",
+    operation_id = "settings_list_audit",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_audit(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -125,6 +194,22 @@ async fn list_audit(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/learning",
+    tag = "settings",
+    operation_id = "settings_get_learning_settings",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_learning_settings(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -140,6 +225,23 @@ async fn get_learning_settings(
     )
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/learning",
+    tag = "settings",
+    operation_id = "settings_update_learning_settings",
+    request_body = UpdateLearningSettingsRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn update_learning_settings(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -161,4 +263,19 @@ async fn update_learning_settings(
         StatusCode::OK,
         service.learning_settings_view().await,
     )
+}
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(
+        list_settings,
+        update_batch,
+        list_audit,
+        get_learning_settings,
+        update_learning_settings,
+        update_setting
+    ))]
+    struct ModuleApi;
+
+    <ModuleApi as utoipa::OpenApi>::openapi()
 }

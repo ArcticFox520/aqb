@@ -26,6 +26,22 @@ fn service<'a>(state: &'a ApiState, request_id: &RequestId) -> Result<&'a JobSer
         .map_err(|error| app_error_response(request_id.clone(), error))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/jobs",
+    tag = "jobs",
+    operation_id = "jobs_list_jobs",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_jobs(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -48,6 +64,25 @@ async fn list_jobs(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/jobs/{id}",
+    tag = "jobs",
+    operation_id = "jobs_get_job",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_job(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -61,6 +96,25 @@ async fn get_job(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/jobs/{id}/logs",
+    tag = "jobs",
+    operation_id = "jobs_list_logs",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_logs(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -87,6 +141,25 @@ async fn list_logs(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/jobs/{id}/cancel",
+    tag = "jobs",
+    operation_id = "jobs_cancel_job",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn cancel_job(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -98,4 +171,12 @@ async fn cancel_job(
     };
     let result = jobs.cancel(&id).await.map(JobView::from);
     respond_result(request_id, StatusCode::OK, result)
+}
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(list_jobs, get_job, list_logs, cancel_job))]
+    struct ModuleApi;
+
+    <ModuleApi as utoipa::OpenApi>::openapi()
 }

@@ -28,7 +28,7 @@ impl Default for GenerationConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct CreateKnowledgeExtraction {
     pub bank_id: String,
@@ -40,7 +40,7 @@ pub struct CreateKnowledgeExtraction {
     pub idempotency_key: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct CreateGeneration {
     pub bank_id: String,
@@ -74,14 +74,14 @@ impl Default for CreateGeneration {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateGenerationResult {
     pub generation_id: String,
     pub job_id: String,
     pub created: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct GenerationFilter {
     pub task_type: Option<GenerationTaskType>,
@@ -105,7 +105,7 @@ impl Default for GenerationFilter {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GenerationCounts {
     pub total: i64,
     pub pending_review: i64,
@@ -121,7 +121,7 @@ pub struct PreparedKnowledgePoint {
     pub source_excerpt: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct KnowledgePointSummary {
     pub id: String,
     pub name: String,
@@ -135,7 +135,7 @@ pub struct KnowledgePointUpsertSummary {
     pub points: Vec<KnowledgePointSummary>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GenerationView {
     pub id: String,
     pub job_id: Option<String>,
@@ -184,7 +184,7 @@ impl From<Generation> for GenerationView {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GenerationItemView {
     pub id: String,
     pub generation_id: String,
@@ -215,7 +215,7 @@ impl From<GenerationItem> for GenerationItemView {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GenerationDetail {
     #[serde(flatten)]
     pub generation: GenerationView,
@@ -223,14 +223,14 @@ pub struct GenerationDetail {
     pub counts: GenerationCounts,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GenerationDetailResponse {
     #[serde(flatten)]
     pub detail: GenerationDetail,
     pub job: Option<JobView>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReviewGenerationRequest {
     pub action: ReviewAction,
     #[serde(default)]
@@ -241,13 +241,13 @@ pub struct ReviewGenerationRequest {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GenerationReviewSkipped {
     pub question_id: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GenerationReviewResult {
     pub approved: i64,
     pub rejected: i64,

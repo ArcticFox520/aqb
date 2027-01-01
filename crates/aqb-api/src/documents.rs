@@ -42,6 +42,22 @@ fn service<'a>(
         .map_err(|error| app_error_response(request_id.clone(), error))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents",
+    tag = "documents",
+    operation_id = "documents_list_documents",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_documents(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -62,6 +78,23 @@ async fn list_documents(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/documents",
+    tag = "documents",
+    operation_id = "documents_create_document",
+    request_body = CreateDocument,
+    responses(
+        (status = 201, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_document(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -82,6 +115,25 @@ async fn create_document(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/{id}",
+    tag = "documents",
+    operation_id = "documents_get_document",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_document(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -98,6 +150,25 @@ async fn get_document(
     )
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/v1/documents/{id}",
+    tag = "documents",
+    operation_id = "documents_delete_document",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn delete_document(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -110,6 +181,26 @@ async fn delete_document(
     respond_deleted_result(request_id, documents.delete_document(&id).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/documents/{id}/parse",
+    tag = "documents",
+    operation_id = "documents_trigger_parse",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = DocumentParseRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn trigger_parse(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -131,6 +222,26 @@ async fn trigger_parse(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/documents/{id}/ocr",
+    tag = "documents",
+    operation_id = "documents_trigger_ocr",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = DocumentOcrRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn trigger_ocr(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -152,6 +263,25 @@ async fn trigger_ocr(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/{id}/pages",
+    tag = "documents",
+    operation_id = "documents_list_pages",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_pages(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -173,6 +303,26 @@ async fn list_pages(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/{id}/pages/{page_no}",
+    tag = "documents",
+    operation_id = "documents_get_page",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("page_no" = i64, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_page(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -193,6 +343,22 @@ async fn get_page(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/documents/capabilities",
+    tag = "documents",
+    operation_id = "documents_capabilities",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn capabilities(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -202,4 +368,22 @@ async fn capabilities(
         Err(response) => return response,
     };
     success_response(request_id, StatusCode::OK, documents.capabilities().await)
+}
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(
+        list_documents,
+        create_document,
+        capabilities,
+        get_document,
+        delete_document,
+        trigger_parse,
+        trigger_ocr,
+        list_pages,
+        get_page
+    ))]
+    struct ModuleApi;
+
+    <ModuleApi as utoipa::OpenApi>::openapi()
 }

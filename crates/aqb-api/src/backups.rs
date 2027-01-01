@@ -26,7 +26,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/api/v1/backups/{id}/restore", post(restore_backup))
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 struct BackupQuery {
     backup_type: Option<String>,
@@ -46,6 +46,22 @@ fn service<'a>(
         .map_err(|error| app_error_response(request_id.clone(), error))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/backups",
+    tag = "backups",
+    operation_id = "backups_list_backups",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_backups(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -73,6 +89,23 @@ async fn list_backups(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/backups",
+    tag = "backups",
+    operation_id = "backups_create_backup",
+    request_body = CreateBackupRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_backup(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -93,6 +126,25 @@ async fn create_backup(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/backups/{id}",
+    tag = "backups",
+    operation_id = "backups_get_backup",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_backup(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -120,6 +172,25 @@ async fn get_backup(
     }
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/v1/backups/{id}",
+    tag = "backups",
+    operation_id = "backups_delete_backup",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn delete_backup(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -147,6 +218,25 @@ async fn delete_backup(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/backups/{id}/restore",
+    tag = "backups",
+    operation_id = "backups_restore_backup",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn restore_backup(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -167,6 +257,22 @@ async fn restore_backup(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/backups/restore/status",
+    tag = "backups",
+    operation_id = "backups_get_restore_status",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_restore_status(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -178,6 +284,25 @@ async fn get_restore_status(
     respond_result(request_id, StatusCode::OK, service.restore_status().await)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/backups/{id}/download",
+    tag = "backups",
+    operation_id = "backups_download_backup",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "备份 ZIP 文件", body = String, content_type = "application/zip"),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn download_backup(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -225,4 +350,20 @@ async fn download_backup(
         archive.bytes,
     )
         .into_response()
+}
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(
+        list_backups,
+        create_backup,
+        get_restore_status,
+        get_backup,
+        delete_backup,
+        download_backup,
+        restore_backup
+    ))]
+    struct ModuleApi;
+
+    <ModuleApi as utoipa::OpenApi>::openapi()
 }

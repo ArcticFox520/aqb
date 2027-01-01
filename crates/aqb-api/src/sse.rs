@@ -21,7 +21,7 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 const EVENT_BATCH: i64 = 200;
 const SNAPSHOT_LOG_LIMIT: i64 = 100;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub(crate) struct EventsQuery {
     last_event_id: Option<String>,
@@ -181,6 +181,25 @@ async fn run_event_stream(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/jobs/{id}/events",
+    tag = "jobs",
+    operation_id = "jobs_job_events",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "SSE 任务事件流", body = String, content_type = "text/event-stream"),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 pub(crate) async fn job_events(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -240,6 +259,14 @@ fn event_stream_response(
                 .text("keep-alive"),
         )
         .into_response()
+}
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(job_events))]
+    struct ModuleApi;
+
+    <ModuleApi as utoipa::OpenApi>::openapi()
 }
 
 #[cfg(test)]

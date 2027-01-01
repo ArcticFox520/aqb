@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::client::{AiProbeCheck, AiProbeCheckReport};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiProviderView {
     pub id: String,
     pub name: String,
@@ -49,7 +49,7 @@ impl From<AiProvider> for AiProviderView {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiModelView {
     pub id: String,
     pub provider_id: String,
@@ -86,7 +86,7 @@ impl From<AiModel> for AiModelView {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct CreateProvider {
     pub name: String,
@@ -112,7 +112,7 @@ impl Default for CreateProvider {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct UpdateProvider {
     pub name: String,
@@ -140,7 +140,7 @@ impl Default for UpdateProvider {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct CreateModel {
     pub provider_id: String,
@@ -168,7 +168,7 @@ impl Default for CreateModel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct UpdateModel {
     pub model_name: String,
@@ -194,27 +194,27 @@ impl Default for UpdateModel {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiBindingsView {
     pub bindings: BTreeMap<String, Option<String>>,
     pub models: Vec<AiModelView>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct AiProbeRequest {
     pub model_id: Option<String>,
     pub checks: Vec<AiProbeCheck>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiProbeResult {
     pub checks: Vec<AiProbeCheckReport>,
     pub provider: AiProviderView,
     pub model: Option<AiModelView>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct AiUsageFilter {
     pub provider_id: Option<String>,
@@ -238,7 +238,7 @@ impl Default for AiUsageFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiUsageView {
     pub id: String,
     pub generation_job_id: Option<String>,

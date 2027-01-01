@@ -48,7 +48,7 @@ fn service<'a>(
         .map_err(|error| app_error_response(request_id.clone(), error))
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, Default, utoipa::ToSchema)]
 #[serde(default)]
 struct GenerationReviewBody {
     question_ids: Option<Vec<String>>,
@@ -56,6 +56,23 @@ struct GenerationReviewBody {
     reason: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/knowledge-extractions",
+    tag = "ai",
+    operation_id = "ai_create_knowledge_extraction",
+    request_body = CreateKnowledgeExtraction,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_knowledge_extraction(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -76,6 +93,23 @@ async fn create_knowledge_extraction(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/generations",
+    tag = "ai",
+    operation_id = "ai_create_generation",
+    request_body = CreateGeneration,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_generation(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -96,6 +130,22 @@ async fn create_generation(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/ai/generations",
+    tag = "ai",
+    operation_id = "ai_list_generations",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_generations(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -116,6 +166,25 @@ async fn list_generations(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/ai/generations/{id}",
+    tag = "ai",
+    operation_id = "ai_get_generation",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_generation(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -150,6 +219,26 @@ async fn get_generation(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/generations/{id}/confirm",
+    tag = "ai",
+    operation_id = "ai_confirm_generation",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = GenerationReviewBody,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn confirm_generation(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -179,6 +268,26 @@ async fn confirm_generation(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/generations/{id}/reject",
+    tag = "ai",
+    operation_id = "ai_reject_generation",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = GenerationReviewBody,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn reject_generation(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -206,4 +315,19 @@ async fn reject_generation(
             )
             .await,
     )
+}
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(
+        create_knowledge_extraction,
+        list_generations,
+        create_generation,
+        get_generation,
+        confirm_generation,
+        reject_generation
+    ))]
+    struct ModuleApi;
+
+    <ModuleApi as utoipa::OpenApi>::openapi()
 }

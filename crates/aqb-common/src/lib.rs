@@ -18,7 +18,9 @@ pub fn now_ms() -> i64 {
 }
 
 /// Stable API/application error codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
 pub enum ErrorCode {
     Success = 0,
     BadRequest = 40001,
@@ -41,7 +43,7 @@ impl ErrorCode {
 }
 
 /// Basic identity of the running application.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct AppInfo {
     pub name: String,
     pub version: String,
@@ -57,7 +59,9 @@ impl AppInfo {
 }
 
 /// Health state shared by HTTP and desktop adapters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthStatus {
     Ok,
@@ -65,7 +69,7 @@ pub enum HealthStatus {
 }
 
 /// Minimal health report for the Phase 1 skeleton.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct HealthReport {
     pub status: HealthStatus,
     pub version: String,
@@ -96,7 +100,7 @@ impl AppError {
 }
 
 /// Serializable error payload returned by Tauri commands.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct CommandError {
     pub code: i32,
     pub message: String,

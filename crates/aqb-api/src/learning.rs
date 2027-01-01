@@ -138,6 +138,23 @@ fn idempotency_key(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/preview",
+    tag = "learning",
+    operation_id = "learning_preview_practice",
+    request_body = PracticeSelectionRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn preview_practice(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -155,6 +172,26 @@ async fn preview_practice(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/sessions",
+    tag = "learning",
+    operation_id = "learning_create_practice",
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    request_body = CreatePracticeRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_practice(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -177,6 +214,22 @@ async fn create_practice(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/practice/sessions",
+    tag = "learning",
+    operation_id = "learning_list_sessions",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_sessions(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -194,6 +247,25 @@ async fn list_sessions(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/practice/sessions/{id}",
+    tag = "learning",
+    operation_id = "learning_get_session",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_session(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -207,6 +279,26 @@ async fn get_session(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/sessions/{id}/answers",
+    tag = "learning",
+    operation_id = "learning_save_answer",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = SaveAnswerRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn save_answer(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -225,6 +317,27 @@ async fn save_answer(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/sessions/{id}/submit",
+    tag = "learning",
+    operation_id = "learning_submit_practice",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    request_body = SubmitPracticeRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn submit_practice(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -248,6 +361,25 @@ async fn submit_practice(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/sessions/{id}/pause",
+    tag = "learning",
+    operation_id = "learning_pause_session",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn pause_session(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -261,6 +393,25 @@ async fn pause_session(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/sessions/{id}/resume",
+    tag = "learning",
+    operation_id = "learning_resume_session",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn resume_session(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -274,6 +425,26 @@ async fn resume_session(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/sessions/{id}/finish",
+    tag = "learning",
+    operation_id = "learning_finish_session",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = FinishPracticeRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn finish_session(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -292,6 +463,26 @@ async fn finish_session(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/answers/{id}/attachments",
+    tag = "learning",
+    operation_id = "learning_upload_attachments",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = UploadAttachmentsRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn upload_attachments(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -310,6 +501,26 @@ async fn upload_attachments(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/v1/practice/answers/{id}/attachments/order",
+    tag = "learning",
+    operation_id = "learning_reorder_attachments",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = ReorderAttachmentsRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn reorder_attachments(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -328,6 +539,27 @@ async fn reorder_attachments(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/v1/practice/answers/{id}/attachments/{attachment_id}",
+    tag = "learning",
+    operation_id = "learning_process_attachment",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("attachment_id" = String, Path, description = "路径参数"),
+    ),
+    request_body = ProcessAttachmentRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn process_attachment(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -348,6 +580,26 @@ async fn process_attachment(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/v1/practice/answers/{id}/attachments/{attachment_id}",
+    tag = "learning",
+    operation_id = "learning_delete_attachment",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("attachment_id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn delete_attachment(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -361,12 +613,31 @@ async fn delete_attachment(
     respond_result(request_id, StatusCode::OK, result)
 }
 
-#[derive(Default, serde::Deserialize)]
+#[derive(Default, serde::Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 struct VariantQuery {
     variant: Option<String>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/practice/attachments/{attachment_id}/content",
+    tag = "learning",
+    operation_id = "learning_attachment_content",
+    params(
+        ("attachment_id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn attachment_content(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -387,6 +658,26 @@ async fn attachment_content(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/answers/{id}/recognition",
+    tag = "learning",
+    operation_id = "learning_trigger_recognition",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = TriggerRecognitionRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn trigger_recognition(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -405,6 +696,26 @@ async fn trigger_recognition(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/practice/answers/{id}/recognition/confirm",
+    tag = "learning",
+    operation_id = "learning_confirm_recognition",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = ConfirmRecognitionRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn confirm_recognition(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -423,6 +734,22 @@ async fn confirm_recognition(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/practice/recognition/capabilities",
+    tag = "learning",
+    operation_id = "learning_recognition_capabilities",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn recognition_capabilities(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -435,6 +762,22 @@ async fn recognition_capabilities(
     respond_result(request_id, StatusCode::OK, Ok::<_, LearningError>(result))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/grading",
+    tag = "learning",
+    operation_id = "learning_list_gradings",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_gradings(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -452,6 +795,25 @@ async fn list_gradings(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/grading/{id}",
+    tag = "learning",
+    operation_id = "learning_get_grading",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_grading(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -465,6 +827,26 @@ async fn get_grading(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/grading/{id}/confirm",
+    tag = "learning",
+    operation_id = "learning_confirm_grading",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn confirm_grading(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -483,6 +865,27 @@ async fn confirm_grading(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/grading/{id}/adjust",
+    tag = "learning",
+    operation_id = "learning_adjust_grading",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    request_body = AdjustGradingRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn adjust_grading(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -506,6 +909,27 @@ async fn adjust_grading(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/grading/{id}/reject",
+    tag = "learning",
+    operation_id = "learning_reject_grading",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    request_body = RejectGradingRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn reject_grading(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -529,6 +953,26 @@ async fn reject_grading(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/grading/{id}/regrade",
+    tag = "learning",
+    operation_id = "learning_regrade_grading",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn regrade_grading(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -547,6 +991,23 @@ async fn regrade_grading(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/grading/batch-confirm",
+    tag = "learning",
+    operation_id = "learning_batch_confirm",
+    request_body = BatchConfirmRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn batch_confirm(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -564,6 +1025,22 @@ async fn batch_confirm(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/mistakes",
+    tag = "learning",
+    operation_id = "learning_list_mistakes",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_mistakes(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -581,6 +1058,26 @@ async fn list_mistakes(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    patch,
+    path = "/api/v1/mistakes/{id}",
+    tag = "learning",
+    operation_id = "learning_update_mistake",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = UpdateMistakeRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn update_mistake(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -599,6 +1096,22 @@ async fn update_mistake(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/favorites",
+    tag = "learning",
+    operation_id = "learning_list_favorites",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_favorites(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -616,6 +1129,23 @@ async fn list_favorites(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/favorites",
+    tag = "learning",
+    operation_id = "learning_create_favorite",
+    request_body = CreateFavoriteRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_favorite(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -633,6 +1163,26 @@ async fn create_favorite(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    patch,
+    path = "/api/v1/favorites/{id}",
+    tag = "learning",
+    operation_id = "learning_update_favorite",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = UpdateFavoriteRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn update_favorite(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -651,6 +1201,25 @@ async fn update_favorite(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/v1/favorites/{id}",
+    tag = "learning",
+    operation_id = "learning_delete_favorite",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn delete_favorite(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -663,6 +1232,22 @@ async fn delete_favorite(
     respond_deleted_result(request_id, service.delete_favorite(&id).await)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/reviews",
+    tag = "learning",
+    operation_id = "learning_list_reviews",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_reviews(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -680,6 +1265,22 @@ async fn list_reviews(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/reviews/summary",
+    tag = "learning",
+    operation_id = "learning_review_summary",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn review_summary(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -692,6 +1293,25 @@ async fn review_summary(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/reviews/{id}",
+    tag = "learning",
+    operation_id = "learning_get_review",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_review(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -705,6 +1325,25 @@ async fn get_review(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/reviews/{id}/events",
+    tag = "learning",
+    operation_id = "learning_review_events",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn review_events(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -723,6 +1362,22 @@ async fn review_events(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/reviews/events",
+    tag = "learning",
+    operation_id = "learning_list_review_events",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_review_events(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -740,6 +1395,26 @@ async fn list_review_events(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/reviews/sessions",
+    tag = "learning",
+    operation_id = "learning_create_review_session",
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    request_body = CreateReviewSessionRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_review_session(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -762,6 +1437,25 @@ async fn create_review_session(
     respond_result(request_id, StatusCode::OK, result)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/reviews/{id}/pause",
+    tag = "learning",
+    operation_id = "learning_pause_review",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn pause_review(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -774,6 +1468,25 @@ async fn pause_review(
     respond_result(request_id, StatusCode::OK, service.pause_review(&id).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/reviews/{id}/resume",
+    tag = "learning",
+    operation_id = "learning_resume_review",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn resume_review(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -786,6 +1499,25 @@ async fn resume_review(
     respond_result(request_id, StatusCode::OK, service.resume_review(&id).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/reviews/{id}/master",
+    tag = "learning",
+    operation_id = "learning_master_review",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn master_review(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -798,6 +1530,25 @@ async fn master_review(
     respond_result(request_id, StatusCode::OK, service.master_review(&id).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/reviews/{id}/reopen",
+    tag = "learning",
+    operation_id = "learning_reopen_review",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn reopen_review(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -810,6 +1561,22 @@ async fn reopen_review(
     respond_result(request_id, StatusCode::OK, service.reopen_review(&id).await)
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/exams",
+    tag = "learning",
+    operation_id = "learning_list_exams",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_exams(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -826,6 +1593,26 @@ async fn list_exams(
     respond_result(request_id, StatusCode::OK, service.list_exams(query).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/exams",
+    tag = "learning",
+    operation_id = "learning_create_exam",
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    request_body = CreateExamRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn create_exam(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -851,6 +1638,25 @@ async fn create_exam(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/exams/{id}",
+    tag = "learning",
+    operation_id = "learning_get_exam",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_exam(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -863,6 +1669,26 @@ async fn get_exam(
     respond_result(request_id, StatusCode::OK, service.get_exam(&id).await)
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/v1/exams/{id}",
+    tag = "learning",
+    operation_id = "learning_update_exam",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    request_body = UpdateExamRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn update_exam(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -884,6 +1710,25 @@ async fn update_exam(
     )
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/v1/exams/{id}",
+    tag = "learning",
+    operation_id = "learning_archive_exam",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn archive_exam(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -896,6 +1741,25 @@ async fn archive_exam(
     respond_result(request_id, StatusCode::OK, service.archive_exam(&id).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/exams/{id}/restore",
+    tag = "learning",
+    operation_id = "learning_restore_exam",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn restore_exam(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -908,6 +1772,25 @@ async fn restore_exam(
     respond_result(request_id, StatusCode::OK, service.restore_exam(&id).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/exams/{id}/publish",
+    tag = "learning",
+    operation_id = "learning_publish_exam",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn publish_exam(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -920,6 +1803,27 @@ async fn publish_exam(
     respond_result(request_id, StatusCode::OK, service.publish_exam(&id).await)
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/exams/{id}/attempts",
+    tag = "learning",
+    operation_id = "learning_start_exam_attempt",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    request_body = StartExamRequest,
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn start_exam_attempt(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -945,6 +1849,22 @@ async fn start_exam_attempt(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/exams/attempts",
+    tag = "learning",
+    operation_id = "learning_list_exam_attempts",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn list_exam_attempts(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -965,6 +1885,25 @@ async fn list_exam_attempts(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/exams/attempts/{id}",
+    tag = "learning",
+    operation_id = "learning_get_exam_attempt",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn get_exam_attempt(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -981,6 +1920,26 @@ async fn get_exam_attempt(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/exams/attempts/{id}/submit",
+    tag = "learning",
+    operation_id = "learning_submit_exam_attempt",
+    params(
+        ("id" = String, Path, description = "路径参数"),
+        ("Idempotency-Key" = Option<String>, Header, description = "客户端幂等键"),
+    ),
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn submit_exam_attempt(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -1002,6 +1961,22 @@ async fn submit_exam_attempt(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/statistics/overview",
+    tag = "learning",
+    operation_id = "learning_stats_overview",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn stats_overview(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -1022,6 +1997,22 @@ async fn stats_overview(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/statistics/trends",
+    tag = "learning",
+    operation_id = "learning_stats_trends",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn stats_trends(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -1042,6 +2033,22 @@ async fn stats_trends(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/statistics/knowledge-points",
+    tag = "learning",
+    operation_id = "learning_stats_knowledge_points",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn stats_knowledge_points(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -1062,6 +2069,22 @@ async fn stats_knowledge_points(
     )
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/v1/statistics/mistakes",
+    tag = "learning",
+    operation_id = "learning_stats_mistakes",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn stats_mistakes(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -1082,6 +2105,22 @@ async fn stats_mistakes(
     )
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/statistics/rebuild",
+    tag = "learning",
+    operation_id = "learning_stats_rebuild",
+    responses(
+        (status = 200, description = "成功", body = crate::ApiEnvelope<serde_json::Value>),
+        (status = 400, description = "请求参数无效", body = crate::ErrorEnvelope),
+        (status = 401, description = "未授权", body = crate::ErrorEnvelope),
+        (status = 403, description = "禁止访问", body = crate::ErrorEnvelope),
+        (status = 404, description = "资源不存在", body = crate::ErrorEnvelope),
+        (status = 409, description = "资源冲突", body = crate::ErrorEnvelope),
+        (status = 422, description = "业务校验失败", body = crate::ErrorEnvelope),
+        (status = 500, description = "内部错误", body = crate::ErrorEnvelope)
+    )
+)]
 async fn stats_rebuild(
     State(state): State<ApiState>,
     Extension(request_id): Extension<RequestId>,
@@ -1091,4 +2130,69 @@ async fn stats_rebuild(
         Err(response) => return response,
     };
     respond_result(request_id, StatusCode::OK, service.stats_rebuild().await)
+}
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(
+        preview_practice,
+        list_sessions,
+        create_practice,
+        get_session,
+        save_answer,
+        submit_practice,
+        pause_session,
+        resume_session,
+        finish_session,
+        upload_attachments,
+        reorder_attachments,
+        process_attachment,
+        delete_attachment,
+        attachment_content,
+        trigger_recognition,
+        confirm_recognition,
+        recognition_capabilities,
+        list_gradings,
+        batch_confirm,
+        get_grading,
+        confirm_grading,
+        adjust_grading,
+        reject_grading,
+        regrade_grading,
+        list_mistakes,
+        update_mistake,
+        list_favorites,
+        create_favorite,
+        update_favorite,
+        delete_favorite,
+        list_reviews,
+        review_summary,
+        list_review_events,
+        create_review_session,
+        get_review,
+        review_events,
+        pause_review,
+        resume_review,
+        master_review,
+        reopen_review,
+        list_exams,
+        create_exam,
+        list_exam_attempts,
+        get_exam_attempt,
+        submit_exam_attempt,
+        get_exam,
+        update_exam,
+        archive_exam,
+        restore_exam,
+        publish_exam,
+        start_exam_attempt,
+        stats_overview,
+        stats_trends,
+        stats_knowledge_points,
+        stats_mistakes,
+        stats_rebuild
+    ))]
+    struct ModuleApi;
+
+    <ModuleApi as utoipa::OpenApi>::openapi()
 }

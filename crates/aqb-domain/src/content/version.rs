@@ -5,7 +5,7 @@ use super::question::{
     ReviewAction, ReviewStatus, ScoringPoint,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeType {
     Create,
@@ -38,7 +38,7 @@ impl ChangeType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct QuestionVersionSnapshot {
     pub snapshot_version: i64,
     pub bank_id: String,
@@ -96,7 +96,7 @@ fn tag_key(snapshot: &QuestionVersionSnapshot) -> Vec<String> {
     key
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct QuestionVersion {
     pub id: String,
     pub question_id: String,
@@ -108,7 +108,7 @@ pub struct QuestionVersion {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct QuestionReviewEvent {
     pub id: String,
     pub question_id: String,

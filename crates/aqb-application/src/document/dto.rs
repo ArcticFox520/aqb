@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::parser::DocumentCapabilities;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 #[serde(default)]
 pub struct CreateDocument {
     pub filename: String,
@@ -14,7 +14,7 @@ pub struct CreateDocument {
     pub auto_parse: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct DocumentFilter {
     pub status: Option<DocumentStatus>,
@@ -38,7 +38,7 @@ impl Default for DocumentFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 #[serde(default)]
 pub struct DocumentParseRequest {
     pub force: bool,
@@ -46,14 +46,14 @@ pub struct DocumentParseRequest {
     pub ocr_languages: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 #[serde(default)]
 pub struct DocumentOcrRequest {
     pub force: bool,
     pub ocr_languages: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct NewDocument {
     pub id: String,
     pub bank_id: Option<String>,
@@ -68,7 +68,7 @@ pub struct NewDocument {
     pub parse_config: Option<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DocumentView {
     pub id: String,
     pub bank_id: Option<String>,
@@ -121,7 +121,7 @@ impl From<Document> for DocumentView {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DocumentPageView {
     pub page_no: i64,
     pub status: DocumentPageStatus,
@@ -157,7 +157,7 @@ impl From<DocumentPage> for DocumentPageView {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DocumentPageDetail {
     pub page_no: i64,
     pub status: DocumentPageStatus,
@@ -174,12 +174,12 @@ pub struct DocumentPageDetail {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DocumentJobView {
     pub job_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DocumentChunkWrite {
     pub chunk_index: i64,
     pub page_numbers: Vec<i64>,

@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use super::error::DocumentFileError;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ParseConfig {
     #[serde(default)]
     pub force_ocr: bool,
@@ -33,7 +33,7 @@ fn default_chunk_max_chars() -> usize {
     12_000
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DocumentLimits {
     pub max_file_bytes: u64,
     pub max_image_bytes: u64,
@@ -68,14 +68,14 @@ impl Default for DocumentLimits {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct EngineStatus {
     pub available: bool,
     pub version: Option<String>,
     pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DocumentCapabilities {
     pub poppler: EngineStatus,
     pub tesseract: EngineStatus,

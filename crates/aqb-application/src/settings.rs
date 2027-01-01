@@ -17,7 +17,7 @@ use crate::learning::{
 use crate::repositories::{RepositoryError, SettingsRepository};
 
 /// One writable setting entry returned by `GET /settings`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SettingEntry {
     pub key: String,
     pub value: Value,
@@ -27,25 +27,25 @@ pub struct SettingEntry {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UpdateSettingRequest {
     pub value: Value,
     pub expected_version: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SettingChange {
     pub key: String,
     pub value: Value,
     pub expected_version: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct BatchUpdateSettingsRequest {
     pub changes: Vec<SettingChange>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SettingsAuditEntry {
     pub id: String,
     pub setting_key: String,
@@ -56,7 +56,7 @@ pub struct SettingsAuditEntry {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SettingsReadOnly {
     pub sm2_policy: Sm2Policy,
     pub stats_state: StatsStateView,
@@ -65,7 +65,7 @@ pub struct SettingsReadOnly {
     pub security_mode: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SettingsView {
     pub entries: Vec<SettingEntry>,
     pub read_only: SettingsReadOnly,

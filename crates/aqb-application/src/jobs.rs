@@ -167,7 +167,7 @@ impl JobContext {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct JobFilter {
     pub kind: Option<JobKind>,
@@ -191,7 +191,7 @@ impl Default for JobFilter {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct JobView {
     pub id: String,
     pub kind: String,
@@ -240,7 +240,7 @@ impl From<Job> for JobView {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct JobLogView {
     pub id: String,
     pub job_id: String,

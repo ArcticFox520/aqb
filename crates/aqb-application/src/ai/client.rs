@@ -21,13 +21,13 @@ pub struct AiConnection {
     pub capabilities: AiCapabilities,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiImagePart {
     pub media_type: String,
     pub data_base64: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiMessage {
     pub role: String,
     pub content: String,
@@ -117,7 +117,7 @@ pub struct AiAttemptUsage {
     pub metadata: Option<Value>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AiProbeCheck {
     Connectivity,
@@ -144,7 +144,7 @@ impl AiProbeCheck {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiProbeCheckReport {
     pub check: AiProbeCheck,
     pub ok: bool,

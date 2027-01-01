@@ -197,3 +197,9 @@ fn respond_deleted(request_id: RequestId, result: Result<(), ContentError>) -> R
         Err(error) => content_error_response(request_id, error),
     }
 }
+
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    let mut document = taxonomy::openapi();
+    document.merge(questions::openapi());
+    document
+}
