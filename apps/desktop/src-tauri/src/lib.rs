@@ -5,6 +5,7 @@ pub mod commands_ai;
 pub mod commands_content;
 pub mod commands_documents;
 pub mod commands_jobs;
+pub mod commands_learning;
 
 use std::path::Path;
 
@@ -39,6 +40,10 @@ pub fn run() {
             let worker = runtime.worker.clone();
             tauri::async_runtime::spawn(async move {
                 worker.run().await;
+            });
+            let sweeper = runtime.sweeper.clone();
+            tauri::async_runtime::spawn(async move {
+                sweeper.run().await;
             });
             app.manage(DesktopState::new(runtime.application));
             Ok(())
@@ -113,7 +118,65 @@ pub fn run() {
             commands_ai::confirm_generation,
             commands_ai::reject_generation,
             commands_ai::review_question,
-            commands_ai::list_question_reviews
+            commands_ai::list_question_reviews,
+            commands_learning::practice_preview,
+            commands_learning::practice_create,
+            commands_learning::practice_list_sessions,
+            commands_learning::practice_get_session,
+            commands_learning::practice_save_answer,
+            commands_learning::practice_submit,
+            commands_learning::practice_pause,
+            commands_learning::practice_resume,
+            commands_learning::practice_finish,
+            commands_learning::practice_upload_attachments,
+            commands_learning::practice_reorder_attachments,
+            commands_learning::practice_process_attachment,
+            commands_learning::practice_delete_attachment,
+            commands_learning::learning_attachment_content,
+            commands_learning::practice_trigger_recognition,
+            commands_learning::practice_confirm_recognition,
+            commands_learning::practice_recognition_capabilities,
+            commands_learning::grading_list,
+            commands_learning::grading_get,
+            commands_learning::grading_confirm,
+            commands_learning::grading_adjust,
+            commands_learning::grading_reject,
+            commands_learning::grading_regrade,
+            commands_learning::grading_batch_confirm,
+            commands_learning::mistakes_list,
+            commands_learning::mistake_update,
+            commands_learning::favorites_list,
+            commands_learning::favorite_create,
+            commands_learning::favorite_update,
+            commands_learning::reviews_list,
+            commands_learning::review_summary,
+            commands_learning::review_get,
+            commands_learning::review_events,
+            commands_learning::reviews_events_all,
+            commands_learning::review_pause,
+            commands_learning::review_resume,
+            commands_learning::review_master,
+            commands_learning::review_reopen,
+            commands_learning::review_create_session,
+            commands_learning::exams_list,
+            commands_learning::exam_get,
+            commands_learning::exam_create,
+            commands_learning::exam_update,
+            commands_learning::exam_archive,
+            commands_learning::exam_restore,
+            commands_learning::exam_publish,
+            commands_learning::exam_start_attempt,
+            commands_learning::exam_list_attempts,
+            commands_learning::exam_get_attempt,
+            commands_learning::exam_submit_attempt,
+            commands_learning::statistics_overview,
+            commands_learning::statistics_trends,
+            commands_learning::statistics_knowledge_points,
+            commands_learning::statistics_mistakes,
+            commands_learning::statistics_rebuild,
+            commands_learning::learning_settings_get,
+            commands_learning::favorite_delete,
+            commands_learning::learning_settings_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running AQB Next desktop");

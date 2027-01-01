@@ -46,6 +46,10 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(async move {
         worker.run().await;
     });
+    let sweeper = runtime.sweeper.clone();
+    tokio::spawn(async move {
+        sweeper.run().await;
+    });
     let app = router(application);
     let listener = TcpListener::bind(address).await?;
     let database_path = DataPaths::new(&config.data_dir).database_path();

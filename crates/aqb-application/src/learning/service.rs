@@ -41,8 +41,8 @@ use super::dto::{
 };
 use super::dto::{
     LearningSettings, LearningSettingsView, Sm2Policy, StatsKnowledgePoints,
-    StatsMistakeDistribution, StatsOverview, StatsQuery, StatsRebuildResult, StatsStateView,
-    StatsTrends, StatsTrendsQuery, UpdateLearningSettingsRequest,
+    StatsMistakeDistribution, StatsOverview, StatsQuery, StatsRebuildResult, StatsTrends,
+    StatsTrendsQuery, UpdateLearningSettingsRequest,
 };
 use super::error::LearningError;
 use super::images::{AnswerFileStore, AnswerImageProcessor, ImageOcr, ProcessImageSpec};

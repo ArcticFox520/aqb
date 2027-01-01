@@ -37,6 +37,34 @@ use crate::{Database, StorageError};
 pub struct AppRuntime {
     pub application: Arc<Application>,
     pub worker: Arc<JobWorker>,
+    pub sweeper: Arc<ExamExpirySweeper>,
+}
+
+/// Periodic exam timeout sweeper; it never adds a job kind.
+pub struct ExamExpirySweeper {
+    application: Arc<Application>,
+}
+
+impl ExamExpirySweeper {
+    pub fn new(application: Arc<Application>) -> Self {
+        Self { application }
+    }
+
+    pub async fn sweep_once(
+        &self,
+    ) -> Result<aqb_application::learning::SweepExpiredExamsResult, aqb_common::AppError> {
+        let learning = self.application.learning()?;
+        learning.sweep_expired_exams().await.map_err(Into::into)
+    }
+
+    pub async fn run(&self) {
+        loop {
+            if let Err(error) = self.sweep_once().await {
+                tracing::error!(%error, "exam sweeper iteration failed");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+    }
 }
 
 /// Build all Phase 4 services, job handlers and the worker from shared storage.
@@ -161,9 +189,11 @@ pub async fn build_application(
             .with_learning(learning_service)
             .with_jobs(job_service),
     );
+    let sweeper = Arc::new(ExamExpirySweeper::new(application.clone()));
     Ok(AppRuntime {
         application,
         worker,
+        sweeper,
     })
 }
 
