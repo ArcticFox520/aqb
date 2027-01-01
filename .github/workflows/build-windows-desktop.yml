@@ -29,7 +29,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
+          $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
           & $iscc packaging\AQB.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload artifacts
