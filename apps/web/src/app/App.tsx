@@ -30,6 +30,7 @@ import { ExamDetailPage } from '@/features/exams/exam-detail-page'
 import { ExamAttemptPage } from '@/features/exams/exam-attempt-page'
 import { StatisticsPage } from '@/features/statistics/statistics-page'
 import { SettingsPage } from '@/features/settings/settings-page'
+import { BackupsPage } from '@/features/backups/backups-page'
 import { createAqbClient } from '@/lib/client'
 
 export default function App() {
@@ -73,6 +74,7 @@ export default function App() {
             <Route path="exams/attempts/:id" element={<ExamAttemptPage />} />
             <Route path="statistics" element={<StatisticsPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="backups" element={<BackupsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>

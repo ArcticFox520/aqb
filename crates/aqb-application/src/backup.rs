@@ -58,6 +58,12 @@ pub struct RestoreStatus {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackupArchive {
+    pub filename: String,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct RestorePrepareResult {
     pub backup_id: String,
@@ -86,4 +92,5 @@ pub trait BackupApplication: Send + Sync {
     async fn delete_backup(&self, id: &str) -> Result<bool, AppError>;
     async fn restore_prepare(&self, backup_id: &str) -> Result<RestorePrepareResult, AppError>;
     async fn restore_status(&self) -> Result<RestoreStatus, AppError>;
+    async fn download_backup(&self, id: &str) -> Result<BackupArchive, AppError>;
 }

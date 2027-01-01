@@ -16,6 +16,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 mod ai;
+mod backups;
 mod content;
 mod documents;
 mod jobs;
@@ -80,6 +81,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .merge(documents::router())
         .merge(jobs::router())
         .merge(ai::router())
+        .merge(backups::router())
         .merge(learning::router())
         .merge(settings::router())
         .fallback(not_found)

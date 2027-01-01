@@ -46,6 +46,14 @@ import type {
 } from './contracts/documents'
 import type { Job, JobLog } from './contracts/jobs'
 import type {
+  BackupDownloadResult,
+  BackupFilter,
+  BackupView,
+  CreateBackupRequest,
+  RestorePrepareResult,
+  RestoreStatus,
+} from './contracts/backups'
+import type {
   AdjustGradingRequest,
   BatchConfirmRequest,
   ConfirmRecognitionRequest,
@@ -570,6 +578,38 @@ export class TauriAqbClient implements AqbClient {
     get: () => this.invokeCommand('learning_settings_get'),
     update: (request: UpdateLearningSettingsRequest) =>
       this.invokeCommand('learning_settings_update', { request }),
+  }
+
+  readonly backups: AqbClient['backups'] = {
+    list: (filter?: BackupFilter) =>
+      this.invokeCommand<Page<BackupView>>('backup_list', {
+        filter: filter ?? null,
+      }),
+    get: async (id: string) => {
+      const view = await this.invokeCommand<BackupView | null>('backup_get', {
+        id,
+      })
+      if (!view) throw new AqbClientError('备份不存在')
+      return view
+    },
+    create: (request?: CreateBackupRequest) =>
+      this.invokeCommand<BackupView>('backup_create', {
+        request: request ?? {},
+      }),
+    delete: async (id: string) => ({
+      deleted: await this.invokeCommand<boolean>('backup_delete', { id }),
+    }),
+    restore: (id: string) =>
+      this.invokeCommand<RestorePrepareResult>('backup_restore', { id }),
+    restoreStatus: () =>
+      this.invokeCommand<RestoreStatus>('backup_restore_status'),
+    download: async (id: string): Promise<BackupDownloadResult> => {
+      const saved = await this.invokeCommand<{ filename: string }>(
+        'backup_download',
+        { id },
+      )
+      return { filename: saved.filename, content_base64: null, saved: true }
+    },
   }
 
   getInfo(): Promise<AppInfo> {

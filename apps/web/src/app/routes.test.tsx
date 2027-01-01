@@ -323,11 +323,10 @@ describe('Phase 4 routes', () => {
     ).toBe('/jobs')
     expect(findNavLabel('/jobs')).toBe('任务')
 
-    const items = NAV_GROUPS.flatMap((group) => group.items)
-    for (const id of ['backups']) {
-      const item = items.find((candidate) => candidate.id === id)
-      expect(item?.status, id).toBe('planned')
-      expect(item?.to, id).toBeUndefined()
-    }
+    expect(READY_NAV_ITEMS.map((item) => item.id)).toContain('backups')
+    expect(
+      READY_NAV_ITEMS.find((item) => item.id === 'backups')?.to,
+    ).toBe('/backups')
+    expect(findNavLabel('/backups')).toBe('备份')
   })
 })

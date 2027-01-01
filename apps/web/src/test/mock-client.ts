@@ -31,6 +31,7 @@ import type {
   DocumentPageDetail,
 } from '@/lib/contracts/documents'
 import type { Job, JobLog } from '@/lib/contracts/jobs'
+import type { BackupView } from '@/lib/contracts/backups'
 
 const emptySource: QuestionSource = {
   document_id: null,
@@ -532,6 +533,31 @@ export function mockCreateGenerationResult(
   return { ...baseCreateGenerationResult, ...overrides }
 }
 
+export function mockBackupView(
+  overrides: Partial<BackupView> = {},
+): BackupView {
+  return {
+    id: 'backup-1',
+    filename: 'aqb-backup-1.zip',
+    backup_type: 'manual',
+    status: 'succeeded',
+    format_version: 1,
+    size_bytes: 1024,
+    sha256: 'abc',
+    includes_uploads: true,
+    includes_documents: true,
+    included_areas: ['uploads', 'documents', 'pages', 'answers', 'config'],
+    excluded_areas: ['backups', 'logs', 'indexes', 'exports', 'imports', 'secrets'],
+    note: null,
+    error_message: null,
+    created_at: 0,
+    completed_at: 0,
+    last_restored_at: null,
+    restore_count: 0,
+    ...overrides,
+  }
+}
+
 export interface MockClientOverrides {
   getInfo?: AqbClient['getInfo']
   getHealth?: AqbClient['getHealth']
@@ -558,6 +584,7 @@ export interface MockClientOverrides {
   exams?: Partial<AqbClient['exams']>
   statistics?: Partial<AqbClient['statistics']>
   settings?: Partial<AqbClient['settings']>
+  backups?: Partial<AqbClient['backups']>
 }
 
 export function makeMockClient(
@@ -888,6 +915,36 @@ export function makeMockClient(
       })),
       update: vi.fn(async () => ({} as never)),
     },
+    backups: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      get: vi.fn(async () => mockBackupView()),
+      create: vi.fn(async () => mockBackupView()),
+      delete: vi.fn(async () => ({ deleted: true })),
+      restore: vi.fn(async () => ({
+        backup_id: 'backup-1',
+        pre_restore_backup_id: 'pre-1',
+        restart_required: true,
+        warnings: [],
+      })),
+      restoreStatus: vi.fn(async () => ({
+        phase: 'none',
+        backup_id: null,
+        pre_restore_backup_id: null,
+        restart_required: false,
+        warnings: [],
+        error: null,
+      })),
+      download: vi.fn(async () => ({
+        filename: 'aqb-backup-1.zip',
+        content_base64: null,
+        saved: true,
+      })),
+    },
   }
 
   return {
@@ -956,5 +1013,6 @@ export function makeMockClient(
     exams: { ...client.exams, ...overrides.exams },
     statistics: { ...client.statistics, ...overrides.statistics },
     settings: { ...client.settings, ...overrides.settings },
+    backups: { ...client.backups, ...overrides.backups },
   }
 }

@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod commands_ai;
+pub mod commands_backups;
 pub mod commands_content;
 pub mod commands_documents;
 pub mod commands_jobs;
@@ -182,6 +183,13 @@ pub fn run() {
             commands_settings::settings_update,
             commands_settings::settings_update_batch,
             commands_settings::settings_audit,
+            commands_backups::backup_list,
+            commands_backups::backup_create,
+            commands_backups::backup_get,
+            commands_backups::backup_delete,
+            commands_backups::backup_restore,
+            commands_backups::backup_restore_status,
+            commands_backups::backup_download,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AQB Next desktop");

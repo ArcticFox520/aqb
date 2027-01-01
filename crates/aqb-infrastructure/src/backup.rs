@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aqb_application::backup::{
-    BackupApplication, BackupFilter, BackupView, CreateBackupRequest, RestorePrepareResult,
-    RestoreStatus,
+    BackupApplication, BackupArchive, BackupFilter, BackupView, CreateBackupRequest,
+    RestorePrepareResult, RestoreStatus,
 };
 use aqb_application::content::Page;
 use aqb_application::ops::OperationGate;
@@ -456,6 +456,7 @@ impl BackupService {
         Ok(repository
             .get(id)
             .await?
+            .filter(|record| record.deleted_at.is_none())
             .map(|record| self.view_for_record(record)))
     }
 
@@ -747,6 +748,23 @@ impl BackupApplication for BackupService {
         BackupService::restore_status(self)
             .await
             .map_err(backup_app_error)
+    }
+
+    async fn download_backup(&self, id: &str) -> Result<BackupArchive, AppError> {
+        let repository = SqliteBackupRepository::new(self.database.clone());
+        let record = repository
+            .get(id)
+            .await
+            .map_err(|error| backup_app_error(BackupError::Repository(error)))?
+            .filter(|record| record.deleted_at.is_none())
+            .ok_or_else(|| AppError::new(ErrorCode::NotFound, "备份不存在"))?;
+        let path = self.paths.backups_dir().join(&record.filename);
+        let bytes = std::fs::read(&path)
+            .map_err(|_| AppError::new(ErrorCode::NotFound, "备份文件不存在"))?;
+        Ok(BackupArchive {
+            filename: record.filename,
+            bytes,
+        })
     }
 }
 

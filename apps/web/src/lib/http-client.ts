@@ -46,6 +46,14 @@ import type {
 } from './contracts/documents'
 import type { Job, JobLog } from './contracts/jobs'
 import type {
+  BackupDownloadResult,
+  BackupFilter,
+  BackupView,
+  CreateBackupRequest,
+  RestorePrepareResult,
+  RestoreStatus,
+} from './contracts/backups'
+import type {
   AdjustGradingRequest,
   AnswerAttachmentsResult,
   AttachmentContent,
@@ -746,6 +754,60 @@ export class HttpAqbClient implements AqbClient {
       }),
   }
 
+  readonly backups: AqbClient['backups'] = {
+    list: (filter?: BackupFilter) =>
+      this.request<Page<BackupView>>('/backups', { query: filter }),
+    get: (id: string) =>
+      this.request<BackupView>(`/backups/${idPath(id)}`),
+    create: (request?: CreateBackupRequest) =>
+      this.request<BackupView>('/backups', {
+        method: 'POST',
+        body: request ?? {},
+      }),
+    delete: (id: string) =>
+      this.request<{ deleted: boolean }>(`/backups/${idPath(id)}`, {
+        method: 'DELETE',
+      }),
+    restore: (id: string) =>
+      this.request<RestorePrepareResult>(`/backups/${idPath(id)}/restore`, {
+        method: 'POST',
+      }),
+    restoreStatus: () => this.request<RestoreStatus>('/backups/restore/status'),
+    download: async (id: string): Promise<BackupDownloadResult> => {
+      let response: Response
+      try {
+        response = await fetch(`${this.baseUrl}/backups/${idPath(id)}/download`, {
+          credentials: 'same-origin',
+          headers: { Accept: 'application/zip' },
+        })
+      } catch {
+        throw new AqbClientError('无法连接服务器，请确认服务已启动')
+      }
+      if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => null)
+        const envelope = isEnvelope(payload) ? payload : null
+        throw new AqbClientError(
+          envelope?.message ?? `下载失败（HTTP ${response.status}）`,
+          {
+            code: envelope?.code ?? null,
+            requestId: envelope?.request_id ?? null,
+            status: response.status,
+            data: envelope?.data ?? null,
+          },
+        )
+      }
+      const filename =
+        filenameFromDisposition(response.headers.get('Content-Disposition')) ??
+        `backup-${id}.zip`
+      const buffer = await response.arrayBuffer()
+      return {
+        filename,
+        content_base64: arrayBufferToBase64(buffer),
+        saved: false,
+      }
+    },
+  }
+
   async getInfo(): Promise<AppInfo> {
     return this.request<AppInfo>('/info')
   }
@@ -792,4 +854,19 @@ export class HttpAqbClient implements AqbClient {
     }
     return envelope.data as T
   }
+}
+
+function filenameFromDisposition(value: string | null): string | null {
+  if (!value) return null
+  const match = /filename="?([^";]+)"?/i.exec(value)
+  return match?.[1] ?? null
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  for (let index = 0; index < bytes.length; index += 1) {
+    binary += String.fromCharCode(bytes[index])
+  }
+  return btoa(binary)
 }

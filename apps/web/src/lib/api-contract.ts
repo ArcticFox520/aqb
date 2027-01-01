@@ -438,6 +438,26 @@ export interface LearningSettingsClient {
   update(request: UpdateLearningSettingsRequest): Promise<LearningSettingsView>
 }
 
+
+import type {
+  BackupDownloadResult,
+  BackupFilter,
+  BackupView,
+  CreateBackupRequest,
+  RestorePrepareResult,
+  RestoreStatus,
+} from './contracts/backups'
+
+export interface BackupsClient {
+  list(filter?: BackupFilter): Promise<import('./contracts/content').Page<BackupView>>
+  get(id: string): Promise<BackupView>
+  create(request?: CreateBackupRequest): Promise<BackupView>
+  delete(id: string): Promise<{ deleted: boolean }>
+  restore(id: string): Promise<RestorePrepareResult>
+  restoreStatus(): Promise<RestoreStatus>
+  download(id: string): Promise<BackupDownloadResult>
+}
+
 export interface AqbClient {
   getInfo(): Promise<AppInfo>
   getHealth(): Promise<HealthReport>
@@ -457,6 +477,7 @@ export interface AqbClient {
   exams: ExamsClient
   statistics: StatisticsClient
   settings: LearningSettingsClient
+  backups: BackupsClient
 }
 
 export class AqbClientError extends Error {
