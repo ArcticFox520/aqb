@@ -63,6 +63,7 @@ pub struct NewBackupRecord {
     pub format_version: i32,
     pub backup_type: BackupType,
     pub includes_uploads: bool,
+    pub includes_documents: bool,
     pub job_id: Option<String>,
     pub note: Option<String>,
 }
@@ -78,6 +79,7 @@ pub struct BackupRecord {
     pub status: BackupStatus,
     pub backup_type: BackupType,
     pub includes_uploads: bool,
+    pub includes_documents: bool,
     pub job_id: Option<String>,
     pub note: Option<String>,
     pub error_message: Option<String>,

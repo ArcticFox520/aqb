@@ -31,6 +31,7 @@ struct BackupRow {
     status: String,
     backup_type: String,
     includes_uploads: i64,
+    includes_documents: i64,
     job_id: Option<String>,
     note: Option<String>,
     error_message: Option<String>,
@@ -59,6 +60,7 @@ impl BackupRow {
             status,
             backup_type,
             includes_uploads: self.includes_uploads != 0,
+            includes_documents: self.includes_documents != 0,
             job_id: self.job_id,
             note: self.note,
             error_message: self.error_message,
@@ -83,8 +85,8 @@ impl BackupRepository for SqliteBackupRepository {
         let row = sqlx::query_as::<_, BackupRow>(
             "INSERT INTO backup_records \
              (id, filename, relative_path, format_version, status, backup_type, \
-              includes_uploads, job_id, note, created_at) \
-             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING *",
+              includes_uploads, includes_documents, job_id, note, created_at) \
+             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(Uuid::new_v4().to_string())
         .bind(&record.filename)
@@ -92,6 +94,7 @@ impl BackupRepository for SqliteBackupRepository {
         .bind(record.format_version)
         .bind(record.backup_type.as_str())
         .bind(i64::from(record.includes_uploads))
+        .bind(i64::from(record.includes_documents))
         .bind(record.job_id.as_deref())
         .bind(record.note.as_deref())
         .bind(now)

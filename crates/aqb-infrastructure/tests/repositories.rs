@@ -180,12 +180,14 @@ async fn backup_records_crud_and_soft_delete() {
             format_version: 1,
             backup_type: BackupType::Manual,
             includes_uploads: true,
+            includes_documents: true,
             job_id: None,
             note: Some("first".to_owned()),
         })
         .await
         .unwrap();
     assert_eq!(record.status, BackupStatus::Pending);
+    assert!(record.includes_documents);
 
     let updated = repository
         .update_status(

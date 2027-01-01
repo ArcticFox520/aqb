@@ -7,12 +7,14 @@ use aqb_security::BindPolicy;
 use directories::BaseDirs;
 use thiserror::Error;
 
+pub mod backup;
 pub mod database;
 pub mod files;
 pub mod paths;
 pub mod repositories;
 pub mod secrets;
 
+pub use backup::{BackupError, BackupFileEntry, BackupManifest, BackupOptions, BackupService};
 pub use database::{Database, StorageError};
 pub use files::{FileStorage, FileStorageError, StorageArea, StoredFile};
 pub use paths::DataPaths;
