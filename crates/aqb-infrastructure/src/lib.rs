@@ -8,11 +8,15 @@ use directories::BaseDirs;
 use thiserror::Error;
 
 pub mod database;
+pub mod files;
 pub mod paths;
 pub mod repositories;
+pub mod secrets;
 
 pub use database::{Database, StorageError};
+pub use files::{FileStorage, FileStorageError, StorageArea, StoredFile};
 pub use paths::DataPaths;
+pub use secrets::{SecretError, SecretStore};
 
 /// Configuration errors for the server entrypoint.
 #[derive(Debug, Error, PartialEq, Eq)]
