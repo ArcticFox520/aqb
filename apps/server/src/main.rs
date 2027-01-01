@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use aqb_api::router;
-use aqb_infrastructure::bootstrap::{build_application, AppRuntime};
-use aqb_infrastructure::{DataPaths, Database, ServerConfig};
+use aqb_infrastructure::bootstrap::{bootstrap_runtime, AppRuntime};
+use aqb_infrastructure::{DataPaths, ServerConfig};
 use clap::Parser;
 use tokio::net::TcpListener;
 use tracing::{error, info};
@@ -67,10 +67,7 @@ async fn main() -> anyhow::Result<()> {
 
 async fn initialize_runtime(config: &ServerConfig) -> anyhow::Result<AppRuntime> {
     let paths = DataPaths::new(&config.data_dir);
-    paths.ensure()?;
-    let database = Database::connect(&paths.database_path()).await?;
-    database.migrate().await?;
-    Ok(build_application(paths, database).await?)
+    Ok(bootstrap_runtime(paths).await?)
 }
 
 fn initialize_logging() {

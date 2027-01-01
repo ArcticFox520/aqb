@@ -15,6 +15,7 @@ use aqb_application::jobs::JobService;
 use aqb_application::learning::{
     ImageGradingHandler, ImageRecognitionHandler, LearningService, SystemClock, TextGradingHandler,
 };
+use aqb_application::ops::OperationGate;
 use aqb_application::Application;
 use aqb_document::{DocumentEngineOptions, ExternalDocumentParser};
 use aqb_domain::JobKind;
@@ -30,6 +31,7 @@ use crate::learning::{
 };
 use crate::paths::DataPaths;
 use crate::repositories::{SqliteJobRepository, SqliteSettingsRepository};
+use crate::runtime_lock::DataRootLock;
 use crate::secrets::SecretStore;
 use crate::{Database, StorageError};
 
@@ -38,6 +40,8 @@ pub struct AppRuntime {
     pub application: Arc<Application>,
     pub worker: Arc<JobWorker>,
     pub sweeper: Arc<ExamExpirySweeper>,
+    pub gate: OperationGate,
+    pub data_root_lock: Arc<DataRootLock>,
 }
 
 /// Periodic exam timeout sweeper; it never adds a job kind.
@@ -67,12 +71,33 @@ impl ExamExpirySweeper {
     }
 }
 
+/// Acquire the data-root lock, open/migrate the database and build all
+/// services. Production entrypoints must use this instead of opening the
+/// database themselves so the lock always precedes the SQLite connection.
+pub async fn bootstrap_runtime(paths: DataPaths) -> Result<AppRuntime, StorageError> {
+    paths.ensure()?;
+    let data_root_lock = Arc::new(DataRootLock::acquire(&paths)?);
+    let database = Database::connect(&paths.database_path()).await?;
+    database.migrate().await?;
+    build_application_locked(paths, database, data_root_lock).await
+}
+
 /// Build all Phase 4 services, job handlers and the worker from shared storage.
+/// This test/embedding entrypoint acquires the data-root lock for the runtime.
 pub async fn build_application(
     paths: DataPaths,
     database: Database,
 ) -> Result<AppRuntime, StorageError> {
     paths.ensure()?;
+    let data_root_lock = Arc::new(DataRootLock::acquire(&paths)?);
+    build_application_locked(paths, database, data_root_lock).await
+}
+
+async fn build_application_locked(
+    paths: DataPaths,
+    database: Database,
+    data_root_lock: Arc<DataRootLock>,
+) -> Result<AppRuntime, StorageError> {
     let chunk_max_chars = chunk_max_chars_from_env();
     let limits = DocumentLimits {
         chunk_max_chars,
@@ -180,8 +205,10 @@ pub async fn build_application(
         WorkerConfig::default(),
     ));
 
+    let gate = OperationGate::new();
     let application = Arc::new(
         Application::with_storage(Arc::new(database))
+            .with_gate(gate.clone())
             .with_content(content)
             .with_documents(document_service)
             .with_ai(ai_service)
@@ -194,6 +221,8 @@ pub async fn build_application(
         application,
         worker,
         sweeper,
+        gate,
+        data_root_lock,
     })
 }
 

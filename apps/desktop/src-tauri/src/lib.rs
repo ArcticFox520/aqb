@@ -9,26 +9,22 @@ pub mod commands_learning;
 
 use std::path::Path;
 
-use aqb_infrastructure::bootstrap::{build_application, AppRuntime};
-use aqb_infrastructure::{DataPaths, Database, StorageError};
+use aqb_infrastructure::bootstrap::{bootstrap_runtime, AppRuntime};
+use aqb_infrastructure::{DataPaths, StorageError};
 use commands::DesktopState;
 use tauri::Manager;
 
 /// Bootstrap the desktop state from its own app-data directory.
 pub fn initialize_desktop_runtime(root: &Path) -> Result<AppRuntime, StorageError> {
     let paths = DataPaths::new(root);
-    paths.ensure()?;
-    tauri::async_runtime::block_on(async move {
-        let database = Database::connect(&paths.database_path()).await?;
-        database.migrate().await?;
-        build_application(paths, database).await
-    })
+    tauri::async_runtime::block_on(bootstrap_runtime(paths))
 }
 
 /// Bootstrap only the desktop state (commands/tests that do not start a worker).
 pub fn initialize_desktop_state(root: &Path) -> Result<DesktopState, StorageError> {
     let runtime = initialize_desktop_runtime(root)?;
-    Ok(DesktopState::new(runtime.application))
+    let lock = runtime.data_root_lock.clone();
+    Ok(DesktopState::new_with_lock(runtime.application, lock))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -45,7 +41,11 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 sweeper.run().await;
             });
-            app.manage(DesktopState::new(runtime.application));
+            let lock = runtime.data_root_lock.clone();
+            app.manage(DesktopState::new_with_lock(
+                runtime.application.clone(),
+                lock,
+            ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

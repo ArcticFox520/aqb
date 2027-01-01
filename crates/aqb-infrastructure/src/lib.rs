@@ -18,6 +18,7 @@ pub mod generation;
 pub mod learning;
 pub mod paths;
 pub mod repositories;
+pub mod runtime_lock;
 pub mod secrets;
 
 pub use ai::{SecretApiKeyStore, SqliteAiRepository};
@@ -28,6 +29,7 @@ pub use files::{FileStorage, FileStorageError, StorageArea, StoredFile};
 pub use generation::SqliteGenerationRepository;
 pub use learning::SqliteLearningRepository;
 pub use paths::DataPaths;
+pub use runtime_lock::DataRootLock;
 pub use secrets::{SecretError, SecretStore};
 
 /// Configuration errors for the server entrypoint.

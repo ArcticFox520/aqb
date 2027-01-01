@@ -4,17 +4,29 @@ use std::sync::Arc;
 
 use aqb_application::Application;
 use aqb_common::{AppError, AppInfo, CommandError, HealthReport};
+use aqb_infrastructure::DataRootLock;
 use tauri::State;
 
 /// State managed by the Tauri application.
 #[derive(Clone)]
 pub struct DesktopState {
     application: Arc<Application>,
+    _data_root_lock: Option<Arc<DataRootLock>>,
 }
 
 impl DesktopState {
     pub fn new(application: Arc<Application>) -> Self {
-        Self { application }
+        Self {
+            application,
+            _data_root_lock: None,
+        }
+    }
+
+    pub fn new_with_lock(application: Arc<Application>, lock: Arc<DataRootLock>) -> Self {
+        Self {
+            application,
+            _data_root_lock: Some(lock),
+        }
     }
 
     pub fn application(&self) -> &Application {

@@ -12,6 +12,7 @@ pub mod document;
 pub mod generation;
 pub mod jobs;
 pub mod learning;
+pub mod ops;
 pub mod repositories;
 
 use ai::AiService;
@@ -20,6 +21,7 @@ use document::DocumentService;
 use generation::GenerationService;
 use jobs::JobService;
 use learning::LearningService;
+use ops::OperationGate;
 
 /// Port used to check whether the backing storage is reachable.
 #[async_trait]
@@ -38,6 +40,7 @@ pub struct Application {
     generations: Option<Arc<GenerationService>>,
     learning: Option<Arc<LearningService>>,
     jobs: Option<Arc<JobService>>,
+    gate: OperationGate,
 }
 
 impl fmt::Debug for Application {
@@ -52,6 +55,7 @@ impl fmt::Debug for Application {
             .field("has_generations", &self.generations.is_some())
             .field("has_learning", &self.learning.is_some())
             .field("has_jobs", &self.jobs.is_some())
+            .field("has_gate", &true)
             .finish()
     }
 }
@@ -67,6 +71,7 @@ impl Application {
             generations: None,
             learning: None,
             jobs: None,
+            gate: OperationGate::new(),
         }
     }
 
@@ -104,6 +109,15 @@ impl Application {
     pub fn with_jobs(mut self, jobs: Arc<JobService>) -> Self {
         self.jobs = Some(jobs);
         self
+    }
+
+    pub fn with_gate(mut self, gate: OperationGate) -> Self {
+        self.gate = gate;
+        self
+    }
+
+    pub fn gate(&self) -> &OperationGate {
+        &self.gate
     }
 
     pub fn info(&self) -> AppInfo {

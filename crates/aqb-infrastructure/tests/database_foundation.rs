@@ -21,9 +21,11 @@ const EXPECTED_TABLES: &[&str] = &[
     "exam_attempts",
     "exam_questions",
     "exams",
+    "export_files",
     "favorites",
     "grading_adjustments",
     "grading_records",
+    "job_events",
     "job_logs",
     "jobs",
     "knowledge_points",
@@ -43,6 +45,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "request_idempotency",
     "review_events",
     "review_schedules",
+    "settings_audit",
 ];
 
 async fn migrated_database(paths: &DataPaths) -> Database {
@@ -584,6 +587,7 @@ async fn migrations_upgrade_an_existing_phase_2_database() {
             20270101000004,
             20270101000005,
             20270101000006,
+            20270101000007,
         ]
     );
     let surviving: i64 =
@@ -657,6 +661,7 @@ async fn phase_4_migration_adds_generation_idempotency_and_job_filter_index() {
             20270101000004,
             20270101000005,
             20270101000006,
+            20270101000007,
         ]
     );
     let existing: Option<String> = sqlx::query_scalar(

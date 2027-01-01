@@ -20,6 +20,8 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("secret store error: {0}")]
     Secret(#[from] crate::secrets::SecretError),
+    #[error("data root is already in use by another instance")]
+    DataRootLocked,
 }
 
 #[derive(Debug, Clone)]

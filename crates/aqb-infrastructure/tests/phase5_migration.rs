@@ -113,7 +113,7 @@ async fn phase_5_migration_adds_tables_columns_indexes_and_settings() {
             .fetch_one(database.pool())
             .await
             .expect("version");
-    assert_eq!(version, 20270101000006);
+    assert_eq!(version, 20270101000007);
 
     let violations: Vec<(String, String, String)> = sqlx::query_as("PRAGMA foreign_key_check")
         .fetch_all(database.pool())

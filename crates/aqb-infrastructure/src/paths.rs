@@ -29,6 +29,14 @@ impl DataPaths {
         self.data_dir().join("aqb.db")
     }
 
+    pub fn instance_lock_path(&self) -> PathBuf {
+        self.data_dir().join(".instance.lock")
+    }
+
+    pub fn maintenance_lock_path(&self) -> PathBuf {
+        self.data_dir().join(".maintenance.lock")
+    }
+
     pub fn uploads_dir(&self) -> PathBuf {
         self.data_dir().join("uploads")
     }
