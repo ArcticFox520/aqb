@@ -5,7 +5,7 @@
 - 分支：`phase-3-questions`（基于 Phase 2 最终提交 `5d31b0b`）
 - 阶段起点：`5d31b0b`（`main`）
 - 依据：`AGENT_EXECUTION.md` 第 13/14 节 Phase 3 与第 18 节；[PHASE_3_PLAN.md](PHASE_3_PLAN.md)；[MIGRATION_PLAN.md](MIGRATION_PLAN.md)；[DOMAIN_SPECIFICATION.md](DOMAIN_SPECIFICATION.md)
-- 当前状态：**Phase 3 实现、全量门禁、真实 HTTP/桌面运行取证与独立分支审查完成（7 项 Important 全部修复并回归）；等待用户确认合并到 `main`**
+- 当前状态：**Phase 3 实现、全量门禁、真实 HTTP/桌面运行取证与独立分支审查完成（7 项 Important 全部修复并回归）；用户已确认并本地合并到 `main`（fast-forward `5d31b0b..16ba72d`，未 push）**
 - 任务提交：Task 1 `d6843db`、Task 2 `f4212f5`、Task 3 `1aa866c`、Task 4 `21b14fd`、Task 5 `8d12a92`、Task 6 `cb36e92`、Task 7 `21b2f41`、Task 8 `784d69e`、Task 9 `8e07000`、Task 10 `9ae7719`、Task 11 `8ef2b06`、计划 `d8088e4`、Web 表单告警清理 `55bfc94`、独立审查修复 `3032247`，以及本次文档收尾提交
 
 ---
