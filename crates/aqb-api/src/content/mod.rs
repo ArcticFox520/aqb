@@ -82,6 +82,14 @@ pub(crate) fn router() -> Router<ApiState> {
             post(questions::restore_question),
         )
         .route(
+            "/api/v1/questions/{id}/review",
+            post(questions::review_question),
+        )
+        .route(
+            "/api/v1/questions/{id}/reviews",
+            get(questions::list_review_events),
+        )
+        .route(
             "/api/v1/questions/{id}/versions",
             get(questions::list_question_versions),
         )
@@ -110,10 +118,19 @@ fn parse_json<T>(
     payload: Result<Json<T>, JsonRejection>,
 ) -> Result<T, Response> {
     payload.map(|Json(value)| value).map_err(|rejection| {
-        bad_request(
-            request_id,
-            format!("请求体格式无效: {}", rejection.body_text()),
-        )
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            error_response(
+                request_id.clone(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                ErrorCode::FileTooLarge,
+                "请求体过大",
+            )
+        } else {
+            bad_request(
+                request_id,
+                format!("请求体格式无效: {}", rejection.body_text()),
+            )
+        }
     })
 }
 

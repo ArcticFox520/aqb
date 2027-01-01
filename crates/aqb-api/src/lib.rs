@@ -4,17 +4,21 @@ use std::sync::Arc;
 
 use aqb_application::Application;
 use aqb_common::{AppError, AppInfo, ErrorCode, HealthReport};
-use axum::extract::{Extension, Request, State};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+mod ai;
 mod content;
+mod documents;
+mod jobs;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -71,6 +75,9 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/v1/health", get(health))
         .route("/api/v1/info", get(info))
         .merge(content::router())
+        .merge(documents::router())
+        .merge(jobs::router())
+        .merge(ai::router())
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(with_request_id))
@@ -133,6 +140,109 @@ pub(crate) fn error_response(
 pub(crate) fn app_error_response(request_id: RequestId, error: AppError) -> Response {
     let status = error_status(error.code);
     error_response(request_id, status, error.code, &error.message)
+}
+
+pub(crate) fn parse_json<T>(
+    request_id: &RequestId,
+    payload: Result<Json<T>, JsonRejection>,
+) -> Result<T, Response> {
+    payload.map(|Json(value)| value).map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            error_response(
+                request_id.clone(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                ErrorCode::FileTooLarge,
+                "请求体过大",
+            )
+        } else {
+            bad_request(
+                request_id,
+                format!("请求体格式无效: {}", rejection.body_text()),
+            )
+        }
+    })
+}
+
+pub(crate) fn parse_query<T>(
+    request_id: &RequestId,
+    query: Result<Query<T>, QueryRejection>,
+) -> Result<T, Response> {
+    query.map(|Query(value)| value).map_err(|rejection| {
+        bad_request(
+            request_id,
+            format!("查询参数无效: {}", rejection.body_text()),
+        )
+    })
+}
+
+pub(crate) fn parse_path<T>(
+    request_id: &RequestId,
+    path: Result<Path<T>, PathRejection>,
+) -> Result<T, Response> {
+    path.map(|Path(value)| value).map_err(|rejection| {
+        bad_request(
+            request_id,
+            format!("路径参数无效: {}", rejection.body_text()),
+        )
+    })
+}
+
+pub(crate) fn bad_request(request_id: &RequestId, message: String) -> Response {
+    error_response(
+        request_id.clone(),
+        StatusCode::BAD_REQUEST,
+        ErrorCode::BadRequest,
+        &message,
+    )
+}
+
+pub(crate) fn success_response<T: Serialize>(
+    request_id: RequestId,
+    status: StatusCode,
+    data: T,
+) -> Response {
+    (status, Json(ApiEnvelope::success(data, request_id.0))).into_response()
+}
+
+pub(crate) fn respond_result<T: Serialize, E: Into<AppError>>(
+    request_id: RequestId,
+    status: StatusCode,
+    result: Result<T, E>,
+) -> Response {
+    match result {
+        Ok(data) => success_response(request_id, status, data),
+        Err(error) => app_error_response(request_id, error.into()),
+    }
+}
+
+pub(crate) fn respond_deleted_result<E: Into<AppError>>(
+    request_id: RequestId,
+    result: Result<(), E>,
+) -> Response {
+    match result {
+        Ok(()) => success_response(
+            request_id,
+            StatusCode::OK,
+            serde_json::json!({"deleted": true}),
+        ),
+        Err(error) => app_error_response(request_id, error.into()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default)]
+pub(crate) struct PageQuery {
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for PageQuery {
+    fn default() -> Self {
+        Self {
+            page: 1,
+            page_size: 20,
+        }
+    }
 }
 
 fn error_status(code: ErrorCode) -> StatusCode {

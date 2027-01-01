@@ -1,6 +1,6 @@
 use aqb_application::content::{
-    CreateQuestion, ExportQuestions, ImportQuestions, QuestionFilter, RevisionRequest,
-    UpdateQuestion,
+    CreateQuestion, ExportQuestions, ImportQuestions, QuestionFilter, ReviewQuestion,
+    RevisionRequest, UpdateQuestion,
 };
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
@@ -124,6 +124,43 @@ pub(super) async fn restore_question(
         content
             .restore_question(&id, payload.expected_revision)
             .await,
+    )
+}
+
+pub(super) async fn review_question(
+    State(state): State<ApiState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(id): Path<String>,
+    payload: Result<Json<ReviewQuestion>, JsonRejection>,
+) -> Response {
+    let payload = match parse_json(&request_id, payload) {
+        Ok(payload) => payload,
+        Err(response) => return response,
+    };
+    let content = match service(&state, &request_id) {
+        Ok(content) => content,
+        Err(response) => return response,
+    };
+    respond(
+        request_id,
+        StatusCode::OK,
+        content.review_question(&id, payload).await,
+    )
+}
+
+pub(super) async fn list_review_events(
+    State(state): State<ApiState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(id): Path<String>,
+) -> Response {
+    let content = match service(&state, &request_id) {
+        Ok(content) => content,
+        Err(response) => return response,
+    };
+    respond(
+        request_id,
+        StatusCode::OK,
+        content.list_review_events(&id).await,
     )
 }
 
