@@ -82,5 +82,5 @@
 独立审查后追加并确认了以下边界，避免把未实现路线项误认为本阶段遗漏：
 
 - 本计划已扩展/加固：Job 运行中取消终态、心跳与过期租约回收；主密钥原子发布；备份嵌套路径保留、先快照后记录、状态 `pending → running → succeeded/failed`；Migration 3 触发器补充 grading/exam 交叉字段不变量；升级迁移测试。
-- `MIGRATION_PLAN.md` Phase 2 中未纳入本计划的路线项——配置文件格式/加载器、设置白名单/校验/审计、恢复状态机/维护锁、通用幂等键/outbox、平台 keychain——按 [PHASE_2_REPORT.md](PHASE_2_REPORT.md) 第 8 节明确延期到 Phase 5/6/7，等待用户确认。
+- `MIGRATION_PLAN.md` Phase 2 中未纳入本计划的路线项——配置文件格式/加载器、设置白名单/校验/审计、恢复状态机/维护锁、通用幂等键/outbox、平台 keychain——按 [PHASE_2_REPORT.md](PHASE_2_REPORT.md) 第 8 节明确延期到 Phase 5/6/7，并已获用户确认（2027-01-01，随合并并进入 Phase 3 的指令）。
 - 本阶段继续不迁移旧数据库、不读取旧 `AQB_*` 配置、不删除旧项目文件。
