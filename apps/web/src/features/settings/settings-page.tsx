@@ -26,7 +26,7 @@ export function SettingsPage() {
         </p>
         <h1 className="text-3xl font-semibold tracking-tight">设置</h1>
         <p className="text-sm leading-6 text-muted-foreground">
-          Phase 1 不提供可编辑业务设置；这里只展示真实运行信息，避免伪装已完成配置能力。
+          Phase 2 仍不提供可编辑业务设置；这里只展示真实运行信息，避免伪装已完成配置能力。
         </p>
       </header>
 
@@ -54,13 +54,19 @@ export function SettingsPage() {
             <CardDescription>健康版本</CardDescription>
             <CardTitle className="flex items-center gap-2">
               <Info className="size-4" />
-              {healthQuery.data ? healthQuery.data.version : '加载中'}
+              {healthQuery.data
+                ? healthQuery.data.version
+                : healthQuery.isError
+                  ? '不可用'
+                  : '加载中'}
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground">
             {healthQuery.isError
               ? '无法获取健康状态'
-              : '设置白名单、持久化和审计将在 Phase 2 接入。'}
+              : healthQuery.data?.status === 'degraded'
+                ? '存储检查失败，设置暂时无法持久化。'
+                : '设置白名单、持久化和审计将在后续阶段接入。'}
           </CardContent>
         </Card>
       </div>

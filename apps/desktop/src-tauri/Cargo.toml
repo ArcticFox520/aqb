@@ -12,6 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [dependencies]
 aqb-application.workspace = true
 aqb-common.workspace = true
+aqb-infrastructure.workspace = true
 tauri.workspace = true
 
 [build-dependencies]
@@ -21,3 +22,8 @@ tauri-build.workspace = true
 # `tauri build` enables this so the packaged desktop loads embedded frontendDist
 # instead of the development server URL.
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+async-trait.workspace = true
+tempfile.workspace = true
+tauri = { workspace = true, features = ["test"] }

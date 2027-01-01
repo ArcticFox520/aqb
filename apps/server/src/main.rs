@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use aqb_api::router;
 use aqb_application::Application;
-use aqb_infrastructure::ServerConfig;
+use aqb_infrastructure::{DataPaths, Database, ServerConfig};
 use clap::Parser;
 use tokio::net::TcpListener;
 use tracing::{error, info};
@@ -41,10 +41,16 @@ async fn main() -> anyhow::Result<()> {
     }
     let address = config.socket_addr()?;
 
-    let application = Arc::new(Application::new());
+    let application = Arc::new(initialize_application(&config).await?);
     let app = router(application);
     let listener = TcpListener::bind(address).await?;
-    info!(%address, data_dir = %config.data_dir.display(), "AQB Next server started");
+    let database_path = DataPaths::new(&config.data_dir).database_path();
+    info!(
+        %address,
+        data_dir = %config.data_dir.display(),
+        database = %database_path.display(),
+        "AQB Next server started"
+    );
 
     if let Err(error) = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -55,6 +61,14 @@ async fn main() -> anyhow::Result<()> {
     }
     info!("AQB Next server stopped");
     Ok(())
+}
+
+async fn initialize_application(config: &ServerConfig) -> anyhow::Result<Application> {
+    let paths = DataPaths::new(&config.data_dir);
+    paths.ensure()?;
+    let database = Database::connect(&paths.database_path()).await?;
+    database.migrate().await?;
+    Ok(Application::with_storage(Arc::new(database)))
 }
 
 fn initialize_logging() {
@@ -94,9 +108,11 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
+    use aqb_common::HealthStatus;
+    use aqb_infrastructure::ServerConfig;
     use clap::Parser;
 
-    use super::Args;
+    use super::{initialize_application, Args};
 
     #[test]
     fn cli_defaults_do_not_override_the_safe_configuration() {
@@ -110,5 +126,21 @@ mod tests {
     #[test]
     fn cli_rejects_port_zero() {
         assert!(Args::try_parse_from(["aqb-server", "--port", "0"]).is_err());
+    }
+
+    #[tokio::test]
+    async fn bootstrap_creates_the_new_database_under_configured_data_dir() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = ServerConfig {
+            data_dir: temp.path().join("aqb-next"),
+            ..ServerConfig::default()
+        };
+
+        let application = initialize_application(&config)
+            .await
+            .expect("server bootstrap");
+
+        assert!(config.data_dir.join("data").join("aqb.db").is_file());
+        assert_eq!(application.health().await.status, HealthStatus::Ok);
     }
 }

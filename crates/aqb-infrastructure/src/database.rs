@@ -3,6 +3,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use aqb_application::StorageHealth;
+use async_trait::async_trait;
 use sqlx::migrate::MigrateError;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
@@ -56,5 +58,12 @@ impl Database {
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+}
+
+#[async_trait]
+impl StorageHealth for Database {
+    async fn check(&self) -> Result<(), String> {
+        self.ping().await.map_err(|error| error.to_string())
     }
 }

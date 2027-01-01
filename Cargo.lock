@@ -120,6 +120,7 @@ version = "0.1.0"
 dependencies = [
  "aqb-application",
  "aqb-common",
+ "async-trait",
  "axum",
  "http-body-util",
  "serde",
@@ -138,6 +139,7 @@ dependencies = [
  "async-trait",
  "serde_json",
  "thiserror 2.0.30",
+ "tokio",
 ]
 
 [[package]]
@@ -154,8 +156,11 @@ version = "0.1.0"
 dependencies = [
  "aqb-application",
  "aqb-common",
+ "aqb-infrastructure",
+ "async-trait",
  "tauri",
  "tauri-build",
+ "tempfile",
 ]
 
 [[package]]
@@ -210,9 +215,11 @@ dependencies = [
  "anyhow",
  "aqb-api",
  "aqb-application",
+ "aqb-common",
  "aqb-infrastructure",
  "axum",
  "clap",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -75,7 +75,7 @@ async fn health(
     Extension(request_id): Extension<RequestId>,
 ) -> Json<ApiEnvelope<HealthReport>> {
     Json(ApiEnvelope::success(
-        state.application.health(),
+        state.application.health().await,
         request_id.0,
     ))
 }

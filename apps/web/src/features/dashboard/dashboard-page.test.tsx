@@ -44,4 +44,20 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByText('无法获取健康状态')).toBeInTheDocument()
   })
+
+  it('renders degraded health distinctly from healthy', async () => {
+    renderDashboard(
+      makeClient({
+        getHealth: vi
+          .fn()
+          .mockResolvedValue({ status: 'degraded', version: '0.1.0' }),
+      }),
+    )
+
+    expect(await screen.findByText('运行降级')).toBeInTheDocument()
+    expect(screen.queryByText('运行正常')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('存储检查失败，已进入降级模式'),
+    ).toBeInTheDocument()
+  })
 })

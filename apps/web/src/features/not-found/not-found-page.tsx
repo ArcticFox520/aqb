@@ -9,7 +9,7 @@ export function NotFoundPage() {
       </p>
       <h1 className="text-3xl font-semibold tracking-tight">页面不存在</h1>
       <p className="text-sm leading-6 text-muted-foreground">
-        这个地址还没有对应模块。Phase 1 只实现总览与设置骨架。
+        这个地址还没有对应模块。Phase 2 只接入数据基础，业务页面尚未实现。
       </p>
       <Button render={<Link to="/" />}>返回总览</Button>
     </div>

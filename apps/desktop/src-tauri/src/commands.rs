@@ -16,14 +16,18 @@ impl DesktopState {
     pub fn new(application: Arc<Application>) -> Self {
         Self { application }
     }
+
+    pub fn application(&self) -> &Application {
+        &self.application
+    }
 }
 
 pub fn info_for(application: &Application) -> AppInfo {
     application.info()
 }
 
-pub fn health_for(application: &Application) -> HealthReport {
-    application.health()
+pub async fn health_for(application: &Application) -> HealthReport {
+    application.health().await
 }
 
 #[tauri::command]
@@ -32,6 +36,6 @@ pub fn app_info(state: State<'_, DesktopState>) -> AppInfo {
 }
 
 #[tauri::command]
-pub fn health(state: State<'_, DesktopState>) -> HealthReport {
-    health_for(&state.application)
+pub async fn health(state: State<'_, DesktopState>) -> Result<HealthReport, String> {
+    Ok(health_for(&state.application).await)
 }

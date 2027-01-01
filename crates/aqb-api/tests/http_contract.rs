@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use aqb_api::router;
-use aqb_application::Application;
+use aqb_application::{Application, StorageHealth};
+use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::Router;
@@ -9,6 +10,15 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+struct FailingStorage;
+
+#[async_trait]
+impl StorageHealth for FailingStorage {
+    async fn check(&self) -> Result<(), String> {
+        Err("database offline".to_owned())
+    }
+}
 
 fn test_router() -> Router {
     router(Arc::new(Application::new()))
@@ -123,4 +133,22 @@ async fn valid_incoming_request_id_is_reused_in_header_and_body() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["x-request-id"], request_id);
     assert_eq!(body["request_id"], request_id);
+}
+
+#[tokio::test]
+async fn health_reports_degraded_when_storage_check_fails() {
+    let (status, _headers, body) = send(
+        router(Arc::new(Application::with_storage(Arc::new(
+            FailingStorage,
+        )))),
+        Request::builder()
+            .uri("/api/v1/health")
+            .body(Body::empty())
+            .expect("request must build"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["code"], 0);
+    assert_eq!(body["data"]["status"], "degraded");
 }

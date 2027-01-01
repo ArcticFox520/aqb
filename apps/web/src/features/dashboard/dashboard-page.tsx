@@ -41,13 +41,13 @@ export function DashboardPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-            Phase 1 · Engineering Skeleton
+            Phase 2 · Data Foundation
           </p>
           <h1 className="text-3xl font-semibold tracking-tight text-balance">
-            工程骨架已就绪
+            数据基础已就绪
           </h1>
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-            当前只接入真实的健康与应用信息接口。业务模块将按阶段实现，未完成模块在导航中明确标记。
+            SQLite Schema、迁移、文件与密钥存储已接入。业务模块将按阶段实现，未完成模块在导航中明确标记。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh}>
@@ -65,6 +65,8 @@ export function DashboardPage() {
                 <Skeleton className="h-5 w-20" />
               ) : healthQuery.isError ? (
                 <Badge variant="destructive">不可用</Badge>
+              ) : healthQuery.data.status === 'degraded' ? (
+                <Badge variant="destructive">运行降级</Badge>
               ) : (
                 <Badge>
                   <CheckCircle2 data-icon="inline-start" />
@@ -76,6 +78,8 @@ export function DashboardPage() {
           <CardContent className="space-y-2 text-sm text-muted-foreground">
             {healthQuery.isError ? (
               <p>无法获取健康状态</p>
+            ) : healthQuery.data?.status === 'degraded' ? (
+              <p>存储检查失败，已进入降级模式</p>
             ) : (
               <p>HTTP 与桌面命令共用同一 Application</p>
             )}
@@ -135,7 +139,8 @@ export function DashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <p>Phase 2：SQLite/SQLx、迁移、任务与备份基础</p>
+            <p>Phase 3：题库核心（尚未开始）</p>
+            <p>业务页面尚未实现，导航中明确标记</p>
             <p>旧项目数据不会被新实例自动打开</p>
           </CardContent>
         </Card>
@@ -145,17 +150,17 @@ export function DashboardPage() {
         <CardHeader>
           <CardTitle>当前完成范围</CardTitle>
           <CardDescription>
-            Phase 1 只建立可运行骨架，不把业务占位页面伪装为已实现。
+            Phase 2 建立数据基础，不把业务占位页面伪装为已实现。
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {[
-            'Cargo workspace 与 9 个基础 crate',
-            '共享 Application 与健康契约',
-            'Axum 服务器与统一错误封装',
-            'Tauri 2 桌面命令入口',
-            'React 19 + Base Nova + Inset 布局',
-            '浅色/深色主题与响应式移动导航',
+            'SQLite WAL、外键与完整 Schema',
+            '独立数据目录与 SQLx Migration',
+            'Settings / Jobs / Backups Repository',
+            '文件存储、SHA-256 与路径校验',
+            'ChaCha20-Poly1305 主密钥加密',
+            '服务器与 Tauri 各自独立数据库',
           ].map((item) => (
             <div
               key={item}
