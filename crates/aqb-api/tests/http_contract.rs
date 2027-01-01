@@ -3,7 +3,7 @@ use std::sync::Arc;
 use aqb_api::router;
 use aqb_application::Application;
 use axum::body::Body;
-use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -74,6 +74,30 @@ async fn unknown_route_uses_the_unified_not_found_envelope() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], 40401);
     assert_eq!(body["message"], "resource not found");
+    assert!(body["data"].is_null());
+    assert_eq!(
+        body["request_id"],
+        headers["x-request-id"]
+            .to_str()
+            .expect("header must be text")
+    );
+}
+
+#[tokio::test]
+async fn wrong_method_uses_the_unified_method_not_allowed_envelope() {
+    let (status, headers, body) = send(
+        test_router(),
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/health")
+            .body(Body::empty())
+            .expect("request must build"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(body["code"], 40501);
+    assert_eq!(body["message"], "method not allowed");
     assert!(body["data"].is_null());
     assert_eq!(
         body["request_id"],

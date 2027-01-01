@@ -65,6 +65,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/v1/health", get(health))
         .route("/api/v1/info", get(info))
         .fallback(not_found)
+        .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(with_request_id))
         .with_state(ApiState::new(application))
 }
@@ -87,11 +88,34 @@ async fn info(
 }
 
 async fn not_found(Extension(request_id): Extension<RequestId>) -> Response {
-    (
+    error_response(
+        request_id,
         StatusCode::NOT_FOUND,
+        ErrorCode::NotFound,
+        "resource not found",
+    )
+}
+
+async fn method_not_allowed(Extension(request_id): Extension<RequestId>) -> Response {
+    error_response(
+        request_id,
+        StatusCode::METHOD_NOT_ALLOWED,
+        ErrorCode::MethodNotAllowed,
+        "method not allowed",
+    )
+}
+
+fn error_response(
+    request_id: RequestId,
+    status: StatusCode,
+    code: ErrorCode,
+    message: &str,
+) -> Response {
+    (
+        status,
         Json(ErrorEnvelope {
-            code: ErrorCode::NotFound.as_i32(),
-            message: "resource not found".to_owned(),
+            code: code.as_i32(),
+            message: message.to_owned(),
             data: None,
             request_id: request_id.0,
         }),

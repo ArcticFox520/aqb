@@ -66,9 +66,10 @@
 - `tauri.conf.json` 标识 `com.aqb.next`，产品名 `AQB Next`，版本 `0.1.0`。
 - `frontendDist` 指向 `apps/web/dist`。
 - `beforeDevCommand` / `beforeBuildCommand` 调用 `apps/web` 的 pnpm 构建。
+- `custom-protocol` feature 使构建产物加载内嵌前端，而不是依赖 devUrl；这是 Tauri 桌面可独立运行的必要配置。
 - 生成 Windows/macOS/Linux 所需最小图标（由 `app-icon.svg` 生成）。
 - 配置基础 CSP；未加入 opener 插件或任何本地 HTTP sidecar。
-- 在 Xvfb 下以真实构建产物启动，进程保持运行至 20 秒超时（见第 6 节）。
+- 在 Xvfb + openbox + D-Bus 下以真实构建产物启动，窗口完成渲染并截屏（`docs/screenshots/phase1-desktop.png`，见第 6 节）。
 
 ### 2.5 React 前端
 
@@ -88,7 +89,7 @@
 ### 2.6 文档与 CI
 
 - 新增 `NEXT_README.md`，说明新骨架命令、目录、安全边界、数据隔离与后续阶段；不覆盖旧 `README.md`。
-- 新增 `.github/workflows/ci.yml`：Web lint/typecheck/test/build 与 Rust fmt/clippy/test；Rust job 安装 Tauri Linux 系统依赖并先构建前端。
+- 新增 `.github/workflows/ci.yml`：Web lint/typecheck/test/build 在 Ubuntu 与 Windows 上矩阵执行；Rust job 安装 Tauri Linux 系统依赖、先构建前端，并执行 fmt/clippy/test 与 Tauri debug no-bundle 构建。
 - 新增 `docs/PHASE_1_PLAN.md` 与 `docs/PHASE_1_REPORT.md`。
 - 旧 `.github/workflows/build-windows-desktop.yml` 保留。
 
@@ -105,6 +106,7 @@
 - Web：`apps/web` 下的 Vite/TS/Tailwind/shadcn 配置、`index.html`、`src/app`、`src/components/{layout,ui}`、`src/features/{dashboard,settings,not-found}`、`src/lib/{api-contract,http-client,tauri-client,client,client-context,theme}.ts`、对应测试、`src/index.css`、`public/favicon.svg`
 - CI：`.github/workflows/ci.yml`
 - 文档：`docs/PHASE_1_PLAN.md`、`docs/PHASE_1_REPORT.md`
+- 验证截图：`docs/screenshots/phase1-desktop.png`
 
 所有新增文件都在新目录/新配置中；旧业务源码未新增/修改。
 
@@ -161,7 +163,7 @@ Phase 1 落地了以下架构骨架：
 |---|---|
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过 |
-| `cargo test --workspace` | 通过：19 个测试（workspace 全部 target） |
+| `cargo test --workspace` | 通过：20 个测试（workspace 全部 target） |
 
 测试覆盖：
 
@@ -169,7 +171,7 @@ Phase 1 落地了以下架构骨架：
 - `aqb-application`：Application info/health 契约（1）。
 - `aqb-security`：loopback IPv4/IPv6、LAN 拒绝、非法 host 拒绝（4）。
 - `aqb-infrastructure`：默认回环/端口/数据目录、`AQB_NEXT_*` 隔离、非回环拒绝、非法端口（4）。
-- `aqb-api`：health/info envelope、404 错误 envelope、传入 request ID 复用、UUID 生成（4）。
+- `aqb-api`：health/info envelope、404/405 错误 envelope、传入 request ID 复用、UUID 生成（5）。
 - `aqb-desktop`：Commands 适配层返回共享 Application DTO（1）。
 - `aqb-server`：CLI 默认不覆盖安全配置、端口 0 拒绝（2）。
 
@@ -183,7 +185,7 @@ Phase 1 落地了以下架构骨架：
 - `./target/debug/aqb-server --host 0.0.0.0 --port 18788` 返回非零退出码并拒绝绑定：
   `non-loopback binding is disabled until LAN access control exists: 0.0.0.0`。
 - `pnpm --dir apps/desktop tauri build --debug --no-bundle` 通过。
-- 在 Xvfb 下以 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` 启动 `./target/debug/aqb-desktop`；进程持续运行至 20 秒超时（exit 124），期间未退出/崩溃。该运行环境变量仅用于 root/headless 验证，不是产品默认配置。
+- 在 Xvfb + openbox + D-Bus 下以 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` 启动 `./target/debug/aqb-desktop`；窗口标题为 `AQB Next`，嵌入前端渲染出 Inset 侧栏、主题切换、运行状态/应用信息/入口模式卡片和“当前完成范围”列表。验证时未启动 Vite/API 服务，证明桌面使用内嵌 `frontendDist` 与 Tauri Commands，而非 localhost HTTP；进程持续运行至 20 秒超时（exit 124），期间未退出/崩溃。截屏保存为 [phase1-desktop.png](screenshots/phase1-desktop.png)。
 - `.github/workflows/ci.yml` 由 Prettier 3 检查格式通过（YAML 语法可被 Prettier 解析）。
 
 ### 6.4 未执行/环境限制
@@ -193,7 +195,7 @@ Phase 1 落地了以下架构骨架：
 - 未进行真实外部 AI、OCR、PDF/Office 解析（Phase 4）。
 - 未进行数据库 Migration/Repository/CDRUD（Phase 2）。
 - 未进行三平台安装包（Phase 7）。
-- Tauri 启动验证为 headless 进程保持运行；未做可视化截图/人工交互检查。
+- Tauri 启动验证为 headless Xvfb + openbox + D-Bus 截图验证；未做人工多轮交互、键盘操作或 Windows/macOS 实机验证。
 - 未在浏览器中运行 UI 截图/视觉回归；前端测试为 jsdom/Testing Library + Vite 构建。
 
 ---
@@ -204,7 +206,7 @@ Phase 1 落地了以下架构骨架：
 |---|---|
 | Rust fmt | 通过 |
 | Rust clippy（workspace，-D warnings） | 通过 |
-| Rust tests | 通过：19/19 |
+| Rust tests | 通过：20/20 |
 | Web lint | 通过 |
 | Web typecheck | 通过 |
 | Web tests | 通过：12/12（5 文件） |
@@ -212,7 +214,7 @@ Phase 1 落地了以下架构骨架：
 | Axum 实际启动/健康 | 通过 |
 | Vite 实际启动/代理 | 通过 |
 | Tauri debug 构建 | 通过 |
-| Tauri headless 启动 | 进程保持存活至超时；未崩溃 |
+| Tauri headless 启动 | 实际窗口渲染成功并截图；进程存活至超时；未崩溃 |
 | 旧项目文件删除/改动 | 无（除 `.gitignore` 构建产物忽略项） |
 | 旧数据库/旧配置读取 | 无；新实例使用 `AQB_NEXT_*` 与 `aqb-next` 数据目录 |
 
@@ -232,7 +234,7 @@ Phase 1 落地了以下架构骨架：
 
 ## 9. 已知问题
 
-1. **Tauri 启动验证是 headless 进程验证，不是人工 GUI 交互验收**。实际窗口显示、WebView 渲染、点击导航/主题切换未人工截图确认；但 Tauri 编译、自定义协议产物加载所需的构建和进程启动均通过。
+1. **Tauri 启动验证是 headless 截图验证，不是人工多轮 GUI 交互验收**。已确认实际窗口创建、WebView 渲染 Inset Dashboard、嵌入前端资源加载和进程稳定；尚未做人工点击导航/主题切换、键盘操作或多分辨率交互，也未在 Windows/macOS 实机验证。
 2. **Tauri debug 启动使用了 root/headless 环境变量** `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`；这是测试环境需要，不应加入产品默认配置。正式发布仍需三平台实机验证。
 3. **旧系统测试基线仍未知**：305 个 pytest 用例未在当前环境运行；Phase 1 的旧代码零改动不能替代对旧行为的动态验证。
 4. **Phase 1 的 `aqb-domain` 等 crate 是骨架**：没有业务实现，不能把现有 Phase 1 当作完成题库/资料/AI/学习功能。
@@ -242,6 +244,11 @@ Phase 1 落地了以下架构骨架：
 8. **未运行完整浏览器端到端测试**：当前前端测试覆盖客户端/主题/Dashboard；移动 Drawer、响应式布局、真实 HTTP 页面交互尚需后续浏览器测试补充。Vite 首页与代理已实际验证。
 9. **依赖策略**：Phase 1 只安装当前真正使用的前端依赖；Recharts、TanStack Table、React Hook Form/Zod、Sonner 等目标技术将在对应业务阶段引入，避免空依赖。
 10. **`AGENT_EXECUTION.md` 未入库**：它保持 Phase 0 时的未跟踪状态，本阶段没有修改或删除。
+11. **NotFound 页的 Base UI 语义属性**：`<Button render={<Link />}>` 未显式传 `nativeButton={false}`，当前只在 404 页面可能产生开发期提示；不影响 Dashboard/Settings 验收，后续 UI 细化时处理。
+12. **健康状态的 degraded 展示**：`HealthStatus::Degraded` 已存在，但当前 Application 始终返回 `ok`；Dashboard 只区分“正常/请求失败”，待真实降级检查接入时同时补足 UI 与测试。
+13. **ErrorCode 的 serde 形态**：当前 API 使用 `as_i32()`，`ErrorCode` 的 derive 序列化尚未形成契约；未来若直接作为 DTO 字段，需要显式数值序列化或移除 derive。
+14. **客户端/命令契约测试覆盖**：Phase 1 覆盖了 HTTP/Tauri 客户端映射与共享 DTO；尚未覆盖 HTTP 200 但业务 code 非 0、网络失败分支、`createAqbClient` 运行时选择，以及真实 Tauri Command 注册的集成测试。
+15. **§17 文档集未一次性建齐**：Phase 1 按批准计划只新增运行说明、计划与阶段报告；ARCHITECTURE/API_SPECIFICATION 等文档随对应实现阶段创建，避免留下与实际代码不一致的空壳文档。
 
 ---
 
@@ -266,10 +273,10 @@ Phase 2 开始前应再次确认上述产品决策和“Phase 1 暂不开放 LAN
 | 验收项 | 结果 |
 |---|---|
 | React 可独立运行 | 通过：Vite 实际启动，首页 HTTP 200，`pnpm test/build` 通过 |
-| Tauri 可启动 | 通过（headless）：Tauri debug 构建并在 Xvfb 下保持运行至 20s 超时；未做人工 GUI/视觉验收 |
+| Tauri 可启动 | 通过（headless）：Tauri debug 构建并在 Xvfb + openbox + D-Bus 下实际渲染窗口，截图验证；未做人工多轮交互/Windows/macOS 实机验收 |
 | Axum 可启动 | 通过：实际启动并返回 health/info |
 | 两种入口都可创建 Application | 通过：server 与 Tauri Commands 共用 `aqb_application::Application` |
-| 项目能通过基础构建和测试 | 通过：Rust 19 tests + clippy/fmt，Web 12 tests + lint/typecheck/build |
+| 项目能通过基础构建和测试 | 通过：Rust 20 tests + clippy/fmt，Web 12 tests + lint/typecheck/build |
 | 保留旧项目代码 | 通过：未删除/移动旧文件；仅修改根 `.gitignore` 以忽略新构建产物 |
 | Domain 不依赖 Axum/Tauri/SQLx | 通过：`aqb-domain` 无依赖；Application 不依赖框架 |
 | 默认回环、无 LAN 暴露 | 通过：默认 `127.0.0.1`，非回环启动被拒绝 |

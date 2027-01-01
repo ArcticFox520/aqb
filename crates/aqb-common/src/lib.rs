@@ -12,6 +12,7 @@ pub enum ErrorCode {
     BadRequest = 40001,
     Forbidden = 40301,
     NotFound = 40401,
+    MethodNotAllowed = 40501,
     Conflict = 40901,
     Validation = 42200,
     Internal = 50001,

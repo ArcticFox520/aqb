@@ -14,8 +14,12 @@ env:
 
 jobs:
   web:
-    name: Web checks
-    runs-on: ubuntu-latest
+    name: Web checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -73,3 +77,5 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
+      - name: Build Tauri desktop (no bundle)
+        run: pnpm --dir apps/desktop tauri build --debug --no-bundle

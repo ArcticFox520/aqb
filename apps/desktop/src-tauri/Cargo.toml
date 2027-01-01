@@ -16,3 +16,8 @@ tauri.workspace = true
 
 [build-dependencies]
 tauri-build.workspace = true
+
+[features]
+# `tauri build` enables this so the packaged desktop loads embedded frontendDist
+# instead of the development server URL.
+custom-protocol = ["tauri/custom-protocol"]
