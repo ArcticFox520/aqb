@@ -6,7 +6,7 @@
 - 阶段起点：`f70305e`（`phase-1-scaffold`）
 - 依据：`AGENT_EXECUTION.md` 第 13/14 节 Phase 2 与第 18 节；[PHASE_2_PLAN.md](PHASE_2_PLAN.md)；[MIGRATION_PLAN.md](MIGRATION_PLAN.md)
 - 当前状态：**Phase 2 实现与本地验证完成，等待用户确认；未合并到 `main`；Phase 3 尚未开始**
-- 任务提交：Task 1 `639261c`、Task 2 `81ce7c1`、Task 3 `53bee18`、Task 4 `2e98837`、Task 5 备份 `d5cd573`、Task 5 文档 `9e19974`、独立审查修复 `5dfc7dd`，以及本次文档收尾提交
+- 任务提交：Task 1 `639261c`、Task 2 `81ce7c1`、Task 3 `53bee18`、Task 4 `2e98837`、Task 5 备份 `d5cd573`、Task 5 文档 `9e19974`、独立审查修复 `5dfc7dd`、复核后失败路径/重试修复 `7402066`，以及本次文档收尾提交
 
 ---
 
@@ -31,7 +31,7 @@
 
 ### 2.1 数据库基础与 Migration
 
-- `DataPaths`：数据根下 `config/`、`data/{aqb.db,uploads,documents,pages,exports,backups,indexes}`、`logs/`、`secrets/master.key`；`ensure()` 幂等创建。
+- `DataPaths`：数据根下 `config/`、`data/{aqb.db,uploads,documents,pages,exports,backups,indexes}`、`logs/`、`secrets/master.key`；`ensure()` 幂等创建，并在 Unix 上把 `secrets/` 设为 0700。
 - `Database`：SQLx SQLite 连接，`create_if_missing`、WAL、外键、5 秒 `busy_timeout`、`synchronous=NORMAL`、最多 5 个连接；`migrate()` 使用嵌入迁移，`ping()` 检查可用性。
 - 初始 Migration `20270101000001_initial_schema.sql`：33 张业务表（题库/分类/知识点/标签、题目/版本、资料/页/chunk、AI provider/model/generation/items/usage、练习/作答/附件、评分/改分、错题/收藏、复习计划与事件、考试、任务/日志、设置、备份、每日统计），带 CHECK、外键、唯一约束、索引和软删除列。
 - 采用 Phase 0 建议的 schema 结构：练习作答拆分 `submission_status`/`grading_status`；复习使用 `review_schedules` + 不可变 `review_events`；错题/复习关联 `question_version_id`；`document_analysis` 保留为未启用 job kind；`document_chunks` 决定加入并建立 `(document_id, chunk_index)` 唯一约束及索引，Phase 2 不提供其行为。
@@ -49,7 +49,7 @@
 - Infrastructure 的 SQLx 实现：
   - Settings：get/list/upsert（version 递增）/delete，JSON 值持久化。
   - Jobs：enqueue/get/list_recent/claim_next/complete/fail/cancel；领取使用单条条件 `UPDATE ... WHERE id=(SELECT ...) RETURNING *`，并发测试确认不会双领。
-  - Jobs 生命周期：`cancel` 对 pending 与 running 都立即进入终态 `cancelled`，晚到的 `complete`/`fail` 因状态/worker/attempt 栅栏返回 `false`；新增 `heartbeat`（按 worker+attempt 更新租约）与 `reclaim_expired`（过期 running 任务重试回到 pending 且 attempt+1，达到 `max_attempts` 后标记 `failed`/`lease_expired`）。
+  - Jobs 生命周期：`cancel` 对 pending 与 running 都立即进入终态 `cancelled`，晚到的 `complete`/`fail` 因状态/worker/attempt 栅栏返回 `false`；新增 `heartbeat`（按 worker+attempt 更新租约）与 `reclaim_expired`（过期 running 任务重试回到 pending 且 attempt+1，达到 `max_attempts` 后标记 `failed`/`lease_expired`；重试时清空旧 progress/result/error，旧 `running + cancel_requested=1` 行由末尾栅栏隔离并在回收时转为 cancelled）。
   - Backups：create/get/list/update_status/mark_deleted；支持 `includes_uploads` 和 `includes_documents`；已软删除记录不可再被 `update_status` 修改。
 - 测试覆盖：Settings CRUD/版本递增/重开库；Jobs 优先级/领取/完成/失败/取消/并发/运行中取消栅栏/心跳/租约回收；Backups CRUD/状态/软删除/删除后更新拒绝。
 
@@ -62,12 +62,12 @@
   - 拒绝绝对路径、`..`、`.`, 反斜杠/盘符、空路径；读取/删除前 canonicalize 并验证仍在存储目录内，符号链接逃逸被拒绝。
   - 文件以临时文件写入、`sync_all` 后通过 `persist_noclobber` 原子发布到最终 UUID 名，Unix 权限 0600；不存在时删除返回 `false`。
 - `SecretStore`：
-  - 首次自动生成 32 字节主密钥到 `secrets/master.key`，`secrets/` 目录 Unix 0700、密钥文件 0600；先写临时文件、`sync_all`，再通过 `persist_noclobber` 原子发布，不覆盖已有密钥。
+  - 首次自动生成 32 字节主密钥到 `secrets/master.key`；`DataPaths::ensure`/`SecretStore::open` 在 Unix 上确保 `secrets/` 为 0700、密钥文件 0600；先写临时文件、`sync_all`，再通过 `persist_noclobber` 原子发布，不覆盖已有密钥。
   - 读取/写入并发安全：并发首次打开测试确认 8 个线程最终共用同一完整密钥；截断/损坏的已有密钥文件 fail-closed（返回 `InvalidKey`，不自动覆盖）。
   - ChaCha20-Poly1305，12 字节随机 nonce，令牌格式 `v1:<base64(nonce || ciphertext)>`。
   - 相同明文两次加密产生不同令牌；重启读取同一密钥仍可解密。
   - 篡改密文、错误主密钥、非法 base64、缺少 `v1:` 前缀均失败。
-  - 主密钥损坏/丢失时无法恢复既有密文，也不会静默生成新密钥。
+  - 已有主密钥损坏/截断时 fail-closed（`InvalidKey`，不覆盖）；主密钥文件缺失会被视为首次运行而生成新密钥，此时既有密文不可解密且不会报错。
 
 ### 2.4 启动与双入口数据隔离
 
@@ -86,14 +86,15 @@
 - 新增 `BackupService`（`aqb-infrastructure`）：
   - 使用 SQLite `VACUUM INTO` 生成一致性数据库快照。
   - **先快照再写备份记录**：归档中的数据库不会包含本次备份自己的未完成记录；记录生命周期为 `pending → running → succeeded/failed`。
+  - 记录创建前的失败（目录准备、临时目录、`VACUUM INTO`、schema 版本查询）会 best-effort 写入 `failed` 记录并保留错误信息；因此磁盘满/数据库锁等问题不会表现为“没有尝试过备份”。
   - 归档为 zip：`database.sqlite`、`manifest.json`，可选 `uploads/`、`documents/`。
   - manifest 字段：`format=aqb-backup`、`format_version=1`、`app_version`、`schema_version`（已应用 migration 最大值）、`created_at`、数据库文件名/大小/SHA-256、是否包含 uploads/documents、文件条目（area/relative_path/size_bytes/sha256）。
   - 归档文件名 `aqb-backup-<created_at_ms>-<uuid>.zip`；归档大小与 SHA-256 写入 `backup_records`。
-  - 使用临时文件 + `sync_all` + `persist_noclobber` 发布归档并同步目录，重复创建不会覆盖已有归档；归档发布后记录更新失败会删除归档，避免孤立文件。
-  - 递归保留嵌套目录结构；只收集普通文件，跳过符号链接；拒绝含反斜杠/空/点路径段的归档路径，防止 zip-slip 型条目。
+  - 使用临时文件 + `sync_all` + `persist_noclobber` 发布归档并同步目录，重复创建不会覆盖已有归档；归档发布后记录更新或目录同步失败会删除归档，避免孤立文件。
+  - 递归保留嵌套目录结构；只收集普通文件，跳过符号链接和 `.aqb-file-*` 上传临时文件；拒绝含反斜杠/冒号/控制字符/空/点路径段的归档路径，防止 zip-slip 型条目与 Windows 不兼容条目。
   - 不收集 `secrets/master.key`、`config/`、`logs/`、`indexes/`。
   - 安全路径失败会记录为 `failed` 且不留下最终归档。
-- 测试覆盖：快照可用 `Database` 打开并读到原库数据且不含本次 pending 记录、manifest 字段/数据库哈希正确、uploads/documents 文件及其哈希进入归档、嵌套目录与同名文件保留、可排除用户文件、连续创建不覆盖且归档哈希不同、不安全归档路径被拒绝并记录失败。
+- 测试覆盖：快照可用 `Database` 打开并读到原库数据且不含本次 pending 记录、manifest 字段/数据库哈希正确、uploads/documents 文件及其哈希进入归档、嵌套目录与同名文件保留、上传临时文件被跳过、可排除用户文件、连续创建不覆盖且归档哈希不同、不安全归档路径被拒绝并记录失败、记录创建前失败也会写入 `failed` 记录。
 - 恢复、结构校验辅助函数、备份 API/UI、任务队列集成、配置/日志备份、备份加密与保留策略不在 Phase 2 范围。
 
 ### 2.6 CI 与文档
@@ -183,31 +184,32 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-- 52 个测试通过：
+- 54 个测试通过：
   - `aqb-common` 3：错误码、AppInfo、错误展示。
   - `aqb-application` 3：无存储、健康存储、失败存储降级。
   - `aqb-api` 6：健康/info/404/405/请求 ID/存储失败降级。
   - `aqb-security` 4：回环 IPv4/IPv6、LAN 拒绝、非法 host。
-  - `aqb-infrastructure` 29：数据库基础 6、Repository 6、文件/密钥 7、备份 6、服务器配置 4。
+  - `aqb-infrastructure` 31：数据库基础 6、Repository 7、文件/密钥 7、备份 7、服务器配置 4。
   - `aqb-desktop` 4：命令 payload、降级、桌面启动建库、数据目录隔离。
   - `aqb-server` 3：CLI 默认值、端口 0 拒绝、启动建库。
-- 测试覆盖空库迁移、Migration 1+2→3 升级、表/约束/FK/交叉字段触发器、重开库持久化、并发 claim、worker/attempt 栅栏、运行中取消、心跳/租约回收、文件路径与符号链接逃逸、密钥并发首启/截断 fail-closed/篡改、备份快照/manifest/嵌套路径/文件哈希/不覆盖/不安全路径失败记录、双入口隔离。
+- 测试覆盖空库迁移、Migration 1+2→3 升级、表/约束/FK/交叉字段触发器、重开库持久化、并发 claim、worker/attempt 栅栏、运行中取消、旧 cancel_requested 行栅栏、心跳/租约回收与重试状态清理、文件路径与符号链接逃逸、密钥并发首启/截断 fail-closed/篡改、备份快照/manifest/嵌套路径/文件哈希/不覆盖/不安全路径失败记录/记录前失败记录、双入口隔离。
 
 ### 6.3 运行时验证
 
-服务器（实际启动 `target/debug/aqb-server`，使用隔离 `XDG_DATA_HOME=/tmp/aqb-phase2-r2-xdg`）：
+服务器（实际启动 `target/debug/aqb-server`，使用隔离 `XDG_DATA_HOME=/tmp/aqb-phase2-r3-xdg`）：
 
-- 默认数据根：`/tmp/aqb-phase2-r2-xdg/aqb-next`。
-- 实际创建 `/tmp/aqb-phase2-r2-xdg/aqb-next/data/aqb.db`。
+- 默认数据根：`/tmp/aqb-phase2-r3-xdg/aqb-next`。
+- 实际创建 `/tmp/aqb-phase2-r3-xdg/aqb-next/data/aqb.db`。
 - `GET /api/v1/health` 返回 `code=0`、`data.status=ok`、`data.version=0.1.0`。
 - 数据库 34 张表（33 业务表 + `_sqlx_migrations`）；三条迁移 `20270101000001`、`20270101000002`、`20270101000003` 均 `success=1`；4 个不变量触发器存在。
+- `secrets/` 目录权限为 0700。
 - Vite 代理运行验证通过。
 
 Tauri（无 Vite/API 服务运行，使用同一 `XDG_DATA_HOME`）：
 
 - 构建命令 `pnpm --dir apps/desktop tauri build --debug --no-bundle` 通过。
-- 实际创建 `/tmp/aqb-phase2-r2-xdg/com.aqb.next/data/aqb.db`，与服务器数据库路径不同。
-- 桌面数据库 34 张表，三条迁移均 `success=1`，4 个不变量触发器存在。
+- 实际创建 `/tmp/aqb-phase2-r3-xdg/com.aqb.next/data/aqb.db`，与服务器数据库路径不同。
+- 桌面数据库 34 张表，三条迁移均 `success=1`，4 个不变量触发器存在，`secrets/` 目录权限为 0700。
 - 在 Xvfb + openbox + D-Bus 下窗口标题为 `AQB Next`；WebView 渲染 Phase 2 Dashboard，显示“数据基础已就绪”“运行正常”和 Phase 2 完成范围；截图保存为 [phase2-desktop.png](screenshots/phase2-desktop.png)。
 - 验证使用 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` 等 root/headless 环境变量，不是产品默认配置。
 
@@ -220,6 +222,13 @@ Tauri（无 Vite/API 服务运行，使用同一 `XDG_DATA_HOME`）：
 - 备份恢复、配置/日志备份、备份加密、保留策略未在 Phase 2 实现，因此未做恢复演练。
 - 未做故障注入式的进程崩溃/断电实验；并发、过期租约、截断密钥和不安全路径通过测试覆盖。
 
+### 6.5 独立审查与复核
+
+- 首轮独立审查未发现 Critical，提出 7 个 Important（任务取消/租约回收、主密钥原子生成、备份嵌套路径、备份自记录、Schema 交叉字段约束、计划范围差异、失败路径测试缺口）。
+- 审查后提交 `5dfc7dd` 修复上述代码/测试问题并补齐范围记录；复核确认原 7 项已实质解决，且没有发现新的 Critical。
+- 复核指出一个失败路径回归（记录创建前的快照失败没有 `failed` 记录）和范围审批 gate；前者已在 `7402066` 修复并增加测试，后者仍需用户明确接受第 8 节的延期裁定。
+- 复核结论为“代码在修复后可通过，合并前需记录范围审批”；当前没有待修的 Critical/Important 代码项（除用户范围审批）。
+
 ---
 
 ## 7. 测试结果汇总
@@ -228,7 +237,7 @@ Tauri（无 Vite/API 服务运行，使用同一 `XDG_DATA_HOME`）：
 |---|---|
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过 |
-| `cargo test --workspace` | 通过：52/52 |
+| `cargo test --workspace` | 通过：54/54 |
 | `pnpm install --frozen-lockfile` | 通过 |
 | Web lint | 通过 |
 | Web typecheck | 通过 |
@@ -256,7 +265,7 @@ Tauri（无 Vite/API 服务运行，使用同一 `XDG_DATA_HOME`）：
 | 桌面和服务器数据目录隔离 | 通过：运行时实际文件 + 桌面 mock app 路径断言 |
 | 文件存储与密钥存储 | 通过：7 个测试覆盖路径安全、哈希、0600/0700、并发首启、截断 fail-closed、加解密、篡改 |
 | 关键不变量 DB 边界 | 通过：Migration 3 触发器覆盖 grading/exam 交叉字段；有正反测试 |
-| 备份基础能力 | 通过：6 个测试覆盖快照、manifest、嵌套路径、文件哈希、不覆盖、不安全路径失败 |
+| 备份基础能力 | 通过：7 个测试覆盖快照、manifest、嵌套路径、文件哈希、不覆盖、不安全路径失败、记录前失败记录 |
 | 配置管理 | 基础配置 `AQB_NEXT_*` + Settings Repository；配置文件格式/编辑/审计明确延期（见第 8 节） |
 | 不迁移旧数据、不读取旧主密钥 | 通过：代码只使用新数据根；未实现旧库打开逻辑 |
 | 默认回环、不暴露 LAN | 通过：服务器默认 `127.0.0.1`，非回环拒绝 |
@@ -266,7 +275,7 @@ Tauri（无 Vite/API 服务运行，使用同一 `XDG_DATA_HOME`）：
 
 ## 8. 未完成任务与明确延期
 
-Phase 2 计划内任务已全部完成；以下 `MIGRATION_PLAN.md` Phase 2 路线项未在本阶段实现，目标阶段和原因明确记录如下（**需要用户确认这些延期裁定**）：
+Phase 2 计划内任务已全部完成；以下 `MIGRATION_PLAN.md` Phase 2 路线项未在本阶段实现，目标阶段和原因明确记录如下（**合并到 `main` 前需要用户明确确认这些延期裁定**）：
 
 | 项目 | 当前状态 | 延期目标与理由 |
 |---|---|---|
@@ -276,7 +285,7 @@ Phase 2 计划内任务已全部完成；以下 `MIGRATION_PLAN.md` Phase 2 路�
 | 通用幂等键/outbox | 已有业务自然唯一约束、`review_events.event_key`、jobs 的 attempt/lease | Phase 5 与真实事件消费者一起落地；没有消费者前不引入空 outbox 表 |
 | `document_chunks` | 已决定加入表并建立唯一约束/索引，无 Phase 2 行为 | 保留给 Phase 4 文档解析 |
 | 主密钥方案评估 | 已采用数据根下 `secrets/master.key`（0600 文件、0700 目录），不依赖系统 keychain | 平台 keychain 评估与迁移留 Phase 6/7；理由：本地优先、跨平台、无额外原生依赖 |
-| 备份恢复/管理 | 仅创建归档与记录；无恢复、列表 API、UI、保留/加密 | Phase 6（恢复与管理）；Phase 7（三平台安装/升级恢复验证） |
+| 备份恢复/管理 | 仅创建归档与记录；无恢复、列表 API、UI、保留/加密、启动对账/孤儿清理 | Phase 6（恢复与管理；启动对账/孤儿清理必须作为暴露 BackupService 或 Job worker 前的验收项）；Phase 7（三平台安装/升级恢复验证） |
 
 仍然待产品确认的开放决策（不在 Phase 2 内自行定案）：
 
@@ -298,8 +307,8 @@ Phase 2 计划内任务已全部完成；以下 `MIGRATION_PLAN.md` Phase 2 路�
 
 1. **备份服务尚未接入产品入口**：只有 `aqb-infrastructure` 服务，没有 HTTP/Tauri API、任务队列或页面；归档格式是基础设计，不是完整恢复协议。
 2. **恢复未实现**：没有 backup 结构校验、数据库版本检查、维护模式、`pre_restore` 或失败回滚；这些是后续阶段的验收项。
-3. **备份崩溃窗口未完全消除**：已修复快照包含自身 pending 记录的问题，但进程在 `running` 记录写入后崩溃仍可能留下 `running` 记录、临时快照目录或已发布但未关联记录的归档；尚无启动时对账/清理。`pending`/`running` 记录不会自动恢复为终态。
-4. **备份范围与保护有限**：不包含 `config/`、`logs/`、`indexes/`、`secrets/`；归档未加密、未签名；无保留策略。`secrets/master.key` 不进入备份，因此主密钥损坏/丢失时既有密文不可恢复，且没有密钥轮换/恢复流程。
+3. **备份崩溃窗口未完全消除**：已修复快照包含自身 pending 记录的问题，并让记录创建前的失败也落入 `failed` 记录；但进程在 `running` 记录写入后崩溃仍可能留下 `running` 记录、临时快照目录或已发布但未关联记录的归档；尚无启动时对账/清理。`pending`/`running` 记录不会自动恢复为终态。该对账/孤儿清理已列为 Phase 6 暴露 BackupService 前的验收项。
+4. **备份范围与保护有限**：不包含 `config/`、`logs/`、`indexes/`、`secrets/`；归档未加密、未签名；无保留策略。`secrets/master.key` 不进入备份，因此主密钥丢失/损坏时既有密文不可恢复；已有密钥损坏/截断时 fail-closed，密钥文件缺失则会被当作首次运行而生成新密钥（不会报错），且没有密钥轮换/恢复流程。
 5. **健康检查是轻量 ping**：`StorageHealth` 只执行 `SELECT 1`，不会检查 schema 完整性、迁移状态或触发器；它用于运行期可用性降级，不是完整诊断。
 6. **任务只有 Repository**：没有 worker、重试调度器或 `reclaim_expired` 自动调用方；`job_logs` 也仅存在于 Schema。取消/心跳/租约语义已由测试覆盖，但生产调用链尚未建立。
 7. **Tauri async Command 的返回类型**：`health` 为了满足 Tauri 约束返回 `Result<HealthReport, String>`；成功 payload 未变化，但未来需要错误分支时需保持该契约一致。
