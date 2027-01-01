@@ -204,7 +204,7 @@ Web：`/documents`（筛选、列表、上传对话框、引擎不可用提示�
 - Provider 删除：允许软删除并级联软删除其未删除模型；若仍被用途绑定，返回 409/40905，`force=true` 时清除相关绑定后删除。Model 删除同样在被绑定时返回 409/40905，`force=true` 时清除绑定后软删除。
 - Model 字段：Provider、模型名（同 Provider 未删除唯一）、显示名、上下文窗口、最大输出、默认温度（0–2）、能力 JSON、启用、最后探测、软删除。能力结构 `{structured_output|json_mode|vision: {supported: bool|null, source: "probe"|"manual"|"default", checked_at, note}}`；API 支持手工写入（source=manual），探测覆盖为 source=probe。
 - 用途：Phase 4 只暴露实际存在的 `knowledge_extraction` 与 `question_generation`；评分/图片识别/图片判分随 Phase 5 功能加入，`document_analysis` 明确移除（第 14 节）。绑定存 `app_settings` key `ai.purpose_bindings`（purpose→model_id|null），只允许 enabled 的 Model/Provider；显式 `model_id` 可覆盖绑定。缺失/禁用/删除绑定返回 409/40905 和可操作消息。
-- Provider 探测：`POST /api/v1/ai/providers/{id}/test` 支持 `connectivity`（`/models` 或 chat）、`structured_output`（json_schema/json_object 降级）、`vision`（固定 42 测试图）检查；同步返回每项 `{ok, supported, error}`，更新 Provider/Model 的最后测试/探测状态和能力，记录 usage；Provider/Model 不存在或已删除返回 404，主密钥/密钥解密失败返回 503/50301，上游失败以每项结果返回 200。
+- Provider 探测：`POST /api/v1/ai/providers/{id}/test` 请求 `{model_id?, checks?}`；`checks` 省略/空数组默认 `["connectivity"]`，可选 `connectivity`/`structured_output`/`vision`。无 `model_id` 时只允许 connectivity（通过 `GET /models` 探测）；`structured_output`/`vision` 或任何模型级检查缺少 `model_id` 返回 422/42200；`model_id` 必须属于该 Provider（否则 422/42200）。有 `model_id` 时 connectivity 用 chat 探测；同步返回每项 `{ok, supported, error}`，只更新该显式模型的能力（`source=probe`）和 `last_probe_*`（connectivity 失败→failed；存在 unknown 能力→partial；否则 ok），Provider 的 `last_test_*` 仅在检查了 connectivity 时按 connectivity 结果更新。每次尝试写 usage（provider/model 快照，关联实体为 provider），Provider/Model 不存在或已删除返回 404，主密钥/密钥解密失败返回 503/50301，上游失败以每项结果返回 200，不伪装成功。
 - 用量：每次 HTTP 尝试（含探测/重试）写 `ai_usage_logs`（提供者、模型、request_type、状态、延迟、HTTP 状态、tokens、错误、上游 request id、关联 generation）；不记录 API Key/完整 prompt。usage 列表 API 支持过滤/分页。
 
 ### 9.2 OpenAI-compatible 客户端
@@ -225,11 +225,12 @@ Web：`/documents`（筛选、列表、上传对话框、引擎不可用提示�
 
 ### 9.4 题目生成
 
-- 创建：`POST /api/v1/ai/generations`（202）`{bank_id, document_id?, knowledge_point_ids?, category_id?, count (1..50), question_types?, difficulty?, model_id?, instructions?, auto_extract_knowledge=true, idempotency_key?}`。
-- 前置校验：题库存在；至少提供 document_id 或 knowledge_point_ids；资料至少有成功解析页；知识点同题库 active；题目类型集合合法且非空；难度合法；分类同题库；用途 `question_generation` 绑定或显式模型可用（409/40905）。`auto_extract_knowledge=true` 且未显式给知识点且有资料时，worker 先按资料 chunks 自动提取知识点（使用同一生成模型，幂等 upsert），再以这些知识点为生成来源；失败/零提取时记录 warning，可回退到资料页文本。生成来源为知识点时，allowed pages 取知识点来源页并集；否则取资料成功页。
-- 来源文本/上下文：按 `AQB_NEXT_CHUNK_MAX_CHARS`（默认 12000）限制，超限截断并标记 `truncated`；prompt 要求只返回 `{"questions":[...]}`，字段为 `type, stem, options, answer_json, reference_answer, explanation, difficulty, default_score, scoring_rubric, knowledge_point_ids, page_numbers/source_page_numbers, source_excerpt`。使用题目生成 prompt 与请求中的数量/题型/难度/补充要求/allowed pages/allowed KP IDs。
-- 输出校验（逐候选）：题型必须在请求集合；题干非空且批内去空白/casefold 去重；`knowledge_point_ids` 必须是请求集合子集，无请求知识点时必须为空；页码必须是整数数组且属于 allowed pages；完整题目按现有 Domain/ContentService 规则校验（选项/答案/分值/评分标准）；超过请求数量的候选忽略，不创建占位题。校验失败的候选记录在 result `skipped[{index, reason}]`，不生成 Question/GenerationItem。
-- 落库：每个有效候选创建 Question（`created_via=ai`、`ai_generated=true`、`ai_generation_job_id=generation_id`、`review_status=pending_review`、来源资料/页码/摘录、`change_type=ai_generate`）和对应 `ai_generation_items`（item_index、question 快照、pending_review）；同一生成的所有题目+items+generation 最终状态在一个事务中提交，并在事务前做 job 所有权/取消栅栏检查，避免重试/旧 worker 重复写入。若重试发现 generation 已终态，直接返回既有结果不重复调用 AI。
+- 创建：`POST /api/v1/ai/generations`（202）`{bank_id, document_id?, knowledge_point_ids?, category_id?, count?, question_types?, difficulty?, model_id?, instructions?, auto_extract_knowledge=true, idempotency_key?}`。
+- 前置校验与缺省值：题库存在；至少提供 document_id 或 knowledge_point_ids；资料至少有成功解析页；知识点同题库 active；分类同题库；用途 `question_generation` 绑定或显式模型可用（409/40905）。`count` 省略默认 10、范围 1..50；`question_types` 省略默认 `[single_choice, multiple_choice, true_false, short_answer]`，显式空数组拒绝，非空时必须全为合法题型；`difficulty` 省略默认 `medium`；这些默认值在 Phase 4 使用常量（与 legacy `generation.defaults` 一致），从 Settings 读取/修改留 Phase 6。
+- 有效知识点集合与来源：显式 `knowledge_point_ids` 非空时有效集合=显式集合，不做自动提取；否则若 `auto_extract_knowledge=true` 且提供 document_id，worker 用同一生成模型按资料 chunks 自动提取知识点并幂等 upsert，有效集合=自动提取的知识点 ID（这些 ID 允许被候选题目引用，与 legacy 一致）；自动提取失败或零结果时有效集合为空并回退资料页文本。有效集合非空时，来源文本只由知识点名称/描述/来源页码/来源摘录组成（不读取资料 chunks），allowed pages=知识点来源页并集，allowed KP IDs=有效集合；生成题目的 `source_document_id` 仅当有效集合的全部知识点共享恰好一个未删除来源资料时取该资料，否则为 null（显式 document_id 不覆盖该归属）。有效集合为空时，来源文本由资料成功页/分块带页标记组成，allowed pages=资料成功页集合，allowed KP IDs=空，`source_document_id`=请求 document_id。
+- 来源文本/上下文：按 `AQB_NEXT_CHUNK_MAX_CHARS`（默认 12000）限制，超限截断并标记 `truncated`；prompt 要求只返回 `{"questions":[...]}`，字段为 `type, stem, options, answer_json, reference_answer, explanation, difficulty, default_score, scoring_rubric, knowledge_point_ids, page_numbers/source_page_numbers, source_excerpt`。使用题目生成 prompt 与请求中的数量/题型/难度/补充要求/allowed pages/allowed KP IDs（无有效知识点时明确要求 `knowledge_point_ids` 为空数组）。
+- 输出校验（逐候选）：题型必须在请求集合；题干非空且批内去空白/casefold 去重；`knowledge_point_ids` 必须是有效集合子集，有效集合为空时必须为空数组；页码必须是整数数组且属于 allowed pages；完整题目按现有 Domain/ContentService 规则校验（选项/答案/分值/评分标准）；超过请求数量的候选忽略，不创建占位题。校验失败的候选记录在 result `skipped[{index, reason}]`，不生成 Question/GenerationItem。
+- 落库：每个有效候选创建 Question（`created_via=ai`、`ai_generated=true`、`ai_generation_job_id=generation_id`、`review_status=pending_review`、按上文规则计算的来源资料/候选页码/摘录、`change_type=ai_generate`）和对应 `ai_generation_items`（item_index、question 快照、pending_review）；同一生成的所有题目+items+generation 最终状态在一个事务中提交，并在事务前做 job 所有权/取消栅栏检查，避免重试/旧 worker 重复写入。若重试发现 generation 已终态，直接返回既有结果不重复调用 AI。
 - 状态：有效题数 >= 请求数 → succeeded；0 < 有效题数 < 请求数 → partial；0 有效题/无有效 JSON/上游最终失败 → failed。`generation.result_json` 保存 `{requested, generated, skipped, auto_extracted, truncated_source, counts}`；`result_count` 为有效题数。任何情况下都不自动审核通过。
 - 幂等：请求可带 `idempotency_key`（非空、≤200）；同 key 且规范化参数相同返回既有 generation/job，不重复创建/调用；同 key 不同参数返回 409；无 key 每次新建。数据库唯一索引保证并发安全。
 
@@ -292,3 +293,12 @@ Web：`/documents`（筛选、列表、上传对话框、引擎不可用提示�
 ## 15. 建议的实施计划边界
 
 计划将按依赖顺序拆为：领域与 Migration 5、任务队列/worker 扩展、`aqb-document` 解析器与 fake 测试、文档仓储/服务/job handler、文档 API/Tauri/Web、AI 仓储/密钥/Provider/Model/绑定、`aqb-ai` 客户端/探测/prompt、提取与生成服务/审核/幂等、AI API/Tauri、Providers/Generation/Review/Jobs Web、来源选择器/设置诊断、共享 bootstrap 与 worker 启动、文档/运行取证/全量门禁与独立审查。每个任务先写失败测试并跑红，再实现、跑绿、提交；最后在本分支独立整分支审查并修复 Critical/Important。
+
+## 16. Builder-check 决议
+
+独立 builder-check 提出的 4 个契约问题已按上述内容固定：
+
+1. 自动提取的知识点 ID 是“有效知识点集合”的一部分，可作为生成候选的 `knowledge_point_ids`；只有显式/自动提取都为空时，候选的知识点数组才必须为空。
+2. `count`/`question_types`/`difficulty` 省略时使用与 legacy `generation.defaults` 一致的常量默认值（10；单选/多选/判断/简答；medium）；显式非法值或空题型数组仍拒绝。
+3. 仅知识点生成时来源文本取知识点名称/描述/来源页码/摘录，不读资料 chunks；题目 `source_document_id` 仅在有效知识点共享单一未删除来源资料时归属，否则为 null；资料页生成时才归属请求 document_id。
+4. Provider 探测的 `model_id` 可选；无 model_id 只允许 connectivity（`GET /models`），模型级检查必须显式指定 model_id；能力/`last_probe` 只写该显式模型，Provider `last_test` 仅在检查 connectivity 时更新。
