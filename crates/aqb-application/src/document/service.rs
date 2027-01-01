@@ -1,17 +1,22 @@
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use aqb_common::now_ms;
 use aqb_domain::content::normalize_optional_text;
 use aqb_domain::document::{validate_original_filename, validate_upload_format};
-use aqb_domain::{Document, DocumentPage, DocumentPageStatus, JobKind, NewJob};
+use aqb_domain::{
+    Document, DocumentPage, DocumentPageStatus, DocumentStatus, ExtractionMethod, Job, JobKind,
+    JobLogLevel, NewJob,
+};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::content::Page;
-use crate::repositories::JobRepository;
+use crate::jobs::{JobContext, JobFailure, JobOutcome};
+use crate::repositories::{JobRepository, RepositoryError};
 
 use super::dto::{
     CreateDocument, DocumentCapabilitiesView, DocumentChunkWrite, DocumentFilter, DocumentJobView,
@@ -19,7 +24,10 @@ use super::dto::{
     NewDocument,
 };
 use super::error::DocumentError;
-use super::parser::{DocumentFileStore, DocumentLimits, DocumentParser, ParseConfig};
+use super::parser::{
+    DocumentFileStore, DocumentLimits, DocumentParser, OcrRequest, ParseConfig, ParseRequest,
+    ParsedPage,
+};
 use super::repository::DocumentRepository;
 
 const DEFAULT_MAX_ATTEMPTS: i32 = 3;
@@ -341,6 +349,783 @@ impl DocumentService {
         }
         Ok(())
     }
+}
+
+impl DocumentService {
+    pub async fn run_parse(&self, job: &Job, ctx: &JobContext) -> Result<JobOutcome, JobFailure> {
+        if job.kind != JobKind::DocumentParse {
+            return Err(JobFailure::permanent("invalid_job", "任务类型不匹配"));
+        }
+        let document_id = job_document_id(job)?;
+        let workspace = create_workspace()?;
+        let result = self
+            .run_parse_inner(job, ctx, &document_id, &workspace)
+            .await;
+        let _ = tokio::fs::remove_dir_all(&workspace).await;
+        result
+    }
+
+    async fn run_parse_inner(
+        &self,
+        job: &Job,
+        ctx: &JobContext,
+        document_id: &str,
+        workspace: &Path,
+    ) -> Result<JobOutcome, JobFailure> {
+        let Some(document) = self
+            .repository
+            .get_document(document_id, true)
+            .await
+            .map_err(storage_failure)?
+        else {
+            return Err(JobFailure::permanent("document_not_found", "资料不存在"));
+        };
+        if document.deleted_at.is_some()
+            || document.latest_job_id.as_deref() != Some(job.id.as_str())
+        {
+            return Ok(JobOutcome::cancelled());
+        }
+        let fence = ctx.fence();
+        if ctx.is_cancelled() {
+            let _ = self
+                .repository
+                .mark_document_cancelled(&fence, document_id, now_ms())
+                .await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let config = match parse_job_config(&document) {
+            Ok(config) => config,
+            Err(message) => {
+                let _ = self
+                    .repository
+                    .mark_document_failed(&fence, document_id, &message, now_ms())
+                    .await;
+                return Err(JobFailure::permanent("invalid_config", message));
+            }
+        };
+        let marked = self
+            .repository
+            .mark_document_parsing(&fence, document_id, now_ms())
+            .await
+            .map_err(storage_failure)?;
+        if !marked {
+            let _ = self
+                .repository
+                .mark_document_cancelled(&fence, document_id, now_ms())
+                .await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let _ = ctx
+            .log(
+                JobLogLevel::Info,
+                "开始解析资料",
+                Some(json!({"document_id": document_id})),
+            )
+            .await;
+        let _ = ctx.progress(10).await;
+
+        let source_path = match self
+            .files
+            .resolve_document_path(&document.relative_path)
+            .await
+        {
+            Ok(path) => path,
+            Err(_) => {
+                let message = "资料文件不存在或无法访问";
+                let _ = self
+                    .repository
+                    .mark_document_failed(&fence, document_id, message, now_ms())
+                    .await;
+                let _ = ctx.log(JobLogLevel::Error, message, None).await;
+                return Err(JobFailure::permanent("source_missing", message));
+            }
+        };
+        let old_pages = self
+            .repository
+            .list_all_pages(document_id)
+            .await
+            .map_err(storage_failure)?;
+        let request = ParseRequest {
+            document_id: document_id.to_owned(),
+            original_filename: document.original_filename.clone(),
+            source_path,
+            workspace_dir: workspace.to_path_buf(),
+            config: config.clone(),
+            cancel: ctx.cancellation_flag(),
+        };
+        let parsed = match self.parser.parse(request).await {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                if ctx.is_cancelled() || error.message.contains("取消") {
+                    let _ = self
+                        .repository
+                        .mark_document_cancelled(&fence, document_id, now_ms())
+                        .await;
+                    let _ = ctx.log(JobLogLevel::Warning, "解析已取消", None).await;
+                    return Ok(JobOutcome::cancelled());
+                }
+                let preserve = old_pages
+                    .iter()
+                    .any(|page| page.status == DocumentPageStatus::Succeeded);
+                let message = with_preservation(&error.message, preserve);
+                let _ = self
+                    .repository
+                    .mark_document_failed(&fence, document_id, &message, now_ms())
+                    .await;
+                let _ = ctx
+                    .log(
+                        JobLogLevel::Error,
+                        &format!("解析失败: {}", error.message),
+                        Some(json!({"retryable": error.retryable})),
+                    )
+                    .await;
+                return Err(if error.retryable {
+                    JobFailure::retryable("parse_failed", error.message)
+                } else {
+                    JobFailure::permanent("parse_failed", error.message)
+                });
+            }
+        };
+        if ctx.is_cancelled() {
+            let _ = self
+                .repository
+                .mark_document_cancelled(&fence, document_id, now_ms())
+                .await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let _ = ctx.progress(60).await;
+
+        let now = now_ms();
+        let mut parsed_pages = parsed.pages;
+        parsed_pages.sort_by_key(|page| page.page_no);
+        let parsed_total = parsed_pages.len() as i64;
+        let new_succeeded = parsed_pages
+            .iter()
+            .filter(|page| page.status == DocumentPageStatus::Succeeded)
+            .count() as i64;
+        let new_failed = parsed_total - new_succeeded;
+        let new_ocr_pages = parsed_pages
+            .iter()
+            .filter(|page| {
+                page.status == DocumentPageStatus::Succeeded
+                    && page.extraction_method == Some(ExtractionMethod::Ocr)
+            })
+            .count() as i64;
+        let old_map: BTreeMap<i64, DocumentPage> = old_pages
+            .iter()
+            .cloned()
+            .map(|page| (page.page_no, page))
+            .collect();
+        let preserve_old = old_pages
+            .iter()
+            .any(|page| page.status == DocumentPageStatus::Succeeded);
+        let mut final_pages = Vec::with_capacity(parsed_pages.len());
+        let mut warnings: Vec<String> = Vec::new();
+        let mut new_images: Vec<String> = Vec::new();
+
+        if parsed_pages.is_empty() {
+            final_pages = old_pages.clone();
+        } else {
+            for page in &parsed_pages {
+                if ctx.is_cancelled() {
+                    self.delete_page_images(&new_images).await;
+                    let _ = self
+                        .repository
+                        .mark_document_cancelled(&fence, document_id, now_ms())
+                        .await;
+                    return Ok(JobOutcome::cancelled());
+                }
+                let page_no = page.page_no;
+                if let Some(warning) = page.warning.as_deref() {
+                    warnings.push(format!("第 {page_no} 页: {warning}"));
+                }
+                let old = old_map.get(&page_no);
+                let preserve = page.status != DocumentPageStatus::Succeeded
+                    && old.is_some_and(|old| old.status == DocumentPageStatus::Succeeded);
+                if preserve {
+                    let old = old.expect("checked above").clone();
+                    warnings.push(match page.error_message.as_deref() {
+                        Some(error) => {
+                            format!("第 {page_no} 页解析失败（{error}），已保留上次成功内容")
+                        }
+                        None => format!("第 {page_no} 页解析失败，已保留上次成功内容"),
+                    });
+                    final_pages.push(old);
+                    continue;
+                }
+                let mut image_relative_path = None;
+                if let Some(image_file) = page.image_file.as_deref() {
+                    if let Some(name) = safe_page_file_name(image_file) {
+                        match tokio::fs::read(workspace.join(name)).await {
+                            Ok(bytes) => {
+                                let extension = Path::new(name)
+                                    .extension()
+                                    .and_then(|value| value.to_str())
+                                    .unwrap_or("png");
+                                match self.files.save_page_image(&bytes, extension).await {
+                                    Ok(stored) => {
+                                        new_images.push(stored.relative_path.clone());
+                                        image_relative_path = Some(stored.relative_path);
+                                    }
+                                    Err(_) => {
+                                        self.delete_page_images(&new_images).await;
+                                        if ctx.is_cancelled() {
+                                            let _ = self
+                                                .repository
+                                                .mark_document_cancelled(
+                                                    &fence,
+                                                    document_id,
+                                                    now_ms(),
+                                                )
+                                                .await;
+                                            return Ok(JobOutcome::cancelled());
+                                        }
+                                        let message =
+                                            with_preservation("保存页面图像失败", preserve_old);
+                                        let _ = self
+                                            .repository
+                                            .mark_document_failed(
+                                                &fence,
+                                                document_id,
+                                                &message,
+                                                now_ms(),
+                                            )
+                                            .await;
+                                        let _ = ctx.log(JobLogLevel::Error, &message, None).await;
+                                        return Err(JobFailure::retryable(
+                                            "image_save_failed",
+                                            "保存页面图像失败",
+                                        ));
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                warnings.push(format!("第 {page_no} 页图像读取失败，已忽略页图"))
+                            }
+                        }
+                    } else {
+                        warnings.push(format!("第 {page_no} 页图像文件名无效，已忽略页图"));
+                    }
+                }
+                final_pages.push(page_from_parsed(
+                    document_id,
+                    page,
+                    image_relative_path,
+                    now,
+                ));
+            }
+        }
+        if ctx.is_cancelled() {
+            self.delete_page_images(&new_images).await;
+            let _ = self
+                .repository
+                .mark_document_cancelled(&fence, document_id, now_ms())
+                .await;
+            return Ok(JobOutcome::cancelled());
+        }
+        final_pages.sort_by_key(|page| page.page_no);
+
+        let kept_images: BTreeSet<String> = final_pages
+            .iter()
+            .filter_map(|page| page.image_relative_path.as_deref())
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut obsolete = BTreeSet::new();
+        for old in &old_pages {
+            if let Some(path) = old
+                .image_relative_path
+                .as_deref()
+                .filter(|path| !path.is_empty())
+            {
+                if !kept_images.contains(path) {
+                    obsolete.insert(path.to_owned());
+                }
+            }
+        }
+        let obsolete: Vec<String> = obsolete.into_iter().collect();
+
+        let chunks = build_page_chunks(&final_pages, config.chunk_max_chars.max(1));
+        let page_count = final_pages.len() as i64;
+        let parsed_page_count = final_pages
+            .iter()
+            .filter(|page| page.status == DocumentPageStatus::Succeeded)
+            .count() as i64;
+        let ocr_page_count = final_pages
+            .iter()
+            .filter(|page| {
+                page.status == DocumentPageStatus::Succeeded
+                    && page.extraction_method == Some(ExtractionMethod::Ocr)
+            })
+            .count() as i64;
+        let final_all_succeeded = final_pages
+            .iter()
+            .all(|page| page.status == DocumentPageStatus::Succeeded);
+        let status = if parsed_total == 0 {
+            DocumentStatus::Failed
+        } else if new_failed > 0 {
+            if new_succeeded > 0 {
+                DocumentStatus::PartiallyParsed
+            } else {
+                DocumentStatus::Failed
+            }
+        } else if final_all_succeeded {
+            DocumentStatus::Parsed
+        } else {
+            DocumentStatus::PartiallyParsed
+        };
+        let error_message = match status {
+            DocumentStatus::Parsed => None,
+            DocumentStatus::PartiallyParsed => Some("部分页面解析失败".to_owned()),
+            DocumentStatus::Failed => Some(
+                if final_pages
+                    .iter()
+                    .any(|page| page.status == DocumentPageStatus::Succeeded)
+                {
+                    "解析失败，已保留上次成功页面".to_owned()
+                } else {
+                    "解析失败".to_owned()
+                },
+            ),
+            _ => None,
+        };
+        let result = document_job_result(
+            document_id,
+            parsed_total,
+            new_succeeded,
+            new_failed,
+            new_ocr_pages,
+            &warnings,
+        );
+
+        match self
+            .repository
+            .commit_document_pages(
+                &fence,
+                document_id,
+                &final_pages,
+                &chunks,
+                status,
+                error_message.as_deref(),
+                page_count,
+                parsed_page_count,
+                ocr_page_count,
+                now_ms(),
+            )
+            .await
+        {
+            Ok(Some(_)) => {
+                self.delete_page_images(&obsolete).await;
+                self.log_warnings(ctx, &warnings).await;
+                let _ = ctx
+                    .log(JobLogLevel::Info, "解析完成", Some(result.clone()))
+                    .await;
+                if status == DocumentStatus::Failed {
+                    let _ = ctx
+                        .log(JobLogLevel::Error, "未解析出任何成功页面", None)
+                        .await;
+                    Err(JobFailure::permanent(
+                        "parse_failed",
+                        "未解析出任何成功页面",
+                    ))
+                } else if status == DocumentStatus::PartiallyParsed {
+                    Ok(JobOutcome::partial(Some(result)))
+                } else {
+                    Ok(JobOutcome::succeeded(Some(result)))
+                }
+            }
+            Ok(None) => {
+                self.delete_page_images(&new_images).await;
+                let _ = self
+                    .repository
+                    .mark_document_cancelled(&fence, document_id, now_ms())
+                    .await;
+                Ok(JobOutcome::cancelled())
+            }
+            Err(_) => {
+                self.delete_page_images(&new_images).await;
+                let _ = self
+                    .repository
+                    .mark_document_failed(&fence, document_id, "保存解析结果失败", now_ms())
+                    .await;
+                Err(JobFailure::retryable("commit_failed", "保存解析结果失败"))
+            }
+        }
+    }
+
+    pub async fn run_ocr(&self, job: &Job, ctx: &JobContext) -> Result<JobOutcome, JobFailure> {
+        if job.kind != JobKind::Ocr {
+            return Err(JobFailure::permanent("invalid_job", "任务类型不匹配"));
+        }
+        let document_id = job_document_id(job)?;
+        let Some(document) = self
+            .repository
+            .get_document(&document_id, true)
+            .await
+            .map_err(storage_failure)?
+        else {
+            return Err(JobFailure::permanent("document_not_found", "资料不存在"));
+        };
+        if document.deleted_at.is_some()
+            || document.latest_job_id.as_deref() != Some(job.id.as_str())
+        {
+            return Ok(JobOutcome::cancelled());
+        }
+        let fence = ctx.fence();
+        if ctx.is_cancelled() {
+            let _ = self
+                .repository
+                .mark_document_cancelled(&fence, &document_id, now_ms())
+                .await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let config = match parse_job_config(&document) {
+            Ok(config) => config,
+            Err(message) => {
+                let _ = self
+                    .repository
+                    .mark_document_failed(&fence, &document_id, &message, now_ms())
+                    .await;
+                return Err(JobFailure::permanent("invalid_config", message));
+            }
+        };
+        let marked = self
+            .repository
+            .mark_document_parsing(&fence, &document_id, now_ms())
+            .await
+            .map_err(storage_failure)?;
+        if !marked {
+            let _ = self
+                .repository
+                .mark_document_cancelled(&fence, &document_id, now_ms())
+                .await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let _ = ctx
+            .log(
+                JobLogLevel::Info,
+                "开始 OCR",
+                Some(json!({"document_id": document_id})),
+            )
+            .await;
+        let _ = ctx.progress(10).await;
+        let mut final_pages = self
+            .repository
+            .list_all_pages(&document_id)
+            .await
+            .map_err(storage_failure)?;
+        let image_indices: Vec<usize> = final_pages
+            .iter()
+            .enumerate()
+            .filter(|(_, page)| {
+                page.image_relative_path
+                    .as_deref()
+                    .is_some_and(|path| !path.is_empty())
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if image_indices.is_empty() {
+            let message = "资料没有可用的页面图像，无法执行 OCR";
+            let _ = self
+                .repository
+                .mark_document_failed(&fence, &document_id, message, now_ms())
+                .await;
+            let _ = ctx.log(JobLogLevel::Error, message, None).await;
+            return Err(JobFailure::permanent("ocr_no_images", message));
+        }
+        let attempted = image_indices.len() as i64;
+        let mut new_succeeded = 0_i64;
+        let mut new_failed = 0_i64;
+        let mut new_ocr_pages = 0_i64;
+        let mut retryable_any = false;
+        let mut warnings = Vec::new();
+        for (position, index) in image_indices.iter().enumerate() {
+            if ctx.is_cancelled() {
+                let _ = self
+                    .repository
+                    .mark_document_cancelled(&fence, &document_id, now_ms())
+                    .await;
+                return Ok(JobOutcome::cancelled());
+            }
+            let page_no = final_pages[*index].page_no;
+            let relative_path = final_pages[*index]
+                .image_relative_path
+                .clone()
+                .unwrap_or_default();
+            let image_path = match self.files.resolve_page_image_path(&relative_path).await {
+                Ok(path) => path,
+                Err(_) => {
+                    new_failed += 1;
+                    warnings.push(format!("第 {page_no} 页 OCR 识别失败：页面图像不存在"));
+                    continue;
+                }
+            };
+            let request = OcrRequest {
+                page_no,
+                image_path,
+                config: config.clone(),
+                cancel: ctx.cancellation_flag(),
+            };
+            match self.parser.ocr(request).await {
+                Ok(result) if !result.text.trim().is_empty() => {
+                    let text = result.text;
+                    let char_count = text.chars().count() as i64;
+                    let page = &mut final_pages[*index];
+                    page.status = DocumentPageStatus::Succeeded;
+                    page.extraction_method = Some(ExtractionMethod::Ocr);
+                    page.ocr_confidence = normalize_confidence(result.ocr_confidence);
+                    page.content_text = Some(text);
+                    page.char_count = char_count;
+                    page.error_message = None;
+                    page.updated_at = now_ms();
+                    new_succeeded += 1;
+                    new_ocr_pages += 1;
+                }
+                Ok(_) => {
+                    new_failed += 1;
+                    warnings.push(format!("第 {page_no} 页 OCR 未识别出文本"));
+                }
+                Err(error) => {
+                    if ctx.is_cancelled() {
+                        let _ = self
+                            .repository
+                            .mark_document_cancelled(&fence, &document_id, now_ms())
+                            .await;
+                        return Ok(JobOutcome::cancelled());
+                    }
+                    retryable_any |= error.retryable;
+                    new_failed += 1;
+                    warnings.push(format!("第 {page_no} 页 OCR 识别失败：{}", error.message));
+                }
+            }
+            let _ = ctx
+                .progress(10 + ((position as i64 + 1) * 80 / attempted) as i32)
+                .await;
+        }
+        if ctx.is_cancelled() {
+            let _ = self
+                .repository
+                .mark_document_cancelled(&fence, &document_id, now_ms())
+                .await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let chunks = build_page_chunks(&final_pages, config.chunk_max_chars.max(1));
+        let page_count = final_pages.len() as i64;
+        let parsed_page_count = final_pages
+            .iter()
+            .filter(|page| page.status == DocumentPageStatus::Succeeded)
+            .count() as i64;
+        let ocr_page_count = final_pages
+            .iter()
+            .filter(|page| {
+                page.status == DocumentPageStatus::Succeeded
+                    && page.extraction_method == Some(ExtractionMethod::Ocr)
+            })
+            .count() as i64;
+        let final_all_succeeded = final_pages
+            .iter()
+            .all(|page| page.status == DocumentPageStatus::Succeeded);
+        let status = if new_failed > 0 {
+            if new_succeeded > 0 {
+                DocumentStatus::PartiallyParsed
+            } else {
+                DocumentStatus::Failed
+            }
+        } else if final_all_succeeded {
+            DocumentStatus::Parsed
+        } else {
+            DocumentStatus::PartiallyParsed
+        };
+        let error_message = match status {
+            DocumentStatus::Parsed => None,
+            DocumentStatus::PartiallyParsed => Some(if new_failed > 0 {
+                "部分页面 OCR 识别失败".to_owned()
+            } else {
+                "部分页面尚未成功解析".to_owned()
+            }),
+            DocumentStatus::Failed => Some(
+                if final_pages
+                    .iter()
+                    .any(|page| page.status == DocumentPageStatus::Succeeded)
+                {
+                    "OCR 识别失败，已保留上次成功页面".to_owned()
+                } else {
+                    "OCR 识别失败".to_owned()
+                },
+            ),
+            _ => None,
+        };
+        let result = document_job_result(
+            &document_id,
+            attempted,
+            new_succeeded,
+            new_failed,
+            new_ocr_pages,
+            &warnings,
+        );
+        match self
+            .repository
+            .commit_document_pages(
+                &fence,
+                &document_id,
+                &final_pages,
+                &chunks,
+                status,
+                error_message.as_deref(),
+                page_count,
+                parsed_page_count,
+                ocr_page_count,
+                now_ms(),
+            )
+            .await
+        {
+            Ok(Some(_)) => {
+                self.log_warnings(ctx, &warnings).await;
+                let _ = ctx
+                    .log(JobLogLevel::Info, "OCR 完成", Some(result.clone()))
+                    .await;
+                if new_failed > 0 && new_succeeded == 0 {
+                    if retryable_any {
+                        Err(JobFailure::retryable("ocr_failed", "OCR 识别失败"))
+                    } else {
+                        Err(JobFailure::permanent("ocr_failed", "OCR 识别失败"))
+                    }
+                } else if status == DocumentStatus::Parsed {
+                    Ok(JobOutcome::succeeded(Some(result)))
+                } else {
+                    Ok(JobOutcome::partial(Some(result)))
+                }
+            }
+            Ok(None) => {
+                let _ = self
+                    .repository
+                    .mark_document_cancelled(&fence, &document_id, now_ms())
+                    .await;
+                Ok(JobOutcome::cancelled())
+            }
+            Err(_) => {
+                let _ = self
+                    .repository
+                    .mark_document_failed(&fence, &document_id, "保存 OCR 结果失败", now_ms())
+                    .await;
+                Err(JobFailure::retryable("commit_failed", "保存 OCR 结果失败"))
+            }
+        }
+    }
+
+    async fn delete_page_images(&self, paths: &[String]) {
+        for path in paths {
+            let _ = self.files.delete_page_image(path).await;
+        }
+    }
+
+    async fn log_warnings(&self, ctx: &JobContext, warnings: &[String]) {
+        for warning in warnings.iter().take(50) {
+            let _ = ctx.log(JobLogLevel::Warning, warning, None).await;
+        }
+        if warnings.len() > 50 {
+            let _ = ctx
+                .log(
+                    JobLogLevel::Warning,
+                    &format!("其余 {} 条警告已省略", warnings.len() - 50),
+                    None,
+                )
+                .await;
+        }
+    }
+}
+
+fn create_workspace() -> Result<PathBuf, JobFailure> {
+    let workspace =
+        std::env::temp_dir().join(format!("aqb-next-parse-{}", Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&workspace)
+        .map_err(|_| JobFailure::retryable("workspace_failed", "无法创建解析临时目录"))?;
+    Ok(workspace)
+}
+
+fn job_document_id(job: &Job) -> Result<String, JobFailure> {
+    job.payload
+        .get("document_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| JobFailure::permanent("invalid_payload", "任务缺少资料标识"))
+}
+
+fn parse_job_config(document: &Document) -> Result<ParseConfig, String> {
+    match document.parse_config.as_ref() {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| "解析配置无效".to_owned()),
+        None => Ok(ParseConfig::default()),
+    }
+}
+
+fn storage_failure(_error: RepositoryError) -> JobFailure {
+    JobFailure::retryable("storage_error", "存储访问失败，请稍后重试")
+}
+
+fn with_preservation(message: &str, preserve: bool) -> String {
+    if preserve {
+        format!("{message}；已保留上次成功页面")
+    } else {
+        message.to_owned()
+    }
+}
+
+fn safe_page_file_name(name: &str) -> Option<&str> {
+    if name.trim().is_empty() {
+        return None;
+    }
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Some(name),
+        _ => None,
+    }
+}
+
+fn page_from_parsed(
+    document_id: &str,
+    page: &ParsedPage,
+    image_relative_path: Option<String>,
+    now: i64,
+) -> DocumentPage {
+    DocumentPage {
+        id: Uuid::new_v4().to_string(),
+        document_id: document_id.to_owned(),
+        page_no: page.page_no,
+        status: page.status,
+        extraction_method: page.extraction_method,
+        content_text: page.text.clone(),
+        ocr_confidence: normalize_confidence(page.ocr_confidence),
+        image_relative_path,
+        width: page.width,
+        height: page.height,
+        char_count: page.char_count,
+        error_message: page.error_message.clone(),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn normalize_confidence(value: Option<f64>) -> Option<f64> {
+    value.map(|confidence| (confidence / 100.0).clamp(0.0, 1.0))
+}
+
+fn document_job_result(
+    document_id: &str,
+    pages_total: i64,
+    succeeded: i64,
+    failed: i64,
+    ocr_pages: i64,
+    warnings: &[String],
+) -> Value {
+    json!({
+        "document_id": document_id,
+        "pages_total": pages_total,
+        "succeeded": succeeded,
+        "failed": failed,
+        "ocr_pages": ocr_pages,
+        "warnings": warnings,
+    })
 }
 
 pub fn build_page_chunks(pages: &[DocumentPage], max_chars: usize) -> Vec<DocumentChunkWrite> {
