@@ -4,6 +4,18 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 import { useAqbClient } from '@/lib/client-context'
 import { learningKeys } from '@/features/learning/query-keys'
 import { errorMessage, formatDuration } from '@/features/learning/shared'
@@ -175,7 +187,19 @@ export function StatisticsPage() {
                 {overview.by_type.length === 0 ? (
                   <p className="text-sm text-muted-foreground">暂无数据。</p>
                 ) : (
-                  <ul className="space-y-1 text-sm">
+                  <>
+                    <div className="mb-3 h-56 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={overview.by_type}>
+                          <CartesianGrid strokeDasharray="3 3" />
+                          <XAxis dataKey="key" />
+                          <YAxis allowDecimals={false} />
+                          <Tooltip />
+                          <Bar dataKey="answer_count" name="确认作答" fill="#2563eb" />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <ul className="space-y-1 text-sm">
                     {overview.by_type.map((item) => (
                       <li key={item.key} className="flex justify-between gap-2">
                         <span>{item.key}</span>
@@ -184,7 +208,8 @@ export function StatisticsPage() {
                         </span>
                       </li>
                     ))}
-                  </ul>
+                    </ul>
+                  </>
                 )}
               </CardContent>
             </Card>
@@ -213,7 +238,42 @@ export function StatisticsPage() {
         </CardHeader>
         <CardContent>
           {trendsQuery.data ? (
-            <div className="overflow-x-auto">
+            <>
+              {trendsQuery.data.points.length > 0 && (
+                <div className="mb-4 h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={trendsQuery.data.points}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="date" />
+                      <YAxis allowDecimals={false} />
+                      <Tooltip />
+                      <Legend />
+                      <Line
+                        type="monotone"
+                        dataKey="answer_count"
+                        name="确认作答"
+                        stroke="#2563eb"
+                        dot={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="correct_count"
+                        name="正确"
+                        stroke="#16a34a"
+                        dot={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="attempt_count"
+                        name="尝试"
+                        stroke="#9333ea"
+                        dot={false}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+              <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-muted-foreground">
@@ -240,7 +300,8 @@ export function StatisticsPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           ) : (
             <p className="text-sm text-muted-foreground">加载中…</p>
           )}
@@ -252,7 +313,19 @@ export function StatisticsPage() {
         </CardHeader>
         <CardContent>
           {kpQuery.data && kpQuery.data.items.length > 0 ? (
-            <ul className="space-y-1 text-sm">
+            <>
+              <div className="mb-4 h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={kpQuery.data.items}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="label" />
+                    <YAxis allowDecimals={false} />
+                    <Tooltip />
+                    <Bar dataKey="answer_count" name="确认作答" fill="#0ea5e9" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <ul className="space-y-1 text-sm">
               {kpQuery.data.items.map((item) => (
                 <li key={item.key} className="flex justify-between gap-2">
                   <span>{item.label ?? item.key}</span>
@@ -261,7 +334,8 @@ export function StatisticsPage() {
                   </span>
                 </li>
               ))}
-            </ul>
+              </ul>
+            </>
           ) : (
             <p className="text-sm text-muted-foreground">暂无知识点统计。</p>
           )}
