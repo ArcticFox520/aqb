@@ -68,7 +68,10 @@ def run_desktop() -> int:
     os.environ["AQB_PORT"] = str(port)
     log_path = data_root / "logs" / "desktop-bootstrap.log"
     log_file = log_path.open("a", encoding="utf-8", buffering=1)
-    command = [sys.executable, "--aqb-server", "--host", "127.0.0.1", "--port", str(port)]
+    if getattr(sys, "frozen", False):
+        command = [sys.executable, "--aqb-server", "--host", "127.0.0.1", "--port", str(port)]
+    else:
+        command = [sys.executable, "-m", "app.run", "--host", "127.0.0.1", "--port", str(port)]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     server = subprocess.Popen(command, cwd=str(root / "backend"), env=os.environ.copy(),
                               stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
@@ -82,7 +85,17 @@ def run_desktop() -> int:
 
     def stop_server() -> None:
         if server.poll() is None:
-            server.terminate()
+            if os.name == "nt":
+                # The supervisor owns a Worker child. Kill the process tree so
+                # closing the desktop window cannot leave a background Worker.
+                subprocess.run(
+                    ["taskkill", "/PID", str(server.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            else:
+                server.terminate()
             try:
                 server.wait(timeout=12)
             except subprocess.TimeoutExpired:
