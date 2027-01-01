@@ -72,3 +72,24 @@ export function buildTree<T extends TreeSource>(
     orphans: sorted.filter((item) => !visited.has(item.id)),
   }
 }
+
+export function collectTreeIds<
+  T extends { id: string; parent_id: string | null },
+>(items: readonly T[], rootId: string): Set<string> {
+  const ids = new Set<string>([rootId])
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const item of items) {
+      if (
+        item.parent_id !== null &&
+        ids.has(item.parent_id) &&
+        !ids.has(item.id)
+      ) {
+        ids.add(item.id)
+        changed = true
+      }
+    }
+  }
+  return ids
+}

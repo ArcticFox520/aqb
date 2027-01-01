@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTree } from './tree'
+import { buildTree, collectTreeIds } from './tree'
 
 interface TestNode {
   id: string
@@ -73,6 +73,21 @@ describe('buildTree', () => {
       'a',
       'b',
       'c',
+    ])
+  })
+
+  it('collects a node and all of its descendants', () => {
+    const items = [
+      node('a', null, 'Alpha'),
+      node('a1', 'a', 'Alpha One'),
+      node('a1-child', 'a1', 'Alpha One Child'),
+      node('b', null, 'Beta'),
+    ]
+
+    expect(Array.from(collectTreeIds(items, 'a')).sort()).toEqual([
+      'a',
+      'a1',
+      'a1-child',
     ])
   })
 })

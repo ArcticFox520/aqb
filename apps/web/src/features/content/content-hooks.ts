@@ -1,0 +1,71 @@
+import { useMemo } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useAqbClient } from '@/lib/client-context'
+import type {
+  BankStatus,
+  KnowledgePointFilter,
+} from '@/lib/contracts/content'
+import { invalidatePrefix, queryKeys } from '@/lib/query-keys'
+
+export function useQuestionBanks(status?: BankStatus) {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.banks.list(status),
+    queryFn: () => client.questionBanks.list(status),
+  })
+}
+
+export function useCategories(bankId?: string | null) {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.categories.list({ bank_id: bankId ?? null }),
+    queryFn: () => client.categories.list({ bank_id: bankId }),
+    enabled: Boolean(bankId),
+  })
+}
+
+export function useKnowledgePoints(
+  filter: KnowledgePointFilter,
+  enabled = true,
+) {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.knowledgePoints.list(filter),
+    queryFn: () => client.knowledgePoints.list(filter),
+    enabled,
+  })
+}
+
+export function useTags() {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.tags.list(),
+    queryFn: () => client.tags.list(),
+  })
+}
+
+export function useContentInvalidation() {
+  const queryClient = useQueryClient()
+  return useMemo(
+    () => ({
+      banks: () => invalidatePrefix(queryClient, queryKeys.banks.all),
+      categories: () =>
+        invalidatePrefix(queryClient, queryKeys.categories.all),
+      knowledgePoints: () =>
+        invalidatePrefix(queryClient, queryKeys.knowledgePoints.all),
+      tags: () => invalidatePrefix(queryClient, queryKeys.tags.all),
+      questions: () => invalidatePrefix(queryClient, queryKeys.questions.all),
+    }),
+    [queryClient],
+  )
+}
+
+export function contentErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim() !== '') {
+    return error.message
+  }
+  if (typeof error === 'string' && error.trim() !== '') {
+    return error
+  }
+  return '操作失败，请稍后重试'
+}

@@ -3,8 +3,11 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AqbClientProvider } from '@/components/aqb-client-provider'
 import { AppShell } from '@/components/layout/app-shell'
 import { Toaster } from '@/components/ui/sonner'
+import { CategoriesPage } from '@/features/categories/categories-page'
 import { DashboardPage } from '@/features/dashboard/dashboard-page'
+import { KnowledgePointsPage } from '@/features/knowledge-points/knowledge-points-page'
 import { NotFoundPage } from '@/features/not-found/not-found-page'
+import { QuestionBanksPage } from '@/features/question-banks/question-banks-page'
 import { SettingsPage } from '@/features/settings/settings-page'
 import { createAqbClient } from '@/lib/client'
 
@@ -31,7 +34,7 @@ export default function App() {
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={<DashboardPage />} />
-            <Route path="banks" element={<RoutePlaceholder title="题库" />} />
+            <Route path="banks" element={<QuestionBanksPage />} />
             <Route
               path="questions"
               element={<RoutePlaceholder title="题目" />}
@@ -48,14 +51,8 @@ export default function App() {
               path="questions/:id/edit"
               element={<RoutePlaceholder title="编辑题目" />}
             />
-            <Route
-              path="categories"
-              element={<RoutePlaceholder title="分类" />}
-            />
-            <Route
-              path="knowledge-points"
-              element={<RoutePlaceholder title="知识点" />}
-            />
+            <Route path="categories" element={<CategoriesPage />} />
+            <Route path="knowledge-points" element={<KnowledgePointsPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
