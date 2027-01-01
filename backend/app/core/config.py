@@ -1,13 +1,20 @@
 """Application configuration loaded from AQB_* environment variables and .env."""
 from __future__ import annotations
 
+import sys
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+# In a PyInstaller onedir build, package data is collected under _MEIPASS.
+# The source-tree calculation (parents[3]) points one directory too high there.
+PROJECT_ROOT = (
+    Path(getattr(sys, "_MEIPASS")).resolve()
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parents[3]
+)
 
 
 class Settings(BaseSettings):
