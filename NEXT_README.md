@@ -4,50 +4,52 @@ AQB Next 的 Rust + React 重构实现。旧项目（`backend/`、`frontend/`、
 
 - Phase 0：项目审计与迁移计划
 - Phase 1：可运行工程骨架
-- Phase 2：数据库与基础设施（本文件当前阶段）
-- Phase 3–7：尚未开始
+- Phase 2：数据库与基础设施
+- Phase 3：题库核心（本文件当前阶段，已完成）
+- Phase 4：资料解析与 AI 生成（下一阶段）
+- Phase 5–7：尚未开始
 
 要求：Rust 1.94+（SQLx 0.9.1 的最低版本要求；本地以 Rust 1.101 验证）、Node 24、pnpm 12.23.0。
 
-## Phase 2 已完成
+## Phase 3 已完成
 
-- **数据库基础**：SQLite + SQLx 连接（WAL、外键、5 秒 busy_timeout、`synchronous=NORMAL`）、嵌入迁移、`DataPaths` 隔离目录。
-- **Schema**：初始 Migration 建立 33 张业务表及索引/约束，并建立 `submission_status`/`grading_status` 拆分、不可变 `review_events`、错题/复习的 `question_version_id`、保留的 `document_analysis` job kind；第二个 Migration 增加 `backup_records.includes_documents`；第三个 Migration 用触发器强制评分/考试的交叉字段不变量。Migration 目录变化会触发 `aqb-infrastructure` 重新嵌入迁移。
-- **Repository**：Domain 实体（`AppSetting`、`Job`、`BackupRecord` 等）、Application 端口（`SettingsRepository`、`JobRepository`、`BackupRepository`）和 SQLx 实现。
-  - Settings：get/list/upsert（version 递增）/delete。
-  - Jobs：入队、优先级、单条条件 UPDATE 原子领取、完成/失败/取消；运行中取消立即进入终态并隔离晚到结果；支持心跳与过期租约回收（重试递增 attempt，耗尽后失败）。
-  - Backups：创建、查询、状态更新、软删除；已删除记录不可再更新。
-- **文件存储**：`FileStorage` 按 uploads/documents/pages/exports 分桶，UUID 落盘名、原文件名仅作展示、SHA-256、路径穿越与符号链接逃逸拒绝；写入使用临时文件同步后原子发布。
-- **密钥存储**：`SecretStore` 首次生成 `secrets/master.key`（数据根初始化即确保 `secrets/` 目录 Unix 0700、密钥文件 0600；先写临时文件并同步，再原子发布且不覆盖已有密钥；并发首启共用同一完整密钥，已有损坏/截断密钥 fail-closed）；`v1:<base64(nonce+ciphertext)>` 版本化 ChaCha20-Poly1305 令牌，篡改/错误密钥/畸形令牌均失败。
-- **启动与隔离**：
-  - 服务器启动时创建独立数据根、连接并迁移数据库，`Application` 通过 `StorageHealth` 检查存储；失败时健康返回 `degraded`。
-  - Tauri 桌面在 `setup` 中用自己的 app data 目录初始化另一份数据库；桌面仍通过 Commands Direct 调用，不启动 localhost HTTP。
-  - HTTP 与 Tauri 的健康契约均为异步，Dashboard 区分正常/降级/错误；Settings 不再在查询失败时永久显示“加载中”。
-- **备份基础**：`BackupService` 先使用 SQLite `VACUUM INTO` 生成一致性快照，再写入 `pending → running → succeeded/failed` 记录与 zip 归档；归档含 manifest，可选包含 uploads/documents（保留嵌套目录）并记录每个文件的大小与 SHA-256；`BackupRecord` 记录状态、归档大小、归档哈希与包含范围。重复创建不会覆盖已有归档，记录创建前的失败也会写入 `failed` 记录，不安全归档路径会被拒绝并记录失败。
-- **CI/文档**：CI 继续覆盖 Ubuntu/Windows Web 检查、Rust fmt/clippy/test 与 Tauri 无 bundle 构建；新增/更新的文档见 `docs/PHASE_2_REPORT.md`。
+- **题库核心数据**：题库、分类、知识点、标签、题目、题目版本、题目-知识点/标签关系；Migration 4 增加 `revision` 乐观并发列、审核事件表、不可变/防环/AI 门禁/跨库引用等 20 个触发器与 7 个索引。
+- **7 种题型**：`single_choice`、`multiple_choice`、`true_false`、`fill_blank`、`short_answer`、`calculation`、`comprehensive`；选项/答案/参考答案/评分标准/默认分值校验在 Domain 层，数据库/仓储/API/Tauri/Web 共享同一规则。
+- **版本与来源**：题目版本 append-only；仅内容/关系变化生成版本；恢复旧版本生成新版本 `change_type=restore`，已合并知识点按 `merged_into_id` 解析到 active 目标；来源资料快照与页码/摘录随版本保存。
+- **审核门禁**：手动/导入题 `approved`；AI 题必须 `pending_review`；仅 pending 可 confirm/reject，reject 需原因；审核写 `question_review_events` 且不生成版本。Phase 3 只在领域/仓储/DB 强制门禁，通用审核 API/UI 留待 Phase 4。
+- **知识点合并**：同题库 active 源/目标；禁止自身/后代；迁移题目关联并合并主知识点；源保留 `merged_into_id`。
+- **导入导出（同步）**：JSON 与 XLSX；JSON 解码后上限 10 MiB/5000 行；XLSX v2 共 28 列并兼容旧 23 列布局与 v1 题型/难度/`name(id)` 知识点引用；分类 `/`、标签 `;`；导入强制目标题库、`approved`、`created_via=import`，忽略输入 ID/版本/审核状态，逐行独立报告行错误。无异步 job/进度/下载端点。
+- **HTTP API**：`/api/v1/question-banks`、`/categories`、`/knowledge-points`（含 `/{id}/merge`）、`/tags`、`/questions`（含 `/{id}/restore`、`/{id}/versions`、导入/导出）；统一 envelope 与错误码映射。
+- **Tauri Commands**：33 个内容命令（32 个异步业务命令 + `save_question_export`）；与服务器共用 `ContentService`；导出保存校验纯文件名、Base64、`create_new` 不覆盖。
+- **Web 页面**：题库、分类树、知识点树/合并、题目列表（服务端筛选/排序/分页、归档/恢复、导入导出报告、标签管理）、题目编辑器（7 题型表单、校验、409 刷新）、题目详情与版本历史/恢复、来源展示。
+- **测试与证据**：Rust 107/107、Web 74/74（16 文件）；真实 HTTP 运行取证、Tauri Xvfb 页面截图见 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)。
 
-Dashboard 与 Settings 仍是仅有的可访问业务页面；其余模块在导航中标记为“未实现”。没有 OCR/AI、练习/阅卷/考试等业务实现。
+Phase 3 明确延期：异步导入导出 job、批量编辑、题目编辑页资料选择器、通用审核 API/Tauri/Web、AI Provider/生成/worker、OpenAPI 同步更新。这些在 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md) 第 8/9 节逐项列出。
 
-`MIGRATION_PLAN.md` 中配置文件、设置白名单/审计、恢复状态机/维护锁、通用 outbox、平台 keychain 等路线项在 Phase 2 明确延期，原因与目标阶段见 [docs/PHASE_2_REPORT.md](docs/PHASE_2_REPORT.md) 第 8 节；这些延期需要用户确认。
+### Phase 2 基础（保留）
+
+- SQLite + SQLx（WAL、外键、5 秒 busy_timeout、嵌入迁移、`DataPaths` 隔离目录）；Migration 1–3 建立初始 33 张业务表、备份字段与评分/考试不变量触发器；Phase 3 的 Migration 4 在其上增量扩展。
+- Settings / Jobs / Backups Repository、`FileStorage`（UUID 落盘、SHA-256、路径安全）、`SecretStore`（主密钥、ChaCha20-Poly1305）、备份基础（`VACUUM INTO` + zip + manifest）。
+- 服务器与 Tauri 的独立数据根、启动迁移与健康检查；桌面通过 Commands 调用 Rust，不启动 localhost HTTP。
 
 ## 目录
 
 ```text
 apps/
-  server/            Axum 服务器入口（独立数据根 + SQLx 初始化）
-  desktop/           Tauri 2 桌面入口（独立 app data + SQLx 初始化）
-  web/               React 前端
+  server/            Axum 服务器入口（独立数据根 + SQLx 初始化 + ContentService）
+  desktop/           Tauri 2 桌面入口（独立 app data + SQLx + ContentService + Commands）
+  web/               React 前端（Phase 3 题库核心页面）
 crates/
-  aqb-common/        跨层共享 DTO/错误码/时间戳
-  aqb-domain/        领域实体（Settings / Jobs / Backups）
-  aqb-application/   Application 与 Repository / StorageHealth 端口
-  aqb-infrastructure/配置、DataPaths、SQLite/迁移、Repository、文件、密钥、备份
-  aqb-api/           Axum 路由与 DTO
+  aqb-common/        跨层共享 DTO/错误码/CommandError/时间戳
+  aqb-domain/        领域实体与规则（Settings/Jobs/Backups + content）
+  aqb-application/   Application、Repository/StorageHealth 端口与 ContentService
+  aqb-infrastructure/配置、DataPaths、SQLite/迁移、Repository、文件、密钥、备份、content codec/仓储
+  aqb-api/           Axum 路由与 DTO（health/info/content）
   aqb-security/      绑定策略（当前仅回环校验）
   aqb-ai/            AI 适配（Phase 4 骨架）
   aqb-document/      文档解析（Phase 4 骨架）
   aqb-jobs/          持久化任务（当前仅 schema/repository 与租约契约，无 worker）
-migrations/          新实例 SQL 迁移（当前 3 条）
+migrations/          新实例 SQL 迁移（当前 4 条）
 docs/                计划、阶段报告与验证截图
 ```
 
@@ -65,7 +67,7 @@ cargo run -p aqb-server -- --port 8787
 - `AQB_NEXT_PORT=8787`
 - `AQB_NEXT_DATA_DIR` 默认是平台数据目录下的 `aqb-next/`（Linux：`$XDG_DATA_HOME/aqb-next` 或 `~/.local/share/aqb-next`）
 
-第一次启动会在数据根下建立以下结构并应用迁移：
+第一次启动会应用 4 条迁移并建立数据目录结构：
 
 ```text
 <data-root>/
@@ -85,12 +87,26 @@ cargo run -p aqb-server -- --port 8787
 
 服务器只允许回环绑定；显式指定非回环地址会被拒绝。LAN 模式与 Token/配对在 Phase 6 实现。
 
-可验证：
+Phase 3 可验证接口（示例）：
 
 ```bash
 curl -sS http://127.0.0.1:8787/api/v1/health
 curl -sS http://127.0.0.1:8787/api/v1/info
+
+# 题库/分类/知识点/标签/题目
+curl -sS http://127.0.0.1:8787/api/v1/question-banks
+curl -sS http://127.0.0.1:8787/api/v1/categories
+curl -sS http://127.0.0.1:8787/api/v1/knowledge-points
+curl -sS http://127.0.0.1:8787/api/v1/tags
+curl -sS http://127.0.0.1:8787/api/v1/questions
+
+# 题目导入/导出（JSON/XLSX，同步，Base64 文件内容）
+curl -sS -X POST http://127.0.0.1:8787/api/v1/questions/export \
+  -H 'Content-Type: application/json' \
+  -d '{"format":"json","filter":{}}'
 ```
+
+写接口使用 `expected_revision` 做乐观并发控制；默认题目列表只返回 `approved + active + deleted_at IS NULL`，`review_status=all`/`status=all` 为显式逃生口。
 
 ### Web
 
@@ -100,6 +116,8 @@ pnpm --dir apps/web dev
 ```
 
 浏览器访问 `http://127.0.0.1:5173`。Vite 将 `/api` 代理到 `http://127.0.0.1:8787`。
+
+已接入页面：`/banks`、`/questions`、`/questions/new`、`/questions/:id`、`/questions/:id/edit`、`/categories`、`/knowledge-points`。资料、AI、练习等未实现模块在导航中明确标记“未实现”。
 
 ### 桌面
 
@@ -115,61 +133,57 @@ pnpm --dir apps/desktop build
 pnpm --dir apps/desktop tauri build --debug --no-bundle
 ```
 
-桌面通过 Tauri Commands 调用 Rust 共享 `Application`，不启动 localhost HTTP。`custom-protocol` feature 让构建产物加载内嵌前端资源。
+桌面通过 Tauri Commands 调用共享 `Application`/`ContentService`，不启动 localhost HTTP。`custom-protocol` feature 让构建产物加载内嵌前端资源。
 
 ### 新实例数据隔离
 
 - 新实例只读取 `AQB_NEXT_*` 配置，不读取旧项目的 `AQB_*`、旧 `.env` 或旧 `data/`。
 - 服务器默认数据根：`<平台数据目录>/aqb-next/`。
 - 桌面数据根：Tauri `app.path().app_data_dir()`，即 `<平台数据目录>/com.aqb.next/`。
-- 两者各自拥有独立的 `data/aqb.db`。在实际验证中，同一 `XDG_DATA_HOME` 下分别创建了 `aqb-next/data/aqb.db` 与 `com.aqb.next/data/aqb.db`。
+- 两者各自拥有独立的 `data/aqb.db`；Phase 3 验证中同一 `XDG_DATA_HOME` 下分别存在 `aqb-next/data/aqb.db` 与 `com.aqb.next/data/aqb.db`。
 - 不迁移旧数据库；旧数据目录不会被新实例打开。
 
-### 备份基础
+### 导入导出
 
-备份当前是基础设施服务（`aqb_infrastructure::BackupService`），尚未暴露 HTTP API、Tauri Command、任务队列 worker 或页面。归档位于 `<data-root>/data/backups/`：
-
-```text
-aqb-backup-<created_at_ms>-<uuid>.zip
-├── database.sqlite      # VACUUM INTO 一致性快照
-├── manifest.json
-├── uploads/...          # 可选
-└── documents/...        # 可选
-```
-
-`manifest.json` 包含格式标识与版本、应用版本、数据库 migration 版本、创建时间、数据库大小/SHA-256、是否包含 uploads/documents，以及每个包含文件相对路径、大小与 SHA-256。归档本身的大小与 SHA-256 写入 `backup_records`。`secrets/master.key` 不会进入普通备份包；符号链接被跳过。恢复、配置/日志备份、加密备份、保留策略与备份页面尚未实现。
+- 当前为同步 JSON/XLSX 导入导出，无后台任务/进度/下载端点；Phase 4/6 可将同一 codec/service 接入 worker。
+- JSON 导出包含 `format=aqb-questions`、`format_version=2`、题目内容、分类/知识点路径、标签、来源与格式版本；XLSX 导出 v2 共 28 列。
+- 兼容旧版 JSON 导出的 `分类`、`knowledge_points`（含 `name(id)`）与 `tags` 字段；只把可解析的路径/名称导入。
+- 导入需指定目标题库；忽略输入 ID/版本/审核状态，强制 `approved`、`created_via=import`、`change_type=import`；逐行独立事务并返回 `imported/failed/errors[{row,message}]`。
+- 单次解码上限 10 MiB、导入/导出最多 5000 行；空行/未知难度/题型/格式版本等按行报错。
+- XLSX 单元格受 Excel 32767 字符限制；超长文本导出返回校验错误（422）并提示改用 JSON，不会生成截断/损坏文件。
 
 ## 验证
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm build
+pnpm --dir apps/web lint
+pnpm --dir apps/web typecheck
+pnpm --dir apps/web test
+pnpm --dir apps/web build
 
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-当前验证结果见 [docs/PHASE_2_REPORT.md](docs/PHASE_2_REPORT.md)。
+当前验证结果见 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)：Rust 107/107、Web 74/74（16 文件）、真实 HTTP 流程与桌面截图证据。
+
+Phase 3 桌面截图：[总览](docs/screenshots/phase3-dashboard.png)、[题库](docs/screenshots/phase3-banks.png)、[题目列表](docs/screenshots/phase3-questions.png)、[分类](docs/screenshots/phase3-categories.png)、[知识点](docs/screenshots/phase3-knowledge-points.png)、[题目详情](docs/screenshots/phase3-question-detail.png)、[题目编辑器](docs/screenshots/phase3-question-editor.png)。
 
 ## 安全边界
 
 - 服务器默认监听回环，非回环被拒绝；没有用户账号，Phase 6 前没有 LAN 访问令牌/配对。
-- 桌面通过 Commands 访问 Rust，不依赖本机 HTTP。
+- 桌面通过 Commands 访问 Rust，不依赖本机 HTTP；Tauri 导出文件只写下载目录且不覆盖已有文件。
 - `secrets/master.key` 不在 API/桌面命令中返回；`secrets/` 目录 Unix 权限为 0700，密钥文件为 0600。
 - 已有主密钥损坏/截断时 fail-closed；密钥文件缺失会被视为首次运行并生成新密钥，既有密文随之不可解密；没有密钥轮换流程。
 - 备份默认不含主密钥；备份归档尚未加密。
 - 新前端不引入 CDN；字体、图标、Base Nova 组件与 CSS 均随构建产物本地打包。
-- 服务器日志只记录数据目录/数据库路径，不记录密钥值。
+- 服务器日志只记录数据目录/数据库路径，不记录密钥值；导入导出行错误不泄露文件系统路径。
+- AI 题目必须从 `pending_review` 开始，无法通过 SQL 直接写入 approved AI 题；默认列表/导出隐藏 pending。
 
 ## 后续阶段
 
-Phase 3：题库、分类、知识点、题目、版本与审核（含真实 CRUD、导入导出策略）。
-
-Phase 4：文档解析/OCR、AI Provider、知识提取与题目生成。
+Phase 4：文档解析/OCR、AI Provider、知识提取与题目生成、审核 API/UI、资料选择器、异步导入导出 job 与 OpenAPI 更新。
 
 Phase 5：练习、图片作答、阅卷、错题、复习、考试与统计。
 

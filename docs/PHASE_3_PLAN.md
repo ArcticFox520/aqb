@@ -10,6 +10,10 @@
 
 **Spec:** `AGENT_EXECUTION.md`（第 13/14/18 节及全局约束）、`docs/MIGRATION_PLAN.md` Phase 3、`docs/DOMAIN_SPECIFICATION.md`（第 2.1/3.1/3.2/4/5.10/6/10 节）、`docs/FEATURE_MATRIX.md` A-01..A-11 与 F-01。
 
+> **执行状态（2027-01-01）**：Tasks 1–12 已完成，全量 Rust/Web 门禁（Rust 107/107、Web 74/74）、真实 HTTP/桌面运行取证与独立分支审查（7 项 Important 全部修复）已完成；实现与验证结果见 [PHASE_3_REPORT.md](PHASE_3_REPORT.md)。
+>
+> 任务提交：Task 1 `d6843db`、Task 2 `f4212f5`、Task 3 `1aa866c`、Task 4 `21b14fd`、Task 5 `8d12a92`、Task 6 `cb36e92`、Task 7 `21b2f41`、Task 8 `784d69e`、Task 9 `8e07000`、Task 10 `9ae7719`、Task 11 `8ef2b06`、计划 `d8088e4`、Web 表单告警清理 `55bfc94`、独立审查修复 `3032247`。
+
 ## Global Constraints
 
 - 旧 `backend/`、`frontend/`、`desktop/`、`packaging/`、`scripts/` 不修改、不删除；旧数据/旧 `AQB_*`/旧 `.env`/旧主密钥不读取、不迁移。
