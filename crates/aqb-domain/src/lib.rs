@@ -14,6 +14,6 @@ pub use backups::{BackupRecord, BackupStatus, BackupType, NewBackupRecord};
 pub use content::*;
 pub use document::*;
 pub use generation::*;
-pub use jobs::{Job, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
+pub use jobs::{Job, JobEvent, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
 pub use learning::*;
 pub use settings::AppSetting;

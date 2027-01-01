@@ -2,8 +2,8 @@
 #![allow(clippy::too_many_arguments)]
 
 use aqb_domain::{
-    AppSetting, BackupRecord, BackupStatus, Job, JobLog, JobLogLevel, JobStatus, NewBackupRecord,
-    NewJob,
+    AppSetting, BackupRecord, BackupStatus, Job, JobEvent, JobLog, JobLogLevel, JobStatus,
+    NewBackupRecord, NewJob,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -75,6 +75,14 @@ pub trait JobRepository: Send + Sync {
         page: i64,
         page_size: i64,
     ) -> Result<Page<JobLog>, RepositoryError>;
+    /// Return the job events with `id > after_id` in ascending order.
+    async fn list_job_events(
+        &self,
+        job_id: &str,
+        after_id: i64,
+        limit: i64,
+    ) -> Result<Vec<JobEvent>, RepositoryError>;
+    async fn latest_job_event_id(&self, job_id: &str) -> Result<Option<i64>, RepositoryError>;
     async fn append_log(
         &self,
         job_id: &str,

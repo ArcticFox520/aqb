@@ -22,6 +22,7 @@ mod documents;
 mod jobs;
 mod learning;
 mod settings;
+mod sse;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 

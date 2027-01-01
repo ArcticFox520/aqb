@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use aqb_common::{now_ms, AppError, ErrorCode};
+pub use aqb_domain::JobEvent;
 use aqb_domain::{Job, JobKind, JobLog, JobLogLevel, JobStatus};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -289,6 +290,7 @@ impl From<JobError> for AppError {
     }
 }
 
+#[derive(Clone)]
 pub struct JobService {
     repository: Arc<dyn JobRepository>,
 }
@@ -332,5 +334,22 @@ impl JobService {
             .cancel(id, now_ms())
             .await?
             .ok_or_else(|| JobError::NotFound("任务不存在".to_owned()))
+    }
+
+    /// Return durable events with `id > after_id` in ascending order.
+    pub async fn list_events(
+        &self,
+        id: &str,
+        after_id: i64,
+        limit: i64,
+    ) -> Result<Vec<JobEvent>, JobError> {
+        Ok(self
+            .repository
+            .list_job_events(id, after_id.max(0), limit.clamp(1, 500))
+            .await?)
+    }
+
+    pub async fn latest_event_id(&self, id: &str) -> Result<Option<i64>, JobError> {
+        Ok(self.repository.latest_job_event_id(id).await?)
     }
 }

@@ -91,6 +91,16 @@ pub struct JobLog {
     pub created_at: i64,
 }
 
+/// Durable job event written in the same transaction as the job mutation.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct JobEvent {
+    pub id: i64,
+    pub job_id: String,
+    pub event_type: String,
+    pub payload: Value,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {

@@ -2,9 +2,9 @@ use aqb_application::content::Page;
 use aqb_application::jobs::{JobFailureOutcome, JobFilter};
 use aqb_application::repositories::{JobRepository, RepositoryError};
 use aqb_common::now_ms;
-use aqb_domain::{Job, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
+use aqb_domain::{Job, JobEvent, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::{FromRow, Sqlite, Transaction};
 use uuid::Uuid;
 
@@ -58,6 +58,53 @@ struct JobLogRow {
     message: String,
     details_json: Option<String>,
     created_at: i64,
+}
+
+#[derive(FromRow)]
+struct JobEventRow {
+    id: i64,
+    job_id: String,
+    event_type: String,
+    payload_json: String,
+    created_at: i64,
+}
+
+impl JobEventRow {
+    fn into_domain(self) -> Result<JobEvent, RepositoryError> {
+        let payload = serde_json::from_str(&self.payload_json)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        Ok(JobEvent {
+            id: self.id,
+            job_id: self.job_id,
+            event_type: self.event_type,
+            payload,
+            created_at: self.created_at,
+        })
+    }
+}
+
+/// Append one durable job event inside the caller's transaction.
+async fn append_job_event(
+    tx: &mut Transaction<'_, Sqlite>,
+    job_id: &str,
+    event_type: &str,
+    payload: &Value,
+    now_ms: i64,
+) -> Result<(), RepositoryError> {
+    let payload_json = serde_json::to_string(payload)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    sqlx::query(
+        "INSERT INTO job_events (job_id, event_type, payload_json, created_at) \
+         VALUES (?, ?, ?, ?)",
+    )
+    .bind(job_id)
+    .bind(event_type)
+    .bind(payload_json)
+    .bind(now_ms)
+    .execute(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    Ok(())
 }
 
 async fn sync_related_terminal_state(
@@ -372,6 +419,7 @@ impl JobRepository for SqliteJobRepository {
         let payload_json = serde_json::to_string(&job.payload)
             .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
         let now = now_ms();
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         let row = sqlx::query_as::<_, JobRow>(
             "INSERT INTO jobs \
              (id, kind, status, priority, payload_json, max_attempts, timeout_seconds, \
@@ -388,9 +436,22 @@ impl JobRepository for SqliteJobRepository {
         .bind(job.related_entity_id.as_deref())
         .bind(now)
         .bind(now)
-        .fetch_one(self.database.pool())
+        .fetch_one(&mut *tx)
         .await
         .map_err(database_error)?;
+        append_job_event(
+            &mut tx,
+            &row.id,
+            "created",
+            &json!({
+                "kind": &row.kind,
+                "status": "pending",
+                "priority": row.priority,
+            }),
+            now,
+        )
+        .await?;
+        tx.commit().await.map_err(database_error)?;
         row.into_domain()
     }
 
@@ -509,6 +570,35 @@ impl JobRepository for SqliteJobRepository {
         })
     }
 
+    async fn list_job_events(
+        &self,
+        job_id: &str,
+        after_id: i64,
+        limit: i64,
+    ) -> Result<Vec<JobEvent>, RepositoryError> {
+        let limit = limit.clamp(1, 500);
+        let rows = sqlx::query_as::<_, JobEventRow>(
+            "SELECT id, job_id, event_type, payload_json, created_at \
+             FROM job_events WHERE job_id = ? AND id > ? \
+             ORDER BY id ASC LIMIT ?",
+        )
+        .bind(job_id)
+        .bind(after_id.max(0))
+        .bind(limit)
+        .fetch_all(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        rows.into_iter().map(JobEventRow::into_domain).collect()
+    }
+
+    async fn latest_job_event_id(&self, job_id: &str) -> Result<Option<i64>, RepositoryError> {
+        sqlx::query_scalar("SELECT MAX(id) FROM job_events WHERE job_id = ?")
+            .bind(job_id)
+            .fetch_one(self.database.pool())
+            .await
+            .map_err(database_error)
+    }
+
     async fn append_log(
         &self,
         job_id: &str,
@@ -522,6 +612,7 @@ impl JobRepository for SqliteJobRepository {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         sqlx::query(
             "INSERT INTO job_logs (id, job_id, level, message, details_json, created_at) \
              VALUES (?, ?, ?, ?, ?, ?)",
@@ -532,9 +623,21 @@ impl JobRepository for SqliteJobRepository {
         .bind(message)
         .bind(details_json)
         .bind(now_ms)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        append_job_event(
+            &mut tx,
+            job_id,
+            "log",
+            &json!({
+                "level": level.as_str(),
+                "message": message,
+            }),
+            now_ms,
+        )
+        .await?;
+        tx.commit().await.map_err(database_error)?;
         Ok(JobLog {
             id,
             job_id: job_id.to_owned(),
@@ -554,6 +657,7 @@ impl JobRepository for SqliteJobRepository {
         now_ms: i64,
     ) -> Result<bool, RepositoryError> {
         let progress = progress.clamp(0, 100);
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         let updated = sqlx::query(
             "UPDATE jobs SET progress = ?, updated_at = ? \
              WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
@@ -563,9 +667,23 @@ impl JobRepository for SqliteJobRepository {
         .bind(id)
         .bind(worker_id)
         .bind(attempt)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        if updated.rows_affected() == 1 {
+            append_job_event(
+                &mut tx,
+                id,
+                "progress",
+                &json!({
+                    "status": "running",
+                    "progress": progress,
+                }),
+                now_ms,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
         Ok(updated.rows_affected() == 1)
     }
 
@@ -597,6 +715,18 @@ impl JobRepository for SqliteJobRepository {
             .await
             .map_err(database_error)?;
             if updated.rows_affected() == 1 {
+                append_job_event(
+                    &mut tx,
+                    id,
+                    "retried",
+                    &json!({
+                        "status": "pending",
+                        "attempt": attempt + 1,
+                        "error_code": error_code,
+                    }),
+                    now_ms,
+                )
+                .await?;
                 tx.commit().await.map_err(database_error)?;
                 return Ok(Some(JobFailureOutcome::Retried));
             }
@@ -618,6 +748,18 @@ impl JobRepository for SqliteJobRepository {
         .await
         .map_err(database_error)?;
         if failed.rows_affected() == 1 {
+            append_job_event(
+                &mut tx,
+                id,
+                "failed",
+                &json!({
+                    "status": "failed",
+                    "attempt": attempt,
+                    "error_code": error_code,
+                }),
+                now_ms,
+            )
+            .await?;
             sync_related_terminal_state(
                 &mut tx,
                 id,
@@ -658,6 +800,18 @@ impl JobRepository for SqliteJobRepository {
         .await
         .map_err(database_error)?;
         if updated.rows_affected() == 1 {
+            append_job_event(
+                &mut tx,
+                id,
+                "cancelled",
+                &json!({
+                    "status": "cancelled",
+                    "attempt": attempt,
+                    "error_code": "cancelled",
+                }),
+                now_ms,
+            )
+            .await?;
             sync_related_terminal_state(
                 &mut tx,
                 id,
@@ -680,6 +834,7 @@ impl JobRepository for SqliteJobRepository {
         lease_expires_at: i64,
         now_ms: i64,
     ) -> Result<Option<Job>, RepositoryError> {
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         let row = sqlx::query_as::<_, JobRow>(
             "UPDATE jobs \
              SET status = 'running', worker_id = ?, lease_expires_at = ?, heartbeat_at = ?, \
@@ -695,10 +850,26 @@ impl JobRepository for SqliteJobRepository {
         .bind(now_ms)
         .bind(now_ms)
         .bind(now_ms)
-        .fetch_optional(self.database.pool())
+        .fetch_optional(&mut *tx)
         .await
         .map_err(database_error)?;
-        row.map(JobRow::into_domain).transpose()
+        let Some(row) = row else {
+            tx.commit().await.map_err(database_error)?;
+            return Ok(None);
+        };
+        append_job_event(
+            &mut tx,
+            &row.id,
+            "started",
+            &json!({
+                "status": "running",
+                "attempt": row.attempt,
+            }),
+            now_ms,
+        )
+        .await?;
+        tx.commit().await.map_err(database_error)?;
+        row.into_domain().map(Some)
     }
 
     async fn complete(
@@ -719,6 +890,7 @@ impl JobRepository for SqliteJobRepository {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         let updated = sqlx::query(
             "UPDATE jobs \
              SET status = ?, result_json = ?, progress = 100, error_code = NULL, \
@@ -733,9 +905,24 @@ impl JobRepository for SqliteJobRepository {
         .bind(id)
         .bind(worker_id)
         .bind(attempt)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        if updated.rows_affected() == 1 {
+            append_job_event(
+                &mut tx,
+                id,
+                status.as_str(),
+                &json!({
+                    "status": status.as_str(),
+                    "attempt": attempt,
+                    "progress": 100,
+                }),
+                now_ms,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
         Ok(updated.rows_affected() == 1)
     }
 
@@ -767,6 +954,18 @@ impl JobRepository for SqliteJobRepository {
         .await
         .map_err(database_error)?;
         if updated.rows_affected() == 1 {
+            append_job_event(
+                &mut tx,
+                id,
+                "failed",
+                &json!({
+                    "status": "failed",
+                    "attempt": attempt,
+                    "error_code": error_code,
+                }),
+                now_ms,
+            )
+            .await?;
             sync_related_terminal_state(
                 &mut tx,
                 id,
@@ -860,6 +1059,50 @@ impl JobRepository for SqliteJobRepository {
             .map(JobRow::into_domain)
             .collect::<Result<Vec<_>, _>>()?;
         for job in &jobs {
+            match job.status {
+                JobStatus::Pending => {
+                    append_job_event(
+                        &mut tx,
+                        &job.id,
+                        "reclaimed",
+                        &json!({
+                            "status": "pending",
+                            "attempt": job.attempt,
+                        }),
+                        now_ms,
+                    )
+                    .await?;
+                }
+                JobStatus::Failed => {
+                    append_job_event(
+                        &mut tx,
+                        &job.id,
+                        "failed",
+                        &json!({
+                            "status": "failed",
+                            "attempt": job.attempt,
+                            "error_code": job.error_code.as_deref().unwrap_or("lease_expired"),
+                        }),
+                        now_ms,
+                    )
+                    .await?;
+                }
+                JobStatus::Cancelled => {
+                    append_job_event(
+                        &mut tx,
+                        &job.id,
+                        "cancelled",
+                        &json!({
+                            "status": "cancelled",
+                            "attempt": job.attempt,
+                            "error_code": "cancelled",
+                        }),
+                        now_ms,
+                    )
+                    .await?;
+                }
+                _ => {}
+            }
             if matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
                 sync_related_terminal_state(
                     &mut tx,
@@ -893,6 +1136,17 @@ impl JobRepository for SqliteJobRepository {
         .await
         .map_err(database_error)?;
         if pending.rows_affected() == 1 {
+            append_job_event(
+                &mut tx,
+                id,
+                "cancelled",
+                &json!({
+                    "status": "cancelled",
+                    "error_code": "cancelled",
+                }),
+                now_ms,
+            )
+            .await?;
             sync_related_terminal_state(
                 &mut tx,
                 id,
@@ -903,15 +1157,28 @@ impl JobRepository for SqliteJobRepository {
             )
             .await?;
         }
-        sqlx::query(
+        let running = sqlx::query(
             "UPDATE jobs SET cancel_requested = 1, updated_at = ? \
-             WHERE id = ? AND status = 'running'",
+             WHERE id = ? AND status = 'running' AND cancel_requested = 0",
         )
         .bind(now_ms)
         .bind(id)
         .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        if running.rows_affected() == 1 {
+            append_job_event(
+                &mut tx,
+                id,
+                "progress",
+                &json!({
+                    "status": "running",
+                    "cancel_requested": true,
+                }),
+                now_ms,
+            )
+            .await?;
+        }
         tx.commit().await.map_err(database_error)?;
         self.get(id).await
     }

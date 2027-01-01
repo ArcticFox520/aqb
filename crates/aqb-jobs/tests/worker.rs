@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use aqb_application::jobs::{JobContext, JobFailure, JobFilter, JobHandler, JobOutcome};
 use aqb_application::repositories::{JobRepository, RepositoryError};
-use aqb_domain::{Job, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
+use aqb_domain::{Job, JobEvent, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
 use aqb_jobs::{JobDispatcher, JobWorker, WorkerConfig};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -110,6 +110,19 @@ impl JobRepository for TestJobRepository {
         _page: i64,
         _page_size: i64,
     ) -> Result<aqb_application::content::Page<JobLog>, RepositoryError> {
+        unimplemented!("not used by worker tests")
+    }
+
+    async fn list_job_events(
+        &self,
+        _job_id: &str,
+        _after_id: i64,
+        _limit: i64,
+    ) -> Result<Vec<JobEvent>, RepositoryError> {
+        unimplemented!("not used by worker tests")
+    }
+
+    async fn latest_job_event_id(&self, _job_id: &str) -> Result<Option<i64>, RepositoryError> {
         unimplemented!("not used by worker tests")
     }
 

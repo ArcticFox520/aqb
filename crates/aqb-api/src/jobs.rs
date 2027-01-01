@@ -7,6 +7,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
 
+use crate::sse::job_events;
 use crate::{app_error_response, parse_query, respond_result, ApiState, PageQuery, RequestId};
 
 pub(crate) fn router() -> Router<ApiState> {
@@ -14,6 +15,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/api/v1/jobs", get(list_jobs))
         .route("/api/v1/jobs/{id}", get(get_job))
         .route("/api/v1/jobs/{id}/logs", get(list_logs))
+        .route("/api/v1/jobs/{id}/events", get(job_events))
         .route("/api/v1/jobs/{id}/cancel", post(cancel_job))
 }
 
