@@ -62,6 +62,81 @@ import type {
   DocumentParseRequest,
 } from './contracts/documents'
 import type { Job, JobFilter, JobLog } from './contracts/jobs'
+import type {
+  AdjustGradingRequest,
+  AnswerAttachmentsResult,
+  AttachmentContent,
+  AttachmentView,
+  BatchConfirmRequest,
+  BatchConfirmResult,
+  ConfirmRecognitionRequest,
+  CreateFavoriteRequest,
+  CreatePracticeRequest,
+  CreatePracticeResult,
+  CreateReviewSessionRequest,
+  FavoriteFilter,
+  FavoriteItem,
+  FinishPracticeRequest,
+  GradingActionResult,
+  GradingDetail,
+  GradingFilter,
+  GradingListItem,
+  MistakeFilter,
+  MistakeItem,
+  PracticePreview,
+  PracticeSessionDetail,
+  PracticeSessionFilter,
+  PracticeSessionSummary,
+  PracticeSelectionRequest,
+  ProcessAttachmentRequest,
+  RecognitionCapabilities,
+  RecognitionConfirmResult,
+  RegradeGradingResult,
+  RejectGradingRequest,
+  ReorderAttachmentsRequest,
+  ReviewDetail,
+  ReviewEventFilter,
+  ReviewEventView,
+  ReviewFilter,
+  ReviewItem,
+  ReviewSessionResult,
+  ReviewSummary,
+  SaveAnswerRequest,
+  SubmitPracticeRequest,
+  SubmitPracticeResult,
+  TriggerRecognitionRequest,
+  TriggerRecognitionResult,
+  UpdateFavoriteRequest,
+  UpdateMistakeRequest,
+  UploadAttachmentsRequest,
+} from './contracts/learning'
+import type {
+  CreateExamRequest,
+  CreateExamResult,
+  ExamAttemptDetail,
+  ExamAttemptFilter,
+  ExamAttemptSummary,
+  ExamDetail,
+  ExamFilter,
+  ExamSummary,
+  StartExamRequest,
+  StartExamResult,
+  SubmitExamResult,
+  UpdateExamRequest,
+} from './contracts/exams'
+import type {
+  StatsKnowledgePoints,
+  StatsMistakeDistribution,
+  StatsOverview,
+  StatsQuery,
+  StatsRebuildResult,
+  StatsTrends,
+  StatsTrendsQuery,
+} from './contracts/statistics'
+import type {
+  LearningSettingsView,
+  UpdateLearningSettingsRequest,
+} from './contracts/settings'
 
 export interface AppInfo {
   name: string
@@ -222,6 +297,148 @@ export interface AiClient {
   generations: AiGenerationsClient
 }
 
+export interface PracticeClient {
+  preview(request: PracticeSelectionRequest): Promise<PracticePreview>
+  create(
+    request: CreatePracticeRequest,
+    idempotencyKey?: string,
+  ): Promise<CreatePracticeResult>
+  listSessions(
+    filter?: PracticeSessionFilter,
+  ): Promise<Page<PracticeSessionSummary>>
+  getSession(id: string): Promise<PracticeSessionDetail>
+  saveAnswer(
+    id: string,
+    request: SaveAnswerRequest,
+  ): Promise<PracticeSessionDetail>
+  submit(
+    id: string,
+    request: SubmitPracticeRequest,
+    idempotencyKey?: string,
+  ): Promise<SubmitPracticeResult>
+  pause(id: string): Promise<PracticeSessionDetail>
+  resume(id: string): Promise<PracticeSessionDetail>
+  finish(
+    id: string,
+    request: FinishPracticeRequest,
+  ): Promise<PracticeSessionDetail>
+  uploadAttachments(
+    answerId: string,
+    request: UploadAttachmentsRequest,
+  ): Promise<AnswerAttachmentsResult>
+  reorderAttachments(
+    answerId: string,
+    request: ReorderAttachmentsRequest,
+  ): Promise<AnswerAttachmentsResult>
+  processAttachment(
+    answerId: string,
+    attachmentId: string,
+    request: ProcessAttachmentRequest,
+  ): Promise<AnswerAttachmentsResult>
+  deleteAttachment(
+    answerId: string,
+    attachmentId: string,
+  ): Promise<AnswerAttachmentsResult>
+  attachmentContent(
+    attachmentId: string,
+    variant?: string,
+  ): Promise<AttachmentContent>
+  triggerRecognition(
+    answerId: string,
+    request: TriggerRecognitionRequest,
+  ): Promise<TriggerRecognitionResult>
+  confirmRecognition(
+    answerId: string,
+    request: ConfirmRecognitionRequest,
+  ): Promise<RecognitionConfirmResult>
+  recognitionCapabilities(): Promise<RecognitionCapabilities>
+}
+
+export interface GradingClient {
+  list(filter?: GradingFilter): Promise<Page<GradingListItem>>
+  get(id: string): Promise<GradingDetail>
+  confirm(id: string, idempotencyKey?: string): Promise<GradingActionResult>
+  adjust(
+    id: string,
+    request: AdjustGradingRequest,
+    idempotencyKey?: string,
+  ): Promise<GradingActionResult>
+  reject(
+    id: string,
+    request: RejectGradingRequest,
+    idempotencyKey?: string,
+  ): Promise<GradingActionResult>
+  regrade(id: string, idempotencyKey?: string): Promise<RegradeGradingResult>
+  batchConfirm(request: BatchConfirmRequest): Promise<BatchConfirmResult>
+}
+
+export interface MistakesClient {
+  list(filter?: MistakeFilter): Promise<Page<MistakeItem>>
+  update(id: string, request: UpdateMistakeRequest): Promise<MistakeItem>
+}
+
+export interface FavoritesClient {
+  list(filter?: FavoriteFilter): Promise<Page<FavoriteItem>>
+  create(request: CreateFavoriteRequest): Promise<FavoriteItem>
+  update(id: string, request: UpdateFavoriteRequest): Promise<FavoriteItem>
+  delete(id: string): Promise<void>
+}
+
+export interface ReviewsClient {
+  list(filter?: ReviewFilter): Promise<Page<ReviewItem>>
+  summary(): Promise<ReviewSummary>
+  get(id: string): Promise<ReviewDetail>
+  events(id: string): Promise<Page<ReviewEventView>>
+  allEvents(filter?: ReviewEventFilter): Promise<Page<ReviewEventView>>
+  pause(id: string): Promise<ReviewItem>
+  resume(id: string): Promise<ReviewItem>
+  master(id: string): Promise<ReviewItem>
+  reopen(id: string): Promise<ReviewItem>
+  createSession(
+    request: CreateReviewSessionRequest,
+    idempotencyKey?: string,
+  ): Promise<ReviewSessionResult>
+}
+
+export interface ExamsClient {
+  list(filter?: ExamFilter): Promise<Page<ExamSummary>>
+  get(id: string): Promise<ExamDetail>
+  create(
+    request: CreateExamRequest,
+    idempotencyKey?: string,
+  ): Promise<CreateExamResult>
+  update(id: string, request: UpdateExamRequest): Promise<ExamDetail>
+  archive(id: string): Promise<ExamSummary>
+  restore(id: string): Promise<ExamSummary>
+  publish(id: string): Promise<ExamSummary>
+  startAttempt(
+    id: string,
+    request?: StartExamRequest,
+    idempotencyKey?: string,
+  ): Promise<StartExamResult>
+  listAttempts(
+    filter?: ExamAttemptFilter,
+  ): Promise<Page<ExamAttemptSummary>>
+  getAttempt(id: string): Promise<ExamAttemptDetail>
+  submitAttempt(
+    id: string,
+    idempotencyKey?: string,
+  ): Promise<SubmitExamResult>
+}
+
+export interface StatisticsClient {
+  overview(query?: StatsQuery): Promise<StatsOverview>
+  trends(query?: StatsTrendsQuery): Promise<StatsTrends>
+  knowledgePoints(query?: StatsQuery): Promise<StatsKnowledgePoints>
+  mistakes(query?: StatsQuery): Promise<StatsMistakeDistribution>
+  rebuild(): Promise<StatsRebuildResult>
+}
+
+export interface LearningSettingsClient {
+  get(): Promise<LearningSettingsView>
+  update(request: UpdateLearningSettingsRequest): Promise<LearningSettingsView>
+}
+
 export interface AqbClient {
   getInfo(): Promise<AppInfo>
   getHealth(): Promise<HealthReport>
@@ -233,6 +450,14 @@ export interface AqbClient {
   documents: DocumentsClient
   jobs: JobsClient
   ai: AiClient
+  practice: PracticeClient
+  grading: GradingClient
+  mistakes: MistakesClient
+  favorites: FavoritesClient
+  reviews: ReviewsClient
+  exams: ExamsClient
+  statistics: StatisticsClient
+  settings: LearningSettingsClient
 }
 
 export class AqbClientError extends Error {

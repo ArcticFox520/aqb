@@ -45,6 +45,43 @@ import type {
   DocumentPageDetail,
 } from './contracts/documents'
 import type { Job, JobLog } from './contracts/jobs'
+import type {
+  AdjustGradingRequest,
+  BatchConfirmRequest,
+  ConfirmRecognitionRequest,
+  CreateFavoriteRequest,
+  CreatePracticeRequest,
+  CreateReviewSessionRequest,
+  FinishPracticeRequest,
+  GradingFilter,
+  MistakeFilter,
+  PracticeSelectionRequest,
+  ProcessAttachmentRequest,
+  RejectGradingRequest,
+  ReorderAttachmentsRequest,
+  ReviewEventFilter,
+  ReviewFilter,
+  SaveAnswerRequest,
+  SubmitPracticeRequest,
+  TriggerRecognitionRequest,
+  UpdateFavoriteRequest,
+  UpdateMistakeRequest,
+  UploadAttachmentsRequest,
+  FavoriteFilter,
+  PracticeSessionFilter,
+} from './contracts/learning'
+import type {
+  CreateExamRequest,
+  ExamAttemptFilter,
+  ExamFilter,
+  StartExamRequest,
+  UpdateExamRequest,
+} from './contracts/exams'
+import type {
+  StatsQuery,
+  StatsTrendsQuery,
+} from './contracts/statistics'
+import type { UpdateLearningSettingsRequest } from './contracts/settings'
 
 function toClientError(error: unknown): AqbClientError {
   if (error instanceof AqbClientError) {
@@ -330,6 +367,209 @@ export class TauriAqbClient implements AqbClient {
           request: request ?? {},
         }),
     },
+  }
+
+  readonly practice: AqbClient['practice'] = {
+    preview: (request: PracticeSelectionRequest) =>
+      this.invokeCommand('practice_preview', { request }),
+    create: (request: CreatePracticeRequest, idempotencyKey?: string) =>
+      this.invokeCommand('practice_create', {
+        request,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    listSessions: (filter?: PracticeSessionFilter) =>
+      this.invokeCommand('practice_list_sessions', { request: filter ?? {} }),
+    getSession: (id: string) =>
+      this.invokeCommand('practice_get_session', { id }),
+    saveAnswer: (id: string, request: SaveAnswerRequest) =>
+      this.invokeCommand('practice_save_answer', { id, request }),
+    submit: (
+      id: string,
+      request: SubmitPracticeRequest,
+      idempotencyKey?: string,
+    ) =>
+      this.invokeCommand('practice_submit', {
+        id,
+        request,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    pause: (id: string) => this.invokeCommand('practice_pause', { id }),
+    resume: (id: string) => this.invokeCommand('practice_resume', { id }),
+    finish: (id: string, request: FinishPracticeRequest) =>
+      this.invokeCommand('practice_finish', { id, request }),
+    uploadAttachments: (answerId: string, request: UploadAttachmentsRequest) =>
+      this.invokeCommand('practice_upload_attachments', {
+        id: answerId,
+        request,
+      }),
+    reorderAttachments: (answerId: string, request: ReorderAttachmentsRequest) =>
+      this.invokeCommand('practice_reorder_attachments', {
+        id: answerId,
+        request,
+      }),
+    processAttachment: (
+      answerId: string,
+      attachmentId: string,
+      request: ProcessAttachmentRequest,
+    ) =>
+      this.invokeCommand('practice_process_attachment', {
+        id: answerId,
+        request,
+        attachment_id: attachmentId,
+      }),
+    deleteAttachment: (answerId: string, attachmentId: string) =>
+      this.invokeCommand('practice_delete_attachment', {
+        id: answerId,
+        attachment_id: attachmentId,
+      }),
+    attachmentContent: (attachmentId: string, variant?: string) =>
+      this.invokeCommand('learning_attachment_content', {
+        attachment_id: attachmentId,
+        variant: variant ?? null,
+      }),
+    triggerRecognition: (
+      answerId: string,
+      request: TriggerRecognitionRequest,
+    ) =>
+      this.invokeCommand('practice_trigger_recognition', {
+        id: answerId,
+        request,
+      }),
+    confirmRecognition: (
+      answerId: string,
+      request: ConfirmRecognitionRequest,
+    ) =>
+      this.invokeCommand('practice_confirm_recognition', {
+        id: answerId,
+        request,
+      }),
+    recognitionCapabilities: () =>
+      this.invokeCommand('practice_recognition_capabilities'),
+  }
+
+  readonly grading: AqbClient['grading'] = {
+    list: (filter?: GradingFilter) =>
+      this.invokeCommand('grading_list', { request: filter ?? {} }),
+    get: (id: string) => this.invokeCommand('grading_get', { id }),
+    confirm: (id: string, idempotencyKey?: string) =>
+      this.invokeCommand('grading_confirm', {
+        id,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    adjust: (id: string, request: AdjustGradingRequest, idempotencyKey?: string) =>
+      this.invokeCommand('grading_adjust', {
+        id,
+        request,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    reject: (id: string, request: RejectGradingRequest, idempotencyKey?: string) =>
+      this.invokeCommand('grading_reject', {
+        id,
+        request,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    regrade: (id: string, idempotencyKey?: string) =>
+      this.invokeCommand('grading_regrade', {
+        id,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    batchConfirm: (request: BatchConfirmRequest) =>
+      this.invokeCommand('grading_batch_confirm', { request }),
+  }
+
+  readonly mistakes: AqbClient['mistakes'] = {
+    list: (filter?: MistakeFilter) =>
+      this.invokeCommand('mistakes_list', { request: filter ?? {} }),
+    update: (id: string, request: UpdateMistakeRequest) =>
+      this.invokeCommand('mistake_update', { id, request }),
+  }
+
+  readonly favorites: AqbClient['favorites'] = {
+    list: (filter?: FavoriteFilter) =>
+      this.invokeCommand('favorites_list', { request: filter ?? {} }),
+    create: (request: CreateFavoriteRequest) =>
+      this.invokeCommand('favorite_create', { request }),
+    update: (id: string, request: UpdateFavoriteRequest) =>
+      this.invokeCommand('favorite_update', { id, request }),
+    delete: async (id: string) => {
+      await this.invokeCommand('favorite_delete', { id })
+    },
+  }
+
+  readonly reviews: AqbClient['reviews'] = {
+    list: (filter?: ReviewFilter) =>
+      this.invokeCommand('reviews_list', { request: filter ?? {} }),
+    summary: () => this.invokeCommand('review_summary'),
+    get: (id: string) => this.invokeCommand('review_get', { id }),
+    events: (id: string) => this.invokeCommand('review_events', { id }),
+    allEvents: (filter?: ReviewEventFilter) =>
+      this.invokeCommand('reviews_events_all', { request: filter ?? {} }),
+    pause: (id: string) => this.invokeCommand('review_pause', { id }),
+    resume: (id: string) => this.invokeCommand('review_resume', { id }),
+    master: (id: string) => this.invokeCommand('review_master', { id }),
+    reopen: (id: string) => this.invokeCommand('review_reopen', { id }),
+    createSession: (
+      request: CreateReviewSessionRequest,
+      idempotencyKey?: string,
+    ) =>
+      this.invokeCommand('review_create_session', {
+        request,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+  }
+
+  readonly exams: AqbClient['exams'] = {
+    list: (filter?: ExamFilter) =>
+      this.invokeCommand('exams_list', { request: filter ?? {} }),
+    get: (id: string) => this.invokeCommand('exam_get', { id }),
+    create: (request: CreateExamRequest, idempotencyKey?: string) =>
+      this.invokeCommand('exam_create', {
+        request,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    update: (id: string, request: UpdateExamRequest) =>
+      this.invokeCommand('exam_update', { id, request }),
+    archive: (id: string) => this.invokeCommand('exam_archive', { id }),
+    restore: (id: string) => this.invokeCommand('exam_restore', { id }),
+    publish: (id: string) => this.invokeCommand('exam_publish', { id }),
+    startAttempt: (
+      id: string,
+      request?: StartExamRequest,
+      idempotencyKey?: string,
+    ) =>
+      this.invokeCommand('exam_start_attempt', {
+        id,
+        request: request ?? null,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+    listAttempts: (filter?: ExamAttemptFilter) =>
+      this.invokeCommand('exam_list_attempts', { request: filter ?? {} }),
+    getAttempt: (id: string) => this.invokeCommand('exam_get_attempt', { id }),
+    submitAttempt: (id: string, idempotencyKey?: string) =>
+      this.invokeCommand('exam_submit_attempt', {
+        id,
+        idempotency_key: idempotencyKey ?? null,
+      }),
+  }
+
+  readonly statistics: AqbClient['statistics'] = {
+    overview: (query?: StatsQuery) =>
+      this.invokeCommand('statistics_overview', { request: query ?? {} }),
+    trends: (query?: StatsTrendsQuery) =>
+      this.invokeCommand('statistics_trends', { request: query ?? {} }),
+    knowledgePoints: (query?: StatsQuery) =>
+      this.invokeCommand('statistics_knowledge_points', {
+        request: query ?? {},
+      }),
+    mistakes: (query?: StatsQuery) =>
+      this.invokeCommand('statistics_mistakes', { request: query ?? {} }),
+    rebuild: () => this.invokeCommand('statistics_rebuild'),
+  }
+
+  readonly settings: AqbClient['settings'] = {
+    get: () => this.invokeCommand('learning_settings_get'),
+    update: (request: UpdateLearningSettingsRequest) =>
+      this.invokeCommand('learning_settings_update', { request }),
   }
 
   getInfo(): Promise<AppInfo> {

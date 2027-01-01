@@ -550,6 +550,14 @@ export interface MockClientOverrides {
     knowledgeExtractions?: Partial<AqbClient['ai']['knowledgeExtractions']>
     generations?: Partial<AqbClient['ai']['generations']>
   }
+  practice?: Partial<AqbClient['practice']>
+  grading?: Partial<AqbClient['grading']>
+  mistakes?: Partial<AqbClient['mistakes']>
+  favorites?: Partial<AqbClient['favorites']>
+  reviews?: Partial<AqbClient['reviews']>
+  exams?: Partial<AqbClient['exams']>
+  statistics?: Partial<AqbClient['statistics']>
+  settings?: Partial<AqbClient['settings']>
 }
 
 export function makeMockClient(
@@ -703,6 +711,183 @@ export function makeMockClient(
         reject: vi.fn(async () => mockGenerationReviewResult()),
       },
     },
+    practice: {
+      preview: vi.fn(async () => ({
+        valid: true,
+        mode: 'sequential',
+        available: 0,
+        requested: 0,
+        selected_count: 0,
+        missing_question_ids: [],
+        shortage: false,
+        random_seed: null,
+        questions: [],
+      })),
+      create: vi.fn(async () => ({} as never)),
+      listSessions: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      getSession: vi.fn(async () => ({} as never)),
+      saveAnswer: vi.fn(async () => ({} as never)),
+      submit: vi.fn(async () => ({} as never)),
+      pause: vi.fn(async () => ({} as never)),
+      resume: vi.fn(async () => ({} as never)),
+      finish: vi.fn(async () => ({} as never)),
+      uploadAttachments: vi.fn(async () => ({
+        answer_id: '',
+        attachments: [],
+      })),
+      reorderAttachments: vi.fn(async () => ({
+        answer_id: '',
+        attachments: [],
+      })),
+      processAttachment: vi.fn(async () => ({
+        answer_id: '',
+        attachments: [],
+      })),
+      deleteAttachment: vi.fn(async () => ({
+        answer_id: '',
+        attachments: [],
+      })),
+      attachmentContent: vi.fn(async () => ({
+        mime_type: 'image/png',
+        content_base64: '',
+      })),
+      triggerRecognition: vi.fn(async () => ({
+        job_id: '',
+        recognition_status: 'pending',
+        attachment_ids: [],
+      })),
+      confirmRecognition: vi.fn(async () => ({
+        answer_id: '',
+        recognition_status: 'confirmed',
+        answer_text: '',
+        recognition_confirmed_at: 0,
+      })),
+      recognitionCapabilities: vi.fn(async () => ({
+        ocr_available: false,
+        ocr_message: null,
+        vision_available: false,
+        vision_message: null,
+      })),
+    },
+    grading: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      get: vi.fn(async () => ({} as never)),
+      confirm: vi.fn(async () => ({} as never)),
+      adjust: vi.fn(async () => ({} as never)),
+      reject: vi.fn(async () => ({} as never)),
+      regrade: vi.fn(async () => ({} as never)),
+      batchConfirm: vi.fn(async () => ({ succeeded: [], failed: [] })),
+    },
+    mistakes: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      update: vi.fn(async () => ({} as never)),
+    },
+    favorites: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      create: vi.fn(async () => ({} as never)),
+      update: vi.fn(async () => ({} as never)),
+      delete: vi.fn(async () => {}),
+    },
+    reviews: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      summary: vi.fn(async () => ({} as never)),
+      get: vi.fn(async () => ({} as never)),
+      events: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      allEvents: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      pause: vi.fn(async () => ({} as never)),
+      resume: vi.fn(async () => ({} as never)),
+      master: vi.fn(async () => ({} as never)),
+      reopen: vi.fn(async () => ({} as never)),
+      createSession: vi.fn(async () => ({} as never)),
+    },
+    exams: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      get: vi.fn(async () => ({} as never)),
+      create: vi.fn(async () => ({} as never)),
+      update: vi.fn(async () => ({} as never)),
+      archive: vi.fn(async () => ({} as never)),
+      restore: vi.fn(async () => ({} as never)),
+      publish: vi.fn(async () => ({} as never)),
+      startAttempt: vi.fn(async () => ({} as never)),
+      listAttempts: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      getAttempt: vi.fn(async () => ({} as never)),
+      submitAttempt: vi.fn(async () => ({} as never)),
+    },
+    statistics: {
+      overview: vi.fn(async () => ({} as never)),
+      trends: vi.fn(async () => ({} as never)),
+      knowledgePoints: vi.fn(async () => ({ items: [] })),
+      mistakes: vi.fn(async () => ({} as never)),
+      rebuild: vi.fn(async () => ({} as never)),
+    },
+    settings: {
+      get: vi.fn(async () => ({
+        settings: {
+          review_include_exams: false,
+          exam_auto_submit_on_timeout: true,
+          stats_timezone: 'Asia/Shanghai',
+          stats_subjective_correct_ratio: 0.6,
+        },
+        sm2_policy: {
+          initial_interval_days: 1,
+          ease_default: 2.5,
+          min_ease: 1.3,
+          mastered_interval_days: 21,
+        },
+        stats_state: {
+          timezone: 'Asia/Shanghai',
+          subjective_correct_ratio: 0.6,
+          caliber_version: 1,
+          rebuilt_at: 0,
+        },
+      })),
+      update: vi.fn(async () => ({} as never)),
+    },
   }
 
   return {
@@ -763,5 +948,13 @@ export function makeMockClient(
         ...overrides.ai?.generations,
       },
     },
+    practice: { ...client.practice, ...overrides.practice },
+    grading: { ...client.grading, ...overrides.grading },
+    mistakes: { ...client.mistakes, ...overrides.mistakes },
+    favorites: { ...client.favorites, ...overrides.favorites },
+    reviews: { ...client.reviews, ...overrides.reviews },
+    exams: { ...client.exams, ...overrides.exams },
+    statistics: { ...client.statistics, ...overrides.statistics },
+    settings: { ...client.settings, ...overrides.settings },
   }
 }
