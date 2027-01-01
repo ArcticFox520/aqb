@@ -185,6 +185,7 @@ pub trait DocumentFileStore: Send + Sync {
         relative_path: &str,
     ) -> Result<PathBuf, DocumentFileError>;
     async fn delete_page_image(&self, relative_path: &str) -> Result<bool, DocumentFileError>;
+    async fn delete_document(&self, relative_path: &str) -> Result<bool, DocumentFileError>;
 }
 
 #[async_trait]

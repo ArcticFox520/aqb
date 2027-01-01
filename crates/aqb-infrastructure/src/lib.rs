@@ -10,6 +10,7 @@ use thiserror::Error;
 pub mod backup;
 pub mod content;
 pub mod database;
+pub mod document;
 pub mod files;
 pub mod paths;
 pub mod repositories;
@@ -17,6 +18,7 @@ pub mod secrets;
 
 pub use backup::{BackupError, BackupFileEntry, BackupManifest, BackupOptions, BackupService};
 pub use database::{Database, StorageError};
+pub use document::{FileDocumentFileStore, SqliteDocumentRepository};
 pub use files::{FileStorage, FileStorageError, StorageArea, StoredFile};
 pub use paths::DataPaths;
 pub use secrets::{SecretError, SecretStore};

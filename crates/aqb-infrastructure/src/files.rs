@@ -149,6 +149,29 @@ impl FileStorage {
         }
     }
 
+    /// Resolve an existing file inside a storage area to a canonical absolute
+    /// path. Traversal, absolute paths and symlink escapes are rejected.
+    pub fn resolve_path(
+        &self,
+        area: StorageArea,
+        relative_path: &str,
+    ) -> Result<PathBuf, FileStorageError> {
+        let relative = validate_relative_path(relative_path)?;
+        let dir = self.area_dir(area)?;
+        let target = dir.join(relative);
+        let resolved = target.canonicalize().map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                FileStorageError::NotFound(relative_path.to_owned())
+            } else {
+                FileStorageError::Io(error)
+            }
+        })?;
+        if !resolved.starts_with(&dir) {
+            return Err(FileStorageError::OutsideArea(relative_path.to_owned()));
+        }
+        Ok(resolved)
+    }
+
     /// Create (if needed) and resolve the storage area directory.
     fn prepare_area(&self, area: StorageArea) -> Result<PathBuf, FileStorageError> {
         let dir = area.dir(&self.paths);

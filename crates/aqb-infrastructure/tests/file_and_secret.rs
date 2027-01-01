@@ -63,6 +63,57 @@ fn file_storage_rejects_path_traversal_and_absolute_paths() {
     }
 }
 
+#[test]
+fn file_storage_resolve_path_returns_inside_paths_and_rejects_escapes() {
+    let temp = tempdir().expect("tempdir");
+    let paths = DataPaths::new(temp.path().join("aqb-next"));
+    let storage = FileStorage::new(paths.clone());
+
+    let stored = storage
+        .save(StorageArea::Documents, Some("doc.pdf"), b"document")
+        .expect("save");
+    let resolved = storage
+        .resolve_path(StorageArea::Documents, &stored.relative_path)
+        .expect("resolve");
+    assert!(resolved.is_absolute());
+    assert_eq!(
+        resolved,
+        paths
+            .documents_dir()
+            .join(&stored.relative_path)
+            .canonicalize()
+            .expect("canonical")
+    );
+    assert_eq!(
+        storage
+            .read(StorageArea::Documents, &stored.relative_path)
+            .expect("read"),
+        b"document"
+    );
+
+    for path in ["../escape.txt", "nested/../../escape.txt", "/etc/passwd"] {
+        assert!(
+            storage.resolve_path(StorageArea::Documents, path).is_err(),
+            "path must be rejected: {path}"
+        );
+    }
+    assert!(storage
+        .resolve_path(StorageArea::Documents, "missing.pdf")
+        .is_err());
+
+    #[cfg(unix)]
+    {
+        let outside = temp.path().join("outside.pdf");
+        std::fs::write(&outside, b"outside").expect("write outside");
+        let link = paths.documents_dir().join("escape.pdf");
+        std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+        assert!(storage
+            .resolve_path(StorageArea::Documents, "escape.pdf")
+            .is_err());
+        assert!(outside.exists());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn file_storage_rejects_symlink_escapes() {

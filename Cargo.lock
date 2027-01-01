@@ -142,10 +142,13 @@ dependencies = [
  "aqb-domain",
  "async-trait",
  "base64 0.23.1",
+ "hex",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.30",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
