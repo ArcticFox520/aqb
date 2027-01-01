@@ -63,8 +63,13 @@ def main(argv: list[str] | None = None) -> int:
 
     worker_process: subprocess.Popen | None = None
     if not args.no_worker:
+        worker_command = (
+            [sys.executable, "--aqb-worker"]
+            if getattr(sys, "frozen", False)
+            else [sys.executable, "-m", "app.worker"]
+        )
         worker_process = subprocess.Popen(
-            [sys.executable, "-m", "app.worker"],
+            worker_command,
             cwd=str(BACKEND_DIR),
             env=os.environ.copy(),
         )
