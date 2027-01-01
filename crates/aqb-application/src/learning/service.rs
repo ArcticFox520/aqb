@@ -40,8 +40,9 @@ use super::dto::{
     UpdateMistakeRequest, UploadAttachmentsRequest,
 };
 use super::dto::{
-    LearningSettings, StatsKnowledgePoints, StatsMistakeDistribution, StatsOverview, StatsQuery,
-    StatsRebuildResult, StatsTrends, StatsTrendsQuery, UpdateLearningSettingsRequest,
+    LearningSettings, LearningSettingsView, Sm2Policy, StatsKnowledgePoints,
+    StatsMistakeDistribution, StatsOverview, StatsQuery, StatsRebuildResult, StatsStateView,
+    StatsTrends, StatsTrendsQuery, UpdateLearningSettingsRequest,
 };
 use super::error::LearningError;
 use super::images::{AnswerFileStore, AnswerImageProcessor, ImageOcr, ProcessImageSpec};
@@ -1697,6 +1698,21 @@ impl LearningService {
         self.repo.save_learning_settings(&settings, now).await?;
         self.repo.rebuild_stats(now).await?;
         Ok(settings)
+    }
+
+    pub async fn learning_settings_view(&self) -> Result<LearningSettingsView, LearningError> {
+        let settings = self.get_learning_settings().await?;
+        let stats_state = self.repo.stats_state().await?;
+        Ok(LearningSettingsView {
+            settings,
+            sm2_policy: Sm2Policy {
+                initial_interval_days: 1.0,
+                ease_default: 2.5,
+                min_ease: 1.3,
+                mastered_interval_days: 21.0,
+            },
+            stats_state,
+        })
     }
 
     pub async fn stats_rebuild(&self) -> Result<StatsRebuildResult, LearningError> {

@@ -19,6 +19,7 @@ mod ai;
 mod content;
 mod documents;
 mod jobs;
+mod learning;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -78,6 +79,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .merge(documents::router())
         .merge(jobs::router())
         .merge(ai::router())
+        .merge(learning::router())
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(with_request_id))
@@ -139,7 +141,16 @@ pub(crate) fn error_response(
 
 pub(crate) fn app_error_response(request_id: RequestId, error: AppError) -> Response {
     let status = error_status(error.code);
-    error_response(request_id, status, error.code, &error.message)
+    (
+        status,
+        Json(ErrorEnvelope {
+            code: error.code.as_i32(),
+            message: error.message,
+            data: error.data,
+            request_id: request_id.0,
+        }),
+    )
+        .into_response()
 }
 
 pub(crate) fn parse_json<T>(

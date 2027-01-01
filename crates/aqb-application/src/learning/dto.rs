@@ -238,6 +238,7 @@ pub struct FinishPracticeRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PracticeSessionFilter {
     pub session_type: Option<String>,
     pub status: Option<String>,
@@ -261,6 +262,7 @@ impl Default for PracticeSessionFilter {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GradingFilter {
     pub status: Option<String>,
     pub method: Option<String>,
@@ -496,6 +498,7 @@ pub struct AnswerAttachmentsResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MistakeFilter {
     pub mastered: Option<bool>,
     pub bank_id: Option<String>,
@@ -545,6 +548,7 @@ pub struct UpdateMistakeRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FavoriteFilter {
     pub bank_id: Option<String>,
     pub question_type: Option<String>,
@@ -591,6 +595,7 @@ pub struct UpdateFavoriteRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReviewFilter {
     pub status: Option<String>,
     pub due_before: Option<i64>,
@@ -699,6 +704,7 @@ pub struct ReviewEventView {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReviewEventFilter {
     pub schedules: Vec<String>,
     pub question_id: Option<String>,
@@ -872,6 +878,7 @@ pub struct CreateExamResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ExamFilter {
     pub status: Option<String>,
     pub page: i64,
@@ -910,6 +917,7 @@ pub struct ExamAttemptDetail {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ExamAttemptFilter {
     pub exam_id: Option<String>,
     pub status: Option<String>,
@@ -954,6 +962,7 @@ pub struct LearningSettings {
 pub type UpdateLearningSettingsRequest = LearningSettings;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StatsQuery {
     pub from_date: Option<String>,
     pub to_date: Option<String>,
@@ -963,6 +972,7 @@ pub struct StatsQuery {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StatsTrendsQuery {
     pub from_date: Option<String>,
     pub to_date: Option<String>,
@@ -1054,4 +1064,11 @@ pub struct StatsStateView {
 pub struct StatsRebuildResult {
     pub rows: i64,
     pub state: StatsStateView,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LearningSettingsView {
+    pub settings: LearningSettings,
+    pub sm2_policy: Sm2Policy,
+    pub stats_state: StatsStateView,
 }

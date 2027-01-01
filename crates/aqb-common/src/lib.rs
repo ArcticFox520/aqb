@@ -77,6 +77,7 @@ pub struct HealthReport {
 pub struct AppError {
     pub code: ErrorCode,
     pub message: String,
+    pub data: Option<serde_json::Value>,
 }
 
 impl AppError {
@@ -84,7 +85,13 @@ impl AppError {
         Self {
             code,
             message: message.into(),
+            data: None,
         }
+    }
+
+    pub fn with_data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
     }
 }
 
@@ -93,6 +100,8 @@ impl AppError {
 pub struct CommandError {
     pub code: i32,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 impl CommandError {
@@ -100,6 +109,7 @@ impl CommandError {
         Self {
             code: code.as_i32(),
             message: message.into(),
+            data: None,
         }
     }
 }
@@ -109,6 +119,7 @@ impl From<AppError> for CommandError {
         Self {
             code: error.code.as_i32(),
             message: error.message,
+            data: error.data,
         }
     }
 }
