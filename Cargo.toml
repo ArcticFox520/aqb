@@ -22,10 +22,13 @@ publish = false
 
 [workspace.dependencies]
 aqb-api = { path = "crates/aqb-api" }
+aqb-ai = { path = "crates/aqb-ai" }
 aqb-application = { path = "crates/aqb-application" }
 aqb-common = { path = "crates/aqb-common" }
+aqb-document = { path = "crates/aqb-document" }
 aqb-domain = { path = "crates/aqb-domain" }
 aqb-infrastructure = { path = "crates/aqb-infrastructure" }
+aqb-jobs = { path = "crates/aqb-jobs" }
 aqb-security = { path = "crates/aqb-security" }
 anyhow = "1.0"
 async-trait = "0.1.96"

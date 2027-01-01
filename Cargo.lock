@@ -229,9 +229,12 @@ dependencies = [
 name = "aqb-infrastructure"
 version = "0.1.0"
 dependencies = [
+ "aqb-ai",
  "aqb-application",
  "aqb-common",
+ "aqb-document",
  "aqb-domain",
+ "aqb-jobs",
  "aqb-security",
  "async-trait",
  "base64 0.23.1",

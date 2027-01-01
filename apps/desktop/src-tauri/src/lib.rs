@@ -4,30 +4,27 @@ pub mod commands;
 pub mod commands_content;
 
 use std::path::Path;
-use std::sync::Arc;
 
-use aqb_application::content::ContentService;
-use aqb_application::Application;
-use aqb_infrastructure::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
+use aqb_infrastructure::bootstrap::{build_application, AppRuntime};
 use aqb_infrastructure::{DataPaths, Database, StorageError};
 use commands::DesktopState;
 use tauri::Manager;
 
 /// Bootstrap the desktop state from its own app-data directory.
-pub fn initialize_desktop_state(root: &Path) -> Result<DesktopState, StorageError> {
+pub fn initialize_desktop_runtime(root: &Path) -> Result<AppRuntime, StorageError> {
     let paths = DataPaths::new(root);
     paths.ensure()?;
-    let database = tauri::async_runtime::block_on(async {
+    tauri::async_runtime::block_on(async move {
         let database = Database::connect(&paths.database_path()).await?;
         database.migrate().await?;
-        Ok::<_, StorageError>(database)
-    })?;
-    let repository = Arc::new(SqliteContentRepository::new(database.clone()));
-    let codec = Arc::new(SpreadsheetQuestionCodec);
-    let content = Arc::new(ContentService::new(repository.clone(), repository, codec));
-    Ok(DesktopState::new(Arc::new(
-        Application::with_storage(Arc::new(database)).with_content(content),
-    )))
+        build_application(paths, database).await
+    })
+}
+
+/// Bootstrap only the desktop state (commands/tests that do not start a worker).
+pub fn initialize_desktop_state(root: &Path) -> Result<DesktopState, StorageError> {
+    let runtime = initialize_desktop_runtime(root)?;
+    Ok(DesktopState::new(runtime.application))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -35,8 +32,12 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let root = app.path().app_data_dir()?;
-            let state = initialize_desktop_state(&root)?;
-            app.manage(state);
+            let runtime = initialize_desktop_runtime(&root)?;
+            let worker = runtime.worker.clone();
+            tauri::async_runtime::spawn(async move {
+                worker.run().await;
+            });
+            app.manage(DesktopState::new(runtime.application));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

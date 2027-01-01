@@ -6,9 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+aqb-ai.workspace = true
 aqb-application.workspace = true
 aqb-common.workspace = true
+aqb-document.workspace = true
 aqb-domain.workspace = true
+aqb-jobs.workspace = true
 aqb-security.workspace = true
 async-trait.workspace = true
 base64.workspace = true

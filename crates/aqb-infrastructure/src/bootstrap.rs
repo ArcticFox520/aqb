@@ -1,0 +1,143 @@
+//! Shared application assembly for the HTTP server and desktop adapters.
+
+use std::sync::Arc;
+
+use aqb_ai::{DefaultPromptBuilder, OpenAiCompatibleClient};
+use aqb_application::ai::{AiClient, AiPromptBuilder, AiService};
+use aqb_application::content::ContentService;
+use aqb_application::document::{
+    DocumentLimits, DocumentOcrHandler, DocumentParseHandler, DocumentService,
+};
+use aqb_application::generation::{
+    GenerationConfig, GenerationService, KnowledgeExtractionHandler, QuestionGenerationHandler,
+};
+use aqb_application::jobs::JobService;
+use aqb_application::Application;
+use aqb_document::{DocumentEngineOptions, ExternalDocumentParser};
+use aqb_domain::JobKind;
+use aqb_jobs::{JobDispatcher, JobWorker, WorkerConfig};
+
+use crate::ai::{SecretApiKeyStore, SqliteAiRepository};
+use crate::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
+use crate::document::{FileDocumentFileStore, SqliteDocumentRepository};
+use crate::files::FileStorage;
+use crate::generation::SqliteGenerationRepository;
+use crate::paths::DataPaths;
+use crate::repositories::{SqliteJobRepository, SqliteSettingsRepository};
+use crate::secrets::SecretStore;
+use crate::{Database, StorageError};
+
+#[derive(Clone)]
+pub struct AppRuntime {
+    pub application: Arc<Application>,
+    pub worker: Arc<JobWorker>,
+}
+
+/// Build all Phase 4 services, job handlers and the worker from shared storage.
+pub async fn build_application(
+    paths: DataPaths,
+    database: Database,
+) -> Result<AppRuntime, StorageError> {
+    paths.ensure()?;
+    let chunk_max_chars = chunk_max_chars_from_env();
+    let limits = DocumentLimits {
+        chunk_max_chars,
+        ..DocumentLimits::default()
+    };
+    let generation_config = GenerationConfig {
+        chunk_max_chars,
+        ..GenerationConfig::default()
+    };
+
+    let storage = FileStorage::new(paths.clone());
+    let content_repository = Arc::new(SqliteContentRepository::new(database.clone()));
+    let content = Arc::new(ContentService::new(
+        content_repository.clone(),
+        content_repository,
+        Arc::new(SpreadsheetQuestionCodec),
+    ));
+
+    let document_repository = Arc::new(SqliteDocumentRepository::new(database.clone()));
+    let job_repository = Arc::new(SqliteJobRepository::new(database.clone()));
+    let files = Arc::new(FileDocumentFileStore::new(storage));
+    let parser = Arc::new(ExternalDocumentParser::new(
+        DocumentEngineOptions::default(),
+        limits.clone(),
+    ));
+    let document_service = Arc::new(DocumentService::new(
+        document_repository.clone(),
+        files,
+        parser,
+        job_repository.clone(),
+        limits,
+    ));
+
+    let secret_store = Arc::new(SecretStore::open(&paths)?);
+    let key_store = Arc::new(SecretApiKeyStore::new(secret_store));
+    let ai_repository = Arc::new(SqliteAiRepository::new(database.clone()));
+    let settings_repository = Arc::new(SqliteSettingsRepository::new(database.clone()));
+    let ai_client: Arc<dyn AiClient> = Arc::new(OpenAiCompatibleClient::new());
+    let prompt_builder: Arc<dyn AiPromptBuilder> = Arc::new(DefaultPromptBuilder);
+    let ai_service = Arc::new(AiService::new(
+        ai_repository,
+        settings_repository,
+        key_store,
+        ai_client.clone(),
+    ));
+
+    let generation_repository = Arc::new(SqliteGenerationRepository::new(database.clone()));
+    let generation_service = Arc::new(GenerationService::new(
+        generation_repository,
+        content.clone(),
+        document_repository,
+        ai_service.clone(),
+        prompt_builder,
+        ai_client,
+        generation_config,
+    ));
+
+    let job_service = Arc::new(JobService::new(job_repository.clone()));
+    let mut dispatcher = JobDispatcher::new();
+    dispatcher.register(
+        JobKind::DocumentParse,
+        Arc::new(DocumentParseHandler::new(document_service.clone())),
+    );
+    dispatcher.register(
+        JobKind::Ocr,
+        Arc::new(DocumentOcrHandler::new(document_service.clone())),
+    );
+    dispatcher.register(
+        JobKind::KnowledgeExtraction,
+        Arc::new(KnowledgeExtractionHandler::new(generation_service.clone())),
+    );
+    dispatcher.register(
+        JobKind::QuestionGeneration,
+        Arc::new(QuestionGenerationHandler::new(generation_service.clone())),
+    );
+    let worker = Arc::new(JobWorker::new(
+        job_repository,
+        Arc::new(dispatcher),
+        WorkerConfig::default(),
+    ));
+
+    let application = Arc::new(
+        Application::with_storage(Arc::new(database))
+            .with_content(content)
+            .with_documents(document_service)
+            .with_ai(ai_service)
+            .with_generations(generation_service)
+            .with_jobs(job_service),
+    );
+    Ok(AppRuntime {
+        application,
+        worker,
+    })
+}
+
+fn chunk_max_chars_from_env() -> usize {
+    std::env::var("AQB_NEXT_CHUNK_MAX_CHARS")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(12_000)
+}

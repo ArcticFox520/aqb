@@ -13,7 +13,11 @@ pub mod generation;
 pub mod jobs;
 pub mod repositories;
 
+use ai::AiService;
 use content::ContentService;
+use document::DocumentService;
+use generation::GenerationService;
+use jobs::JobService;
 
 /// Port used to check whether the backing storage is reachable.
 #[async_trait]
@@ -27,6 +31,10 @@ pub struct Application {
     info: AppInfo,
     storage: Option<Arc<dyn StorageHealth>>,
     content: Option<Arc<ContentService>>,
+    documents: Option<Arc<DocumentService>>,
+    ai: Option<Arc<AiService>>,
+    generations: Option<Arc<GenerationService>>,
+    jobs: Option<Arc<JobService>>,
 }
 
 impl fmt::Debug for Application {
@@ -36,6 +44,10 @@ impl fmt::Debug for Application {
             .field("info", &self.info)
             .field("has_storage", &self.storage.is_some())
             .field("has_content", &self.content.is_some())
+            .field("has_documents", &self.documents.is_some())
+            .field("has_ai", &self.ai.is_some())
+            .field("has_generations", &self.generations.is_some())
+            .field("has_jobs", &self.jobs.is_some())
             .finish()
     }
 }
@@ -46,19 +58,41 @@ impl Application {
             info: AppInfo::current(),
             storage: None,
             content: None,
+            documents: None,
+            ai: None,
+            generations: None,
+            jobs: None,
         }
     }
 
     pub fn with_storage(storage: Arc<dyn StorageHealth>) -> Self {
-        Self {
-            info: AppInfo::current(),
-            storage: Some(storage),
-            content: None,
-        }
+        let mut application = Self::new();
+        application.storage = Some(storage);
+        application
     }
 
     pub fn with_content(mut self, content: Arc<ContentService>) -> Self {
         self.content = Some(content);
+        self
+    }
+
+    pub fn with_documents(mut self, documents: Arc<DocumentService>) -> Self {
+        self.documents = Some(documents);
+        self
+    }
+
+    pub fn with_ai(mut self, ai: Arc<AiService>) -> Self {
+        self.ai = Some(ai);
+        self
+    }
+
+    pub fn with_generations(mut self, generations: Arc<GenerationService>) -> Self {
+        self.generations = Some(generations);
+        self
+    }
+
+    pub fn with_jobs(mut self, jobs: Arc<JobService>) -> Self {
+        self.jobs = Some(jobs);
         self
     }
 
@@ -70,6 +104,30 @@ impl Application {
         self.content
             .as_deref()
             .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "内容服务不可用"))
+    }
+
+    pub fn documents(&self) -> Result<&DocumentService, AppError> {
+        self.documents
+            .as_deref()
+            .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "文档服务不可用"))
+    }
+
+    pub fn ai(&self) -> Result<&AiService, AppError> {
+        self.ai
+            .as_deref()
+            .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "AI 服务不可用"))
+    }
+
+    pub fn generations(&self) -> Result<&GenerationService, AppError> {
+        self.generations
+            .as_deref()
+            .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "生成服务不可用"))
+    }
+
+    pub fn jobs(&self) -> Result<&JobService, AppError> {
+        self.jobs
+            .as_deref()
+            .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "任务服务不可用"))
     }
 
     pub async fn health(&self) -> HealthReport {

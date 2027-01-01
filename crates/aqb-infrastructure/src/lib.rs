@@ -9,6 +9,7 @@ use thiserror::Error;
 
 pub mod ai;
 pub mod backup;
+pub mod bootstrap;
 pub mod content;
 pub mod database;
 pub mod document;

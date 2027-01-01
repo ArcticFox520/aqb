@@ -1,10 +1,7 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use aqb_api::router;
-use aqb_application::content::ContentService;
-use aqb_application::Application;
-use aqb_infrastructure::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
+use aqb_infrastructure::bootstrap::{build_application, AppRuntime};
 use aqb_infrastructure::{DataPaths, Database, ServerConfig};
 use clap::Parser;
 use tokio::net::TcpListener;
@@ -43,7 +40,12 @@ async fn main() -> anyhow::Result<()> {
     }
     let address = config.socket_addr()?;
 
-    let application = Arc::new(initialize_application(&config).await?);
+    let runtime = initialize_runtime(&config).await?;
+    let application = runtime.application.clone();
+    let worker = runtime.worker.clone();
+    tokio::spawn(async move {
+        worker.run().await;
+    });
     let app = router(application);
     let listener = TcpListener::bind(address).await?;
     let database_path = DataPaths::new(&config.data_dir).database_path();
@@ -65,15 +67,12 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn initialize_application(config: &ServerConfig) -> anyhow::Result<Application> {
+async fn initialize_runtime(config: &ServerConfig) -> anyhow::Result<AppRuntime> {
     let paths = DataPaths::new(&config.data_dir);
     paths.ensure()?;
     let database = Database::connect(&paths.database_path()).await?;
     database.migrate().await?;
-    let repository = Arc::new(SqliteContentRepository::new(database.clone()));
-    let codec = Arc::new(SpreadsheetQuestionCodec);
-    let content = Arc::new(ContentService::new(repository.clone(), repository, codec));
-    Ok(Application::with_storage(Arc::new(database)).with_content(content))
+    Ok(build_application(paths, database).await?)
 }
 
 fn initialize_logging() {
@@ -117,7 +116,7 @@ mod tests {
     use aqb_infrastructure::ServerConfig;
     use clap::Parser;
 
-    use super::{initialize_application, Args};
+    use super::{initialize_runtime, Args};
 
     #[test]
     fn cli_defaults_do_not_override_the_safe_configuration() {
@@ -141,12 +140,16 @@ mod tests {
             ..ServerConfig::default()
         };
 
-        let application = initialize_application(&config)
-            .await
-            .expect("server bootstrap");
+        let runtime = initialize_runtime(&config).await.expect("server bootstrap");
+        let application = &runtime.application;
 
         assert!(config.data_dir.join("data").join("aqb.db").is_file());
         assert_eq!(application.health().await.status, HealthStatus::Ok);
         assert!(application.content().is_ok());
+        assert!(application.documents().is_ok());
+        assert!(application.ai().is_ok());
+        assert!(application.generations().is_ok());
+        assert!(application.jobs().is_ok());
+        assert!(runtime.worker.run_once().await.expect("worker").is_none());
     }
 }

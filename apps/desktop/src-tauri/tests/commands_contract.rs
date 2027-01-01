@@ -3,7 +3,7 @@ use std::sync::Arc;
 use aqb_application::{Application, StorageHealth};
 use aqb_common::HealthStatus;
 use aqb_desktop_lib::commands::{health_for, info_for};
-use aqb_desktop_lib::initialize_desktop_state;
+use aqb_desktop_lib::{initialize_desktop_runtime, initialize_desktop_state};
 use aqb_infrastructure::{DataPaths, ServerConfig};
 use async_trait::async_trait;
 use tauri::Manager;
@@ -48,6 +48,26 @@ fn desktop_bootstrap_creates_and_migrates_its_database() {
     let health = tauri::async_runtime::block_on(state.application().health());
     assert_eq!(health.status, HealthStatus::Ok);
     assert!(state.application().content().is_ok());
+    assert!(state.application().documents().is_ok());
+    assert!(state.application().ai().is_ok());
+    assert!(state.application().generations().is_ok());
+    assert!(state.application().jobs().is_ok());
+}
+
+#[test]
+fn desktop_runtime_builds_all_services_and_a_worker() {
+    let temp = tempdir().expect("tempdir");
+    let root = temp.path().join("com.aqb.next");
+
+    let runtime = initialize_desktop_runtime(&root).expect("desktop runtime");
+
+    assert!(runtime.application.documents().is_ok());
+    assert!(runtime.application.ai().is_ok());
+    assert!(runtime.application.generations().is_ok());
+    assert!(runtime.application.jobs().is_ok());
+    assert!(tauri::async_runtime::block_on(runtime.worker.run_once())
+        .expect("worker iteration")
+        .is_none());
 }
 
 #[test]

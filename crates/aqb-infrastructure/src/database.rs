@@ -18,6 +18,8 @@ pub enum StorageError {
     Migration(#[from] MigrateError),
     #[error("filesystem error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("secret store error: {0}")]
+    Secret(#[from] crate::secrets::SecretError),
 }
 
 #[derive(Debug, Clone)]
