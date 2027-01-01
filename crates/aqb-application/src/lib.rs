@@ -7,6 +7,7 @@ use aqb_common::{AppError, AppInfo, ErrorCode, HealthReport, HealthStatus};
 use async_trait::async_trait;
 
 pub mod content;
+pub mod document;
 pub mod jobs;
 pub mod repositories;
 
