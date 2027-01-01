@@ -690,6 +690,22 @@ export function makeMockClient(
         page_size: 20,
       })),
       cancel: vi.fn(async () => mockJob({ status: 'cancelled' })),
+      subscribe: vi.fn(
+        async (
+          _id: string,
+          options: Parameters<AqbClient['jobs']['subscribe']>[1],
+        ) => {
+          void _id
+          if (options.signal?.aborted) {
+            return
+          }
+          await new Promise<void>((resolve) => {
+            options.signal?.addEventListener('abort', () => resolve(), {
+              once: true,
+            })
+          })
+        },
+      ),
     },
     ai: {
       providers: {

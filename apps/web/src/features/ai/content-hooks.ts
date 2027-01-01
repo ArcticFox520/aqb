@@ -84,14 +84,19 @@ export function useGenerations(filter: GenerationFilter = {}) {
   })
 }
 
-export function useGeneration(id?: string) {
+export function useGeneration(
+  id?: string,
+  options: { poll?: boolean } = {},
+) {
   const client = useAqbClient()
   return useQuery({
     queryKey: queryKeys.ai.generations.detail(id ?? ''),
     queryFn: () => client.ai.generations.get(id ?? ''),
     enabled: Boolean(id),
     refetchInterval: (query) =>
-      generationRefetchInterval(query.state.data),
+      options.poll === false
+        ? false
+        : generationRefetchInterval(query.state.data),
   })
 }
 

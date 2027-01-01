@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,11 +13,21 @@ import {
 import { QueryState } from '@/components/query-state'
 import { useJobLogs, isJobActive } from '@/features/jobs/content-hooks'
 import {
+  useJobSubscription,
+  type JobSubscriptionMode,
+} from '@/features/jobs/use-job-subscription'
+import {
   JOB_KIND_LABELS,
   JOB_LOG_LEVEL_LABELS,
   JOB_STATUS_LABELS,
 } from '@/features/jobs/labels'
 import type { GenerationDetailResponse } from '@/lib/contracts/ai'
+import type {
+  Job,
+  JobStatus,
+  JobStreamEvent,
+} from '@/lib/contracts/jobs'
+import { queryKeys } from '@/lib/query-keys'
 import { useGeneration } from './content-hooks'
 import { GenerationReview } from './generation-review'
 import {
@@ -28,6 +39,67 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
+}
+
+function patchGenerationJob(
+  queryClient: QueryClient,
+  generationId: string,
+  event: JobStreamEvent,
+): void {
+  if (event.type === 'snapshot') {
+    queryClient.setQueryData<GenerationDetailResponse>(
+      queryKeys.ai.generations.detail(generationId),
+      (current) =>
+        current === undefined
+          ? current
+          : { ...current, job: event.snapshot.job },
+    )
+    if (!isJobActive(event.snapshot.job.status)) {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.ai.generations.detail(generationId),
+      })
+    }
+    return
+  }
+  if (event.type !== 'event') {
+    return
+  }
+  const eventType = event.event.event_type
+  if (eventType === 'log') {
+    return
+  }
+  if (eventType === 'progress') {
+    const payload = asRecord(event.event.payload)
+    queryClient.setQueryData<GenerationDetailResponse>(
+      queryKeys.ai.generations.detail(generationId),
+      (current) => {
+        if (!current?.job) {
+          return current
+        }
+        const job: Job = {
+          ...current.job,
+          updated_at: event.event.created_at,
+        }
+        const progress = payload?.progress
+        if (typeof progress === 'number' && Number.isFinite(progress)) {
+          job.progress = Math.min(100, Math.max(0, progress))
+        }
+        const status = payload?.status
+        if (typeof status === 'string') {
+          job.status = status as JobStatus
+        }
+        const cancelRequested = payload?.cancel_requested
+        if (typeof cancelRequested === 'boolean') {
+          job.cancel_requested = cancelRequested
+        }
+        return { ...current, job }
+      },
+    )
+    return
+  }
+  void queryClient.invalidateQueries({
+    queryKey: queryKeys.ai.generations.detail(generationId),
+  })
 }
 
 function asArray(value: unknown): unknown[] {
@@ -186,7 +258,12 @@ function QuestionResultView({
 export function GenerationDetailPage() {
   const params = useParams<{ id: string }>()
   const id = params.id
-  const generationQuery = useGeneration(id)
+  const queryClient = useQueryClient()
+  const [subscriptionMode, setSubscriptionMode] =
+    useState<JobSubscriptionMode>('connecting')
+  const generationQuery = useGeneration(id, {
+    poll: subscriptionMode !== 'subscribed',
+  })
   const detail = generationQuery.data
   const job = detail?.job ?? null
   const jobId = job?.id ?? detail?.job_id ?? undefined
@@ -195,7 +272,21 @@ export function GenerationDetailPage() {
   const active = job
     ? isJobActive(job.status)
     : detail?.status === 'pending' || detail?.status === 'running'
-  const logsQuery = useJobLogs(jobId, logPage, logPageSize, active)
+  const liveMode = useJobSubscription(jobId, {
+    enabled: Boolean(jobId) && active,
+    onModeChange: setSubscriptionMode,
+    onEvent: (event) => {
+      if (id !== undefined) {
+        patchGenerationJob(queryClient, id, event)
+      }
+    },
+  })
+  const logsQuery = useJobLogs(
+    jobId,
+    logPage,
+    logPageSize,
+    active && liveMode !== 'subscribed',
+  )
   const logs = logsQuery.data?.items ?? []
   const logTotal = logsQuery.data?.total ?? 0
   const logPageCount = Math.max(1, Math.ceil(logTotal / logPageSize))

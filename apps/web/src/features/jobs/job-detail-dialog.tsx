@@ -12,6 +12,10 @@ import {
 import { QueryState } from '@/components/query-state'
 import { useJob, useJobLogs, isJobActive } from './content-hooks'
 import {
+  useJobSubscription,
+  type JobSubscriptionMode,
+} from './use-job-subscription'
+import {
   JOB_KIND_LABELS,
   JOB_LOG_LEVEL_LABELS,
   JOB_STATUS_LABELS,
@@ -148,10 +152,20 @@ export function JobDetailDialog({
   jobId,
 }: JobDetailDialogProps) {
   const [logPage, setLogPage] = useState(1)
-  const jobQuery = useJob(jobId)
+  const [subscriptionMode, setSubscriptionMode] =
+    useState<JobSubscriptionMode>('connecting')
+  const jobQuery = useJob(jobId, {
+    poll: subscriptionMode !== 'subscribed',
+  })
   const job = jobQuery.data
   const active = job !== undefined && isJobActive(job.status)
-  const logsQuery = useJobLogs(jobId, logPage, LOG_PAGE_SIZE, active)
+  const liveMode = useJobSubscription(jobId, {
+    enabled: active,
+    onModeChange: setSubscriptionMode,
+  })
+  const logsQuery = useJobLogs(jobId, logPage, LOG_PAGE_SIZE, active, {
+    poll: liveMode !== 'subscribed',
+  })
   const logs = logsQuery.data?.items ?? []
   const logTotal = logsQuery.data?.total ?? 0
   const logPageCount = Math.max(1, Math.ceil(logTotal / LOG_PAGE_SIZE))

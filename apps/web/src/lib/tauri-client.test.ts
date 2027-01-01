@@ -7,6 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 import { TauriAqbClient } from './tauri-client'
+import { mockJob } from '@/test/mock-client'
 
 describe('TauriAqbClient', () => {
   beforeEach(() => {
@@ -738,5 +739,66 @@ describe('TauriAqbClient phase 4 command mapping', () => {
         expect(invokeMock, testCase.name).toHaveBeenCalledWith(testCase.command)
       }
     }
+  })
+})
+
+describe('TauriAqbClient.jobs.subscribe', () => {
+  it('polls get_job and list_job_logs and emits snapshots until terminal', async () => {
+    const running = mockJob({
+      id: 'job-1',
+      status: 'running',
+      progress: 40,
+      updated_at: 100,
+    })
+    const succeeded = mockJob({
+      id: 'job-1',
+      status: 'succeeded',
+      progress: 100,
+      updated_at: 200,
+    })
+    let jobCalls = 0
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === 'get_job') {
+        jobCalls += 1
+        return jobCalls === 1 ? running : succeeded
+      }
+      if (command === 'list_job_logs') {
+        return {
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+        }
+      }
+      throw new Error(`unexpected command ${command}`)
+    })
+    const onEvent = vi.fn()
+    const promise = new TauriAqbClient().jobs.subscribe('job-1', {
+      onEvent,
+    })
+
+    await vi.waitFor(() => expect(onEvent).toHaveBeenCalledTimes(2), {
+      timeout: 2_500,
+    })
+    await promise
+    expect(jobCalls).toBe(2)
+    expect(invokeMock).toHaveBeenCalledWith('get_job', { id: 'job-1' })
+    expect(invokeMock).toHaveBeenCalledWith('list_job_logs', {
+      id: 'job-1',
+      page: 1,
+      page_size: 20,
+    })
+    expect(onEvent.mock.calls[0]?.[0]).toMatchObject({
+      type: 'snapshot',
+      snapshot: {
+        job: { id: 'job-1', status: 'running', progress: 40 },
+      },
+    })
+    expect(onEvent.mock.calls[1]?.[0]).toMatchObject({
+      type: 'snapshot',
+      snapshot: {
+        job: { id: 'job-1', status: 'succeeded', progress: 100 },
+      },
+    })
   })
 })

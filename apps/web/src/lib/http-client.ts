@@ -53,6 +53,7 @@ import type {
   RestorePrepareResult,
   RestoreStatus,
 } from './contracts/backups'
+import { parseJobStreamEvent, readSseStream } from './job-stream'
 import type {
   AdjustGradingRequest,
   AnswerAttachmentsResult,
@@ -375,6 +376,68 @@ export class HttpAqbClient implements AqbClient {
       }),
     cancel: (id) =>
       this.request<Job>(`/jobs/${idPath(id)}/cancel`, { method: 'POST' }),
+    subscribe: async (id, options) => {
+      const headers: Record<string, string> = {
+        Accept: 'text/event-stream',
+      }
+      if (options.lastEventId !== undefined && options.lastEventId !== null) {
+        headers['Last-Event-ID'] = String(options.lastEventId)
+      }
+      let response: Response
+      try {
+        response = await fetch(
+          `${this.baseUrl}/jobs/${idPath(id)}/events`,
+          {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers,
+            signal: options.signal,
+          },
+        )
+      } catch (error) {
+        if (isAbortError(error, options.signal)) {
+          return
+        }
+        throw new AqbClientError('无法连接任务事件流')
+      }
+      if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => null)
+        const envelope = isEnvelope(payload) ? payload : null
+        throw new AqbClientError(
+          envelope?.message ?? `请求失败（HTTP ${response.status}）`,
+          {
+            code: envelope?.code ?? null,
+            requestId:
+              envelope?.request_id ??
+              response.headers.get('X-Request-ID'),
+            status: response.status,
+            data: envelope?.data ?? null,
+          },
+        )
+      }
+      if (!response.body) {
+        throw new AqbClientError('任务事件流不可用', {
+          status: response.status,
+        })
+      }
+      try {
+        await readSseStream(
+          response.body,
+          (parsed) => {
+            const event = parseJobStreamEvent(parsed)
+            if (event !== null) {
+              options.onEvent(event)
+            }
+          },
+          options.signal,
+        )
+      } catch (error) {
+        if (isAbortError(error, options.signal)) {
+          return
+        }
+        throw new AqbClientError('任务事件流连接中断')
+      }
+    },
   }
 
   readonly ai: AiClient = {
@@ -854,6 +917,13 @@ export class HttpAqbClient implements AqbClient {
     }
     return envelope.data as T
   }
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  return (
+    signal?.aborted === true ||
+    (error instanceof Error && error.name === 'AbortError')
+  )
 }
 
 function filenameFromDisposition(value: string | null): string | null {

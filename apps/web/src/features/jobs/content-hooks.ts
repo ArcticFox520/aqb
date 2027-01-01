@@ -7,6 +7,10 @@ import { invalidatePrefix, queryKeys } from '@/lib/query-keys'
 
 export const ACTIVE_POLL_INTERVAL_MS = 2_000
 
+export interface JobQueryOptions {
+  poll?: boolean
+}
+
 export function isJobActive(status: JobStatus): boolean {
   return status === 'pending' || status === 'running'
 }
@@ -23,22 +27,24 @@ export function jobRefetchInterval(job?: Job): number | false {
     : false
 }
 
-export function useJobs(filter: JobFilter = {}) {
+export function useJobs(filter: JobFilter = {}, options: JobQueryOptions = {}) {
   const client = useAqbClient()
   return useQuery({
     queryKey: queryKeys.jobs.list(filter),
     queryFn: () => client.jobs.list(filter),
-    refetchInterval: (query) => jobsRefetchInterval(query.state.data),
+    refetchInterval: (query) =>
+      options.poll === false ? false : jobsRefetchInterval(query.state.data),
   })
 }
 
-export function useJob(id?: string) {
+export function useJob(id?: string, options: JobQueryOptions = {}) {
   const client = useAqbClient()
   return useQuery({
     queryKey: queryKeys.jobs.detail(id ?? ''),
     queryFn: () => client.jobs.get(id ?? ''),
     enabled: Boolean(id),
-    refetchInterval: (query) => jobRefetchInterval(query.state.data),
+    refetchInterval: (query) =>
+      options.poll === false ? false : jobRefetchInterval(query.state.data),
   })
 }
 
@@ -47,13 +53,19 @@ export function useJobLogs(
   page = 1,
   pageSize = 20,
   active = false,
+  options: JobQueryOptions = {},
 ) {
   const client = useAqbClient()
   return useQuery({
     queryKey: queryKeys.jobs.logs(id ?? '', page, pageSize),
     queryFn: () => client.jobs.logs(id ?? '', page, pageSize),
     enabled: Boolean(id),
-    refetchInterval: active ? ACTIVE_POLL_INTERVAL_MS : false,
+    refetchInterval:
+      options.poll === false
+        ? false
+        : active
+          ? ACTIVE_POLL_INTERVAL_MS
+          : false,
   })
 }
 

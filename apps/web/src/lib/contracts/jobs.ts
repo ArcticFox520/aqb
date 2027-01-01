@@ -60,3 +60,40 @@ export interface JobFilter {
   page?: number
   page_size?: number
 }
+
+export type JobEventType =
+  | 'created'
+  | 'started'
+  | 'progress'
+  | 'log'
+  | 'retried'
+  | 'succeeded'
+  | 'partial'
+  | 'failed'
+  | 'cancelled'
+  | 'reclaimed'
+
+export interface JobEvent {
+  id: number
+  job_id: string
+  event_type: JobEventType | string
+  payload: unknown
+  created_at: number
+}
+
+export interface JobSnapshot {
+  job: Job
+  logs: JobLog[]
+  latest_event_id: number
+}
+
+export type JobStreamEvent =
+  | { type: 'snapshot'; id: number | null; snapshot: JobSnapshot }
+  | { type: 'event'; id: number | null; event: JobEvent }
+  | { type: 'error'; id: number | null; message: string }
+
+export interface JobSubscriptionOptions {
+  lastEventId?: number | null
+  onEvent: (event: JobStreamEvent) => void
+  signal?: AbortSignal
+}

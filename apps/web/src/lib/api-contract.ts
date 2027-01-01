@@ -61,7 +61,12 @@ import type {
   DocumentPageDetail,
   DocumentParseRequest,
 } from './contracts/documents'
-import type { Job, JobFilter, JobLog } from './contracts/jobs'
+import type {
+  Job,
+  JobFilter,
+  JobLog,
+  JobSubscriptionOptions,
+} from './contracts/jobs'
 import type {
   AdjustGradingRequest,
   AnswerAttachmentsResult,
@@ -239,6 +244,7 @@ export interface JobsClient {
   get(id: string): Promise<Job>
   logs(id: string, page?: number, pageSize?: number): Promise<Page<JobLog>>
   cancel(id: string): Promise<Job>
+  subscribe(id: string, options: JobSubscriptionOptions): Promise<void>
 }
 
 export interface AiProvidersClient {

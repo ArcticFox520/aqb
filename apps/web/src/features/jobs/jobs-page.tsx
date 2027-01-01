@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,6 +22,10 @@ import type {
   JobStatus,
 } from '@/lib/contracts/jobs'
 import { isJobActive, useCancelJob, useJobs } from './content-hooks'
+import {
+  useJobSubscriptions,
+  type JobSubscriptionMode,
+} from './use-job-subscription'
 import {
   JOB_KIND_LABELS,
   JOB_STATUS_LABELS,
@@ -97,15 +102,33 @@ export function JobsPage() {
   const [filter, setFilter] = useState<JobFilter>(() => ({
     ...DEFAULT_FILTER,
   }))
+  const queryClient = useQueryClient()
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
-  const jobsQuery = useJobs(filter)
+  const [subscriptionMode, setSubscriptionMode] =
+    useState<JobSubscriptionMode>('connecting')
+  const jobsQuery = useJobs(filter, {
+    poll: subscriptionMode !== 'subscribed',
+  })
   const cancelMutation = useCancelJob()
   const jobs = jobsQuery.data?.items ?? []
   const total = jobsQuery.data?.total ?? 0
   const page = filter.page ?? 1
   const pageSize = filter.page_size ?? 20
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const activeJobIds = jobs
+    .filter((job) => isJobActive(job.status))
+    .map((job) => job.id)
+  useJobSubscriptions(activeJobIds, {
+    enabled: activeJobIds.length > 0,
+    onModeChange: setSubscriptionMode,
+    onEvent: (event) => {
+      if (event.type === 'event' && event.event.event_type === 'log') {
+        return
+      }
+      void queryClient.invalidateQueries({ queryKey: ['jobs', 'list'] })
+    },
+  })
 
   function updateFilter(patch: Partial<JobFilter>) {
     setFilter((previous) => ({ ...previous, ...patch, page: 1 }))

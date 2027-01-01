@@ -22,6 +22,7 @@ import {
   useJob,
 } from '@/features/jobs/content-hooks'
 import { JOB_KIND_LABELS, JOB_STATUS_LABELS } from '@/features/jobs/labels'
+import { useJobSubscription } from '@/features/jobs/use-job-subscription'
 import type {
   DocumentParseRequest,
   DocumentStatus,
@@ -91,7 +92,18 @@ export function DocumentDetailPage() {
   const banksQuery = useQuestionBanks()
   const banks = banksQuery.data?.items
   const capabilitiesQuery = useDocumentCapabilities()
-  const jobQuery = useJob(document?.latest_job_id ?? undefined)
+  const watchedJobId = document?.latest_job_id ?? undefined
+  const subscriptionMode = useJobSubscription(watchedJobId, {
+    enabled: Boolean(watchedJobId),
+    onTerminal: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.documents.all,
+      })
+    },
+  })
+  const jobQuery = useJob(watchedJobId, {
+    poll: subscriptionMode !== 'subscribed',
+  })
   const parseMutation = useParseDocument()
   const ocrMutation = useOcrDocument()
   const deleteMutation = useDeleteDocument()

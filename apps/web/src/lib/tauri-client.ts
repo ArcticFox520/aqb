@@ -45,6 +45,7 @@ import type {
   DocumentPageDetail,
 } from './contracts/documents'
 import type { Job, JobLog } from './contracts/jobs'
+import { delayWithAbort } from './job-stream'
 import type {
   BackupDownloadResult,
   BackupFilter,
@@ -90,6 +91,8 @@ import type {
   StatsTrendsQuery,
 } from './contracts/statistics'
 import type { UpdateLearningSettingsRequest } from './contracts/settings'
+
+const TAURI_JOB_POLL_INTERVAL_MS = 1_000
 
 function toClientError(error: unknown): AqbClientError {
   if (error instanceof AqbClientError) {
@@ -292,6 +295,45 @@ export class TauriAqbClient implements AqbClient {
         page_size: pageSize,
       }),
     cancel: (id) => this.invokeCommand<Job>('cancel_job', { id }),
+    subscribe: async (id, options) => {
+      let previousSignature: string | null = null
+      while (!options.signal?.aborted) {
+        const job = await this.invokeCommand<Job>('get_job', { id })
+        const logs = await this.invokeCommand<Page<JobLog>>(
+          'list_job_logs',
+          {
+            id,
+            page: 1,
+            page_size: 20,
+          },
+        )
+        const signature = [
+          job.updated_at,
+          job.status,
+          job.progress,
+          job.attempt,
+          job.cancel_requested ? '1' : '0',
+          logs.total,
+          logs.items.map((log) => log.id).join(','),
+        ].join('|')
+        if (signature !== previousSignature) {
+          previousSignature = signature
+          options.onEvent({
+            type: 'snapshot',
+            id: null,
+            snapshot: {
+              job,
+              logs: logs.items,
+              latest_event_id: 0,
+            },
+          })
+        }
+        if (job.status !== 'pending' && job.status !== 'running') {
+          return
+        }
+        await delayWithAbort(TAURI_JOB_POLL_INTERVAL_MS, options.signal)
+      }
+    },
   }
 
   readonly ai: AiClient = {

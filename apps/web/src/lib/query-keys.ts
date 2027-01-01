@@ -55,6 +55,7 @@ export const queryKeys = {
     all: ['jobs'] as const,
     list: (filter?: JobFilter) => ['jobs', 'list', filter ?? {}] as const,
     detail: (id: string) => ['jobs', 'detail', id] as const,
+    logsAll: (id: string) => ['jobs', 'detail', id, 'logs'] as const,
     logs: (id: string, page: number, pageSize: number) =>
       ['jobs', 'detail', id, 'logs', page, pageSize] as const,
   },
