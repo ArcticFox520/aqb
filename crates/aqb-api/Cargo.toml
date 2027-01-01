@@ -8,3 +8,12 @@ publish.workspace = true
 [dependencies]
 aqb-application.workspace = true
 aqb-common.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tokio.workspace = true
+tower.workspace = true

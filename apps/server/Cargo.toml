@@ -6,3 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+aqb-api.workspace = true
+aqb-application.workspace = true
+aqb-infrastructure.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
