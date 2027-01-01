@@ -18,6 +18,17 @@ import { QuestionBanksPage } from '@/features/question-banks/question-banks-page
 import { QuestionDetailPage } from '@/features/questions/question-detail-page'
 import { QuestionEditorPage } from '@/features/questions/question-editor-page'
 import { QuestionsPage } from '@/features/questions/questions-page'
+import { PracticePage } from '@/features/practice/practice-page'
+import { PracticeSessionPage } from '@/features/practice/practice-session-page'
+import { GradingPage } from '@/features/grading/grading-page'
+import { GradingDetailPage } from '@/features/grading/grading-detail-page'
+import { MistakesPage } from '@/features/mistakes/mistakes-page'
+import { FavoritesPage } from '@/features/favorites/favorites-page'
+import { ReviewsPage } from '@/features/reviews/reviews-page'
+import { ExamsPage } from '@/features/exams/exams-page'
+import { ExamDetailPage } from '@/features/exams/exam-detail-page'
+import { ExamAttemptPage } from '@/features/exams/exam-attempt-page'
+import { StatisticsPage } from '@/features/statistics/statistics-page'
 import { SettingsPage } from '@/features/settings/settings-page'
 import { createAqbClient } from '@/lib/client'
 
@@ -50,6 +61,17 @@ export default function App() {
               element={<GenerationDetailPage />}
             />
             <Route path="jobs" element={<JobsPage />} />
+            <Route path="practice" element={<PracticePage />} />
+            <Route path="practice/sessions/:id" element={<PracticeSessionPage />} />
+            <Route path="grading" element={<GradingPage />} />
+            <Route path="grading/:id" element={<GradingDetailPage />} />
+            <Route path="mistakes" element={<MistakesPage />} />
+            <Route path="favorites" element={<FavoritesPage />} />
+            <Route path="reviews" element={<ReviewsPage />} />
+            <Route path="exams" element={<ExamsPage />} />
+            <Route path="exams/:id" element={<ExamDetailPage />} />
+            <Route path="exams/attempts/:id" element={<ExamAttemptPage />} />
+            <Route path="statistics" element={<StatisticsPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>

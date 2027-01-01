@@ -18,6 +18,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAqbClient } from '@/lib/client-context'
 import { isTauriRuntime } from '@/lib/client'
+import { learningKeys } from '@/features/learning/query-keys'
 
 export function DashboardPage() {
   const client = useAqbClient()
@@ -29,6 +30,18 @@ export function DashboardPage() {
   const infoQuery = useQuery({
     queryKey: ['info'],
     queryFn: () => client.getInfo(),
+  })
+  const statsQuery = useQuery({
+    queryKey: learningKeys.statistics.overview({}),
+    queryFn: () => client.statistics.overview({}),
+  })
+  const reviewQuery = useQuery({
+    queryKey: learningKeys.reviews.summary,
+    queryFn: () => client.reviews.summary(),
+  })
+  const mistakesQuery = useQuery({
+    queryKey: learningKeys.mistakes.list({ page: 1, page_size: 1 }),
+    queryFn: () => client.mistakes.list({ page: 1, page_size: 1 }),
   })
 
   function refresh() {
@@ -55,6 +68,23 @@ export function DashboardPage() {
           刷新
         </Button>
       </header>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">学习概览（仅确认）</CardTitle>
+          <CardDescription>来自当前确认评分、复习到期与错题聚合。</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-4 text-sm">
+          <span>确认作答：{statsQuery.data?.answer_count ?? '—'}</span>
+          <span>正确率：{statsQuery.data ? `${Math.round(statsQuery.data.accuracy * 100)}%` : '—'}</span>
+          <span>当前到期复习：{reviewQuery.data?.due_now ?? '—'}</span>
+          <span>错题：{mistakesQuery.data?.total ?? '—'}</span>
+          <a className="underline" href="/practice">练习</a>
+          <a className="underline" href="/grading">阅卷</a>
+          <a className="underline" href="/reviews">复习</a>
+          <a className="underline" href="/statistics">统计</a>
+        </CardContent>
+      </Card>
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card>

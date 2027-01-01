@@ -12,6 +12,7 @@ import {
 import { useAqbClient } from '@/lib/client-context'
 import { isTauriRuntime } from '@/lib/client'
 import { useDocumentCapabilities } from '@/features/documents/content-hooks'
+import { LearningSettingsCard } from '@/features/learning/learning-settings-card'
 
 function formatBytes(value: number): string {
   if (value < 1024) {
@@ -186,6 +187,8 @@ export function SettingsPage() {
           ) : null}
         </CardContent>
       </Card>
+
+      <LearningSettingsCard />
 
       <Card>
         <CardHeader>

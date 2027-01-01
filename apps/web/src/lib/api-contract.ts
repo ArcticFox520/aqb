@@ -66,7 +66,6 @@ import type {
   AdjustGradingRequest,
   AnswerAttachmentsResult,
   AttachmentContent,
-  AttachmentView,
   BatchConfirmRequest,
   BatchConfirmResult,
   ConfirmRecognitionRequest,
