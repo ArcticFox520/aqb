@@ -201,7 +201,8 @@ impl JobRepository for SqliteJobRepository {
              SET status = ?, result_json = ?, progress = 100, error_code = NULL, \
                  error_message = NULL, finished_at = ?, updated_at = ?, \
                  lease_expires_at = NULL, heartbeat_at = NULL \
-             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
+               AND cancel_requested = 0",
         )
         .bind(status.as_str())
         .bind(result_json)
@@ -229,7 +230,8 @@ impl JobRepository for SqliteJobRepository {
             "UPDATE jobs \
              SET status = 'failed', error_code = ?, error_message = ?, finished_at = ?, \
                  updated_at = ?, lease_expires_at = NULL, heartbeat_at = NULL \
-             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
+               AND cancel_requested = 0",
         )
         .bind(error_code)
         .bind(error_message)
@@ -255,7 +257,8 @@ impl JobRepository for SqliteJobRepository {
         let updated = sqlx::query(
             "UPDATE jobs \
              SET heartbeat_at = ?, lease_expires_at = ?, updated_at = ? \
-             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
+               AND cancel_requested = 0",
         )
         .bind(now_ms)
         .bind(lease_expires_at)
@@ -282,15 +285,23 @@ impl JobRepository for SqliteJobRepository {
                      ELSE attempt \
                  END, \
                  worker_id = NULL, lease_expires_at = NULL, heartbeat_at = NULL, \
+                 progress = CASE \
+                     WHEN cancel_requested = 0 AND attempt < max_attempts THEN 0 \
+                     ELSE progress \
+                 END, \
+                 result_json = CASE \
+                     WHEN cancel_requested = 0 AND attempt < max_attempts THEN NULL \
+                     ELSE result_json \
+                 END, \
                  error_code = CASE \
                      WHEN cancel_requested = 1 THEN 'cancelled' \
                      WHEN attempt >= max_attempts THEN 'lease_expired' \
-                     ELSE error_code \
+                     ELSE NULL \
                  END, \
                  error_message = CASE \
                      WHEN cancel_requested = 1 THEN 'job cancelled' \
                      WHEN attempt >= max_attempts THEN 'job lease expired' \
-                     ELSE error_message \
+                     ELSE NULL \
                  END, \
                  finished_at = CASE \
                      WHEN cancel_requested = 1 OR attempt >= max_attempts THEN ? \

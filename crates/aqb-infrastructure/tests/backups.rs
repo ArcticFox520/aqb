@@ -257,6 +257,8 @@ async fn backup_preserves_nested_directory_structure() {
     )
     .expect("write deep file");
     std::fs::write(uploads.join("other").join("same.txt"), b"other").expect("write other file");
+    std::fs::write(uploads.join(".aqb-file-partial"), b"partial")
+        .expect("write temporary upload file");
 
     let service = BackupService::new(database, paths.clone());
     let record = service
@@ -297,6 +299,8 @@ async fn backup_rejects_unsafe_archive_paths_and_records_failure() {
     let (_temp, paths, database) = initialized().await;
     std::fs::write(paths.uploads_dir().join("..\\evil.txt"), b"bad")
         .expect("write unsafe file name");
+    std::fs::write(paths.uploads_dir().join("bad:name.txt"), b"bad")
+        .expect("write unsafe colon name");
 
     let service = BackupService::new(database.clone(), paths.clone());
     let error = service
@@ -316,4 +320,24 @@ async fn backup_rejects_unsafe_archive_paths_and_records_failure() {
         .filter(|entry| entry.file_name().to_string_lossy().ends_with(".zip"))
         .count();
     assert_eq!(published_archives, 0);
+}
+
+#[tokio::test]
+async fn pre_record_backup_failures_are_recorded_as_failed() {
+    let (_temp, paths, database) = initialized().await;
+    std::fs::remove_dir_all(paths.backups_dir()).expect("remove backups directory");
+    std::fs::write(paths.backups_dir(), b"not a directory").expect("occupy backups path");
+
+    let service = BackupService::new(database.clone(), paths);
+    let error = service
+        .create(BackupOptions::default())
+        .await
+        .expect_err("backup must fail before recording");
+    assert!(matches!(error, BackupError::Io(_)));
+
+    let repository = SqliteBackupRepository::new(database);
+    let records = repository.list(10, true).await.expect("list records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, BackupStatus::Failed);
+    assert!(records[0].error_message.is_some());
 }

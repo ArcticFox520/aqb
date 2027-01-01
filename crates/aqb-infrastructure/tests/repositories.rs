@@ -219,9 +219,61 @@ async fn cancelling_a_running_job_is_terminal_and_fences_late_results() {
 }
 
 #[tokio::test]
+async fn legacy_cancel_requested_running_jobs_are_fenced_until_reclaimed() {
+    let (_temp, database) = database().await;
+    let repository = SqliteJobRepository::new(database.clone());
+    let job = repository
+        .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+        .await
+        .unwrap();
+    let claimed = repository
+        .claim_next("worker-1", 1_000, 100)
+        .await
+        .unwrap()
+        .expect("claim");
+    sqlx::query("UPDATE jobs SET cancel_requested = 1 WHERE id = ?")
+        .bind(&job.id)
+        .execute(database.pool())
+        .await
+        .expect("simulate legacy cancel request");
+
+    assert!(!repository
+        .complete(
+            &claimed.id,
+            "worker-1",
+            claimed.attempt,
+            JobStatus::Succeeded,
+            None,
+            200,
+        )
+        .await
+        .unwrap());
+    assert!(!repository
+        .fail(
+            &claimed.id,
+            "worker-1",
+            claimed.attempt,
+            "late",
+            "late failure",
+            200,
+        )
+        .await
+        .unwrap());
+    assert!(!repository
+        .heartbeat(&claimed.id, "worker-1", claimed.attempt, 2_000, 200)
+        .await
+        .unwrap());
+
+    let reclaimed = repository.reclaim_expired(2_000).await.unwrap();
+    assert_eq!(reclaimed.len(), 1);
+    assert_eq!(reclaimed[0].status, JobStatus::Cancelled);
+    assert_eq!(reclaimed[0].error_code.as_deref(), Some("cancelled"));
+}
+
+#[tokio::test]
 async fn heartbeat_and_expired_leases_are_fenced_and_reclaimed() {
     let (_temp, database) = database().await;
-    let repository = SqliteJobRepository::new(database);
+    let repository = SqliteJobRepository::new(database.clone());
     let mut spec = NewJob::new(JobKind::Backup, json!({}));
     spec.max_attempts = 2;
     let job = repository.enqueue(&spec).await.unwrap();
@@ -231,6 +283,11 @@ async fn heartbeat_and_expired_leases_are_fenced_and_reclaimed() {
         .unwrap()
         .expect("claim");
     assert_eq!(claimed.attempt, 1);
+    sqlx::query("UPDATE jobs SET progress = 40, result_json = '{\"partial\":true}' WHERE id = ?")
+        .bind(&job.id)
+        .execute(database.pool())
+        .await
+        .expect("simulate partial progress");
 
     assert!(!repository
         .heartbeat(&claimed.id, "worker-2", 1, 5_000, 200)
@@ -277,6 +334,8 @@ async fn heartbeat_and_expired_leases_are_fenced_and_reclaimed() {
     assert_eq!(reclaimed[0].attempt, 2);
     assert_eq!(reclaimed[0].worker_id, None);
     assert_eq!(reclaimed[0].lease_expires_at, None);
+    assert_eq!(reclaimed[0].progress, 0);
+    assert_eq!(reclaimed[0].result, None);
 
     let reclaimed_job = repository
         .claim_next("worker-2", 7_000, 6_100)

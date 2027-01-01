@@ -19,6 +19,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::database::Database;
+use crate::files::FILE_TEMP_PREFIX;
 use crate::paths::DataPaths;
 use crate::repositories::SqliteBackupRepository;
 
@@ -103,29 +104,49 @@ impl BackupService {
     /// Create a new archive. The archive name is unique and is never allowed to
     /// overwrite an existing file.
     pub async fn create(&self, options: BackupOptions) -> Result<BackupRecord, BackupError> {
-        self.paths.ensure()?;
         let created_at = now_ms();
         let filename = format!("aqb-backup-{created_at}-{}.zip", Uuid::new_v4().simple());
         let relative_path = format!("data/backups/{filename}");
+        if let Err(error) = self.paths.ensure() {
+            let message = error.to_string();
+            let _ = self
+                .record_failed_attempt(&filename, &relative_path, &options, &message)
+                .await;
+            return Err(BackupError::Io(error));
+        }
 
         // Snapshot before inserting this backup's own record so the archived
         // database never contains an unfinished copy of itself.
-        let snapshot_dir = tempfile::tempdir_in(self.paths.backups_dir())?;
-        let snapshot_path = snapshot_dir.path().join(BACKUP_DATABASE_FILE);
-        let snapshot_name = snapshot_path
-            .to_str()
-            .ok_or_else(|| BackupError::Failed("snapshot path is not valid UTF-8".to_owned()))?;
-        sqlx::query("VACUUM INTO ?")
-            .bind(snapshot_name)
-            .execute(self.database.pool())
-            .await?;
-        let schema_version = self.schema_version().await?;
+        let snapshot = async {
+            let snapshot_dir = tempfile::tempdir_in(self.paths.backups_dir())?;
+            let snapshot_path = snapshot_dir.path().join(BACKUP_DATABASE_FILE);
+            let snapshot_name = snapshot_path.to_str().ok_or_else(|| {
+                BackupError::Failed("snapshot path is not valid UTF-8".to_owned())
+            })?;
+            sqlx::query("VACUUM INTO ?")
+                .bind(snapshot_name)
+                .execute(self.database.pool())
+                .await?;
+            let schema_version = self.schema_version().await?;
+            Ok::<_, BackupError>((snapshot_dir, snapshot_path, schema_version))
+        }
+        .await;
+        let (_snapshot_dir, snapshot_path, schema_version) = match snapshot {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let message = error.to_string();
+                let _ = self
+                    .record_failed_attempt(&filename, &relative_path, &options, &message)
+                    .await;
+                return Err(error);
+            }
+        };
 
         let repository = SqliteBackupRepository::new(self.database.clone());
         let record = repository
             .create(&NewBackupRecord {
                 filename: filename.clone(),
-                relative_path,
+                relative_path: relative_path.clone(),
                 format_version: BACKUP_FORMAT_VERSION,
                 backup_type: options.backup_type,
                 includes_uploads: options.include_uploads,
@@ -180,6 +201,7 @@ impl BackupService {
                 }
             }
             Err(error) => {
+                self.remove_archive(&record);
                 let _ = repository
                     .update_status(
                         &record.id,
@@ -193,6 +215,39 @@ impl BackupService {
                 Err(error)
             }
         }
+    }
+
+    async fn record_failed_attempt(
+        &self,
+        filename: &str,
+        relative_path: &str,
+        options: &BackupOptions,
+        error: &str,
+    ) -> Result<(), BackupError> {
+        let repository = SqliteBackupRepository::new(self.database.clone());
+        let record = repository
+            .create(&NewBackupRecord {
+                filename: filename.to_owned(),
+                relative_path: relative_path.to_owned(),
+                format_version: BACKUP_FORMAT_VERSION,
+                backup_type: options.backup_type,
+                includes_uploads: options.include_uploads,
+                includes_documents: options.include_documents,
+                job_id: options.job_id.clone(),
+                note: options.note.clone(),
+            })
+            .await?;
+        repository
+            .update_status(
+                &record.id,
+                BackupStatus::Failed,
+                None,
+                None,
+                Some(error),
+                Some(now_ms()),
+            )
+            .await?;
+        Ok(())
     }
 
     fn remove_archive(&self, record: &BackupRecord) {
@@ -325,6 +380,13 @@ fn collect_files_in(
         if !file_type.is_file() {
             continue;
         }
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(FILE_TEMP_PREFIX))
+        {
+            continue;
+        }
         let relative = path.strip_prefix(area_root).map_err(|_| {
             BackupError::Failed(format!("file is outside area {area}: {}", path.display()))
         })?;
@@ -352,7 +414,13 @@ fn archive_relative_path(relative: &Path) -> Result<String, BackupError> {
                         relative.display()
                     )));
                 };
-                if text.is_empty() || text == "." || text == ".." || text.contains('\\') {
+                if text.is_empty()
+                    || text == "."
+                    || text == ".."
+                    || text.contains('\\')
+                    || text.contains(':')
+                    || text.chars().any(char::is_control)
+                {
                     return Err(BackupError::Failed(format!(
                         "unsafe archive path component: {text}"
                     )));

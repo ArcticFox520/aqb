@@ -80,6 +80,11 @@ impl DataPaths {
         ] {
             std::fs::create_dir_all(directory)?;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(self.secrets_dir(), std::fs::Permissions::from_mode(0o700))?;
+        }
         Ok(())
     }
 }

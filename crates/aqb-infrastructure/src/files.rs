@@ -15,6 +15,9 @@ use uuid::Uuid;
 
 use crate::paths::DataPaths;
 
+/// Prefix for temporary files that must never be included in backups.
+pub(crate) const FILE_TEMP_PREFIX: &str = ".aqb-file-";
+
 /// Logical storage bucket under `data/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageArea {
@@ -87,7 +90,7 @@ impl FileStorage {
         ensure_inside(&dir, &target)?;
 
         let mut temporary = tempfile::Builder::new()
-            .prefix(".aqb-file-")
+            .prefix(FILE_TEMP_PREFIX)
             .tempfile_in(&dir)?;
         #[cfg(unix)]
         {

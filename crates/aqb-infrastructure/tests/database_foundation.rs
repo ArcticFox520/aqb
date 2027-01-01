@@ -127,6 +127,16 @@ fn data_paths_create_the_complete_isolated_layout() {
     ] {
         assert!(directory.is_dir(), "missing {}", directory.display());
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(paths.secrets_dir())
+            .expect("secrets metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+    }
     assert!(paths.database_path().ends_with("data/aqb.db"));
     assert!(paths.master_key_path().ends_with("secrets/master.key"));
     assert_eq!(
