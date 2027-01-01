@@ -7,6 +7,7 @@ use aqb_security::BindPolicy;
 use directories::BaseDirs;
 use thiserror::Error;
 
+pub mod ai;
 pub mod backup;
 pub mod content;
 pub mod database;
@@ -16,6 +17,7 @@ pub mod paths;
 pub mod repositories;
 pub mod secrets;
 
+pub use ai::{SecretApiKeyStore, SqliteAiRepository};
 pub use backup::{BackupError, BackupFileEntry, BackupManifest, BackupOptions, BackupService};
 pub use database::{Database, StorageError};
 pub use document::{FileDocumentFileStore, SqliteDocumentRepository};
