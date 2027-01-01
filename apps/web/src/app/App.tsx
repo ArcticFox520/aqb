@@ -4,6 +4,7 @@ import { AqbClientProvider } from '@/components/aqb-client-provider'
 import { AppShell } from '@/components/layout/app-shell'
 import { Toaster } from '@/components/ui/sonner'
 import { CategoriesPage } from '@/features/categories/categories-page'
+import { AiProvidersPage } from '@/features/ai/ai-providers-page'
 import { DashboardPage } from '@/features/dashboard/dashboard-page'
 import { DocumentDetailPage } from '@/features/documents/document-detail-page'
 import { DocumentsPage } from '@/features/documents/documents-page'
@@ -37,6 +38,7 @@ export default function App() {
             <Route path="knowledge-points" element={<KnowledgePointsPage />} />
             <Route path="documents" element={<DocumentsPage />} />
             <Route path="documents/:id" element={<DocumentDetailPage />} />
+            <Route path="ai/providers" element={<AiProvidersPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>

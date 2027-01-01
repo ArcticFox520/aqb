@@ -10,6 +10,7 @@ import {
   READY_NAV_ITEMS,
 } from '@/components/layout/nav-config'
 import {
+  mockAiBindings,
   mockDocument,
   mockDocumentCapabilities,
   mockDocumentPage,
@@ -95,6 +96,14 @@ function stubFetch() {
         data = mockDocumentPageDetail()
       } else if (path === '/api/v1/jobs/job-1') {
         data = mockJob()
+      } else if (path === '/api/v1/ai/providers') {
+        data = []
+      } else if (path === '/api/v1/ai/models') {
+        data = []
+      } else if (path === '/api/v1/ai/bindings') {
+        data = mockAiBindings()
+      } else if (path === '/api/v1/ai/usage') {
+        data = { items: [], total: 0, page: 1, page_size: 20 }
       } else if (path.endsWith('/versions')) {
         data = { items: [], total: 0 }
       } else if (
@@ -224,6 +233,7 @@ describe('Phase 4 routes', () => {
     const routes: Array<[string, string]> = [
       ['/documents', '资料'],
       ['/documents/document-1', '资料详情'],
+      ['/ai/providers', 'AI 服务商'],
     ]
 
     for (const [path, heading] of routes) {
@@ -248,16 +258,21 @@ describe('Phase 4 routes', () => {
     }
   })
 
-  it('marks documents ready and keeps remaining phase 4 targets planned', () => {
+  it('marks document and AI provider routes ready and keeps later targets planned', () => {
     expect(READY_NAV_ITEMS.map((item) => item.id)).toContain('documents')
     expect(
       READY_NAV_ITEMS.find((item) => item.id === 'documents')?.to,
     ).toBe('/documents')
     expect(findNavLabel('/documents')).toBe('资料')
     expect(findNavLabel('/documents/document-1')).toBe('资料')
+    expect(READY_NAV_ITEMS.map((item) => item.id)).toContain('ai-providers')
+    expect(
+      READY_NAV_ITEMS.find((item) => item.id === 'ai-providers')?.to,
+    ).toBe('/ai/providers')
+    expect(findNavLabel('/ai/providers')).toBe('AI 服务商')
 
     const items = NAV_GROUPS.flatMap((group) => group.items)
-    for (const id of ['ai-generation', 'ai-providers', 'jobs']) {
+    for (const id of ['ai-generation', 'jobs']) {
       const item = items.find((candidate) => candidate.id === id)
       expect(item?.status, id).toBe('planned')
       expect(item?.to, id).toBeUndefined()
