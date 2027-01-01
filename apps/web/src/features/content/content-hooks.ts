@@ -53,6 +53,24 @@ export function useQuestions(filter: QuestionFilter) {
   })
 }
 
+export function useQuestion(id?: string) {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.questions.detail(id ?? ''),
+    queryFn: () => client.questions.get(id ?? ''),
+    enabled: Boolean(id),
+  })
+}
+
+export function useQuestionVersions(id?: string) {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.questions.versions(id ?? ''),
+    queryFn: () => client.questions.versions(id ?? ''),
+    enabled: Boolean(id),
+  })
+}
+
 export function useContentInvalidation() {
   const queryClient = useQueryClient()
   return useMemo(

@@ -18,15 +18,64 @@ function jsonResponse(body: unknown): Response {
 }
 
 function stubFetch() {
+  const question = {
+    id: 'question-1',
+    bank_id: 'bank-1',
+    category_id: null,
+    type: 'true_false',
+    stem: 'Route Question',
+    options: [],
+    answer_json: true,
+    reference_answer: null,
+    explanation: null,
+    difficulty: 'medium',
+    default_score: 1,
+    scoring_rubric: [],
+    review_status: 'approved',
+    status: 'active',
+    created_via: 'manual',
+    ai_generated: false,
+    ai_generation_job_id: null,
+    source: {
+      document_id: null,
+      page_numbers: [],
+      snapshot: null,
+      excerpt: null,
+    },
+    knowledge_points: [],
+    tags: [],
+    current_version_no: 1,
+    revision: 1,
+    reviewed_at: null,
+    rejected_reason: null,
+    created_at: 0,
+    updated_at: 0,
+    deleted_at: null,
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      const data = url.endsWith('/health')
-        ? { status: 'ok', version: '0.1.0' }
-        : url.endsWith('/info')
-          ? { name: 'AQB Next', version: '0.1.0' }
-          : {}
+      const path = new URL(url, 'http://localhost').pathname
+      let data: unknown = {}
+      if (path === '/api/v1/health') {
+        data = { status: 'ok', version: '0.1.0' }
+      } else if (path === '/api/v1/info') {
+        data = { name: 'AQB Next', version: '0.1.0' }
+      } else if (path === '/api/v1/questions') {
+        data = { items: [], total: 0, page: 1, page_size: 20 }
+      } else if (path === '/api/v1/questions/question-1') {
+        data = question
+      } else if (path.endsWith('/versions')) {
+        data = { items: [], total: 0 }
+      } else if (
+        path === '/api/v1/question-banks' ||
+        path === '/api/v1/categories' ||
+        path === '/api/v1/knowledge-points' ||
+        path === '/api/v1/tags'
+      ) {
+        data = { items: [], total: 0 }
+      }
       return jsonResponse({
         code: 0,
         message: 'success',

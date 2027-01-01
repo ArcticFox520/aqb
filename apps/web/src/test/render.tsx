@@ -5,7 +5,11 @@ import { MemoryRouter } from 'react-router-dom'
 import { AqbClientProvider } from '@/components/aqb-client-provider'
 import type { AqbClient } from '@/lib/api-contract'
 
-export function renderWithClient(ui: ReactElement, client: AqbClient) {
+export function renderWithClient(
+  ui: ReactElement,
+  client: AqbClient,
+  options: { initialEntries?: string[] } = {},
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -13,7 +17,7 @@ export function renderWithClient(ui: ReactElement, client: AqbClient) {
     queryClient,
     ...render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={options.initialEntries}>
           <AqbClientProvider client={client}>{ui}</AqbClientProvider>
         </MemoryRouter>
       </QueryClientProvider>,

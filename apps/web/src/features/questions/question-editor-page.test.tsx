@@ -1,0 +1,311 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { Route, Routes } from 'react-router-dom'
+import { describe, expect, it, vi } from 'vitest'
+import { AqbClientError } from '@/lib/api-contract'
+import {
+  makeMockClient,
+  mockQuestion,
+  mockQuestionBank,
+} from '@/test/mock-client'
+import { renderWithClient } from '@/test/render'
+import { QuestionEditorPage } from './question-editor-page'
+
+function renderCreate(create = vi.fn().mockResolvedValue(mockQuestion())) {
+  const client = makeMockClient({
+    questionBanks: {
+      list: vi
+        .fn()
+        .mockResolvedValue({ items: [mockQuestionBank()], total: 1 }),
+    },
+    questions: { create },
+  })
+  renderWithClient(<QuestionEditorPage />, client, {
+    initialEntries: ['/questions/new'],
+  })
+  return create
+}
+
+async function waitForForm() {
+  await screen.findByLabelText('题干')
+}
+
+async function fillOption(index: number, text: string) {
+  await userEvent.type(screen.getByLabelText(`选项 ${index} 文本`), text)
+}
+
+describe('QuestionEditorPage', () => {
+  it('switches type-specific fields and clears stale answer state', async () => {
+    renderCreate()
+    await waitForForm()
+
+    expect(screen.getByLabelText('选项 1 文本')).toBeInTheDocument()
+    await fillOption(1, 'Old option')
+
+    await userEvent.selectOptions(screen.getByLabelText('题型'), 'true_false')
+    expect(screen.queryByLabelText('选项 1 文本')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('正确答案')).toHaveValue('true')
+
+    await userEvent.selectOptions(
+      screen.getByLabelText('题型'),
+      'multiple_choice',
+    )
+    expect(await screen.findByLabelText('选项 1 文本')).toHaveValue('')
+    expect(
+      screen.getByRole('checkbox', { name: '选择答案 A' }),
+    ).not.toBeChecked()
+  })
+
+  it('submits single_choice payload', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.type(screen.getByLabelText('题干'), 'Single question')
+    await fillOption(1, 'Alpha')
+    await fillOption(2, 'Beta')
+    await userEvent.selectOptions(screen.getByLabelText('正确答案'), 'A')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bank_id: 'bank-1',
+          type: 'single_choice',
+          stem: 'Single question',
+          options: [
+            { key: 'A', text: 'Alpha' },
+            { key: 'B', text: 'Beta' },
+          ],
+          answer_json: 'A',
+          reference_answer: null,
+        }),
+      ),
+    )
+  })
+
+  it('submits multiple_choice payload', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.selectOptions(
+      screen.getByLabelText('题型'),
+      'multiple_choice',
+    )
+    await screen.findByLabelText('选项 1 文本')
+    await userEvent.type(screen.getByLabelText('题干'), 'Multiple question')
+    await fillOption(1, 'Alpha')
+    await fillOption(2, 'Beta')
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: '选择答案 A' }),
+    )
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: '选择答案 B' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'multiple_choice',
+          stem: 'Multiple question',
+          answer_json: ['A', 'B'],
+        }),
+      ),
+    )
+  })
+
+  it('submits true_false payload', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.selectOptions(screen.getByLabelText('题型'), 'true_false')
+    await userEvent.type(screen.getByLabelText('题干'), 'True false question')
+    await userEvent.selectOptions(screen.getByLabelText('正确答案'), 'false')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'true_false',
+          stem: 'True false question',
+          options: [],
+          answer_json: false,
+          reference_answer: null,
+        }),
+      ),
+    )
+  })
+
+  it('submits fill_blank payload', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.selectOptions(screen.getByLabelText('题型'), 'fill_blank')
+    await userEvent.type(screen.getByLabelText('题干'), 'Fill blank question')
+    await userEvent.type(screen.getByLabelText('填空 1'), 'one')
+    await userEvent.click(screen.getByRole('button', { name: '添加填空' }))
+    await userEvent.type(screen.getByLabelText('填空 2'), 'two')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'fill_blank',
+          options: [],
+          answer_json: ['one', 'two'],
+          reference_answer: null,
+        }),
+      ),
+    )
+  })
+
+  it('submits subjective reference answer', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.selectOptions(
+      screen.getByLabelText('题型'),
+      'short_answer',
+    )
+    await userEvent.type(screen.getByLabelText('题干'), 'Short question')
+    await userEvent.type(screen.getByLabelText('参考答案'), 'Reference text')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'short_answer',
+          options: [],
+          answer_json: null,
+          reference_answer: 'Reference text',
+        }),
+      ),
+    )
+  })
+
+  it('blocks invalid choices and empty subjective reference', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.type(screen.getByLabelText('题干'), 'Invalid choice')
+    await fillOption(1, 'Alpha')
+    await userEvent.click(screen.getByRole('button', { name: '删除选项 2' }))
+    await userEvent.selectOptions(screen.getByLabelText('正确答案'), 'A')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    expect(
+      await screen.findByText('选择题至少需要两个选项'),
+    ).toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('blocks empty subjective reference', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.selectOptions(
+      screen.getByLabelText('题型'),
+      'short_answer',
+    )
+    await userEvent.type(screen.getByLabelText('题干'), 'No reference')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    expect(
+      await screen.findByText('主观题必须填写参考答案'),
+    ).toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('edits a question with expected revision', async () => {
+    const question = mockQuestion({
+      id: 'q-1',
+      revision: 5,
+      type: 'single_choice',
+      stem: 'Original',
+      options: [
+        { key: 'A', text: 'Alpha' },
+        { key: 'B', text: 'Beta' },
+      ],
+      answer_json: 'A',
+    })
+    const get = vi.fn().mockResolvedValue(question)
+    const update = vi.fn().mockResolvedValue({ ...question, revision: 6 })
+    renderWithClient(
+      <Routes>
+        <Route
+          path="/questions/:id/edit"
+          element={<QuestionEditorPage />}
+        />
+      </Routes>,
+      makeMockClient({ questions: { get, update } }),
+      { initialEntries: ['/questions/q-1/edit'] },
+    )
+
+    const stem = await screen.findByLabelText('题干')
+    expect(stem).toHaveValue('Original')
+    await userEvent.clear(stem)
+    await userEvent.type(stem, 'Updated')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        'q-1',
+        expect.objectContaining({
+          expected_revision: 5,
+          type: 'single_choice',
+          stem: 'Updated',
+          answer_json: 'A',
+        }),
+      ),
+    )
+  })
+
+  it('refreshes the question and shows the message on 409 conflict', async () => {
+    const original = mockQuestion({
+      id: 'q-1',
+      revision: 5,
+      type: 'single_choice',
+      stem: 'Original',
+      options: [
+        { key: 'A', text: 'Alpha' },
+        { key: 'B', text: 'Beta' },
+      ],
+      answer_json: 'A',
+    })
+    const refreshed = {
+      ...original,
+      revision: 6,
+      stem: 'Server version',
+    }
+    let getCalls = 0
+    const get = vi.fn(async () => {
+      getCalls += 1
+      return getCalls === 1 ? original : refreshed
+    })
+    const update = vi
+      .fn()
+      .mockRejectedValue(
+        new AqbClientError('记录已被更新，请刷新后重试', {
+          code: 40901,
+          status: 409,
+        }),
+      )
+    renderWithClient(
+      <Routes>
+        <Route
+          path="/questions/:id/edit"
+          element={<QuestionEditorPage />}
+        />
+      </Routes>,
+      makeMockClient({ questions: { get, update } }),
+      { initialEntries: ['/questions/q-1/edit'] },
+    )
+
+    const stem = await screen.findByLabelText('题干')
+    expect(stem).toHaveValue('Original')
+    await userEvent.clear(stem)
+    await userEvent.type(stem, 'My change')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    expect(
+      await screen.findByText('记录已被更新，请刷新后重试'),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByLabelText('题干')).toHaveValue('Server version'),
+    )
+    expect(get.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+})
