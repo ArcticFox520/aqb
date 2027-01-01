@@ -112,6 +112,51 @@ async fn sync_related_terminal_state(
             .await
             .map_err(database_error)?;
         }
+        "image_recognition" => {
+            let answer: Option<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT submission_status, is_latest, recognition_job_id, recognized_text \
+                 FROM practice_answers WHERE id = ?",
+            )
+            .bind(&related_entity_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            let Some((submission_status, is_latest, recognition_job_id, recognized_text)) = answer
+            else {
+                return Ok(());
+            };
+            if submission_status != "draft"
+                || is_latest == 0
+                || recognition_job_id.as_deref() != Some(job_id)
+            {
+                return Ok(());
+            }
+            sqlx::query(
+                "UPDATE answer_attachments SET recognition_status = 'failed', updated_at = ? \
+                 WHERE answer_id = ? AND recognition_job_id = ? \
+                   AND recognition_status = 'pending' AND deleted_at IS NULL",
+            )
+            .bind(now_ms)
+            .bind(&related_entity_id)
+            .bind(job_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            let has_text = recognized_text
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty());
+            sqlx::query(
+                "UPDATE practice_answers SET recognition_status = ?, updated_at = ? \
+                 WHERE id = ? AND submission_status = 'draft' AND recognition_job_id = ?",
+            )
+            .bind(if has_text { "recognized" } else { "failed" })
+            .bind(now_ms)
+            .bind(&related_entity_id)
+            .bind(job_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        }
         "text_grading" | "image_grading" => {
             let answer: Option<(String, Option<String>, String)> = sqlx::query_as(
                 "SELECT submission_status, grading_job_id, question_id \

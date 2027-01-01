@@ -2,13 +2,17 @@ use std::collections::{HashMap, HashSet};
 
 use aqb_application::content::Page;
 use aqb_application::learning::{
-    AiGradingProposal, AnswerGradingContext, AnswerSubmissionPlan, CreatePracticeOutcome,
-    CreatePracticePlan, FinishPracticePlan, GradingAction, GradingActionPlan, GradingActionResult,
+    AddAttachmentsPlan, AiGradingProposal, AnswerGradingContext, AnswerSubmissionPlan,
+    AttachmentActionContext, AttachmentRecord, AttachmentView, CompressOptions,
+    ConfirmRecognitionPlan, CreatePracticeOutcome, CreatePracticePlan, CropRect,
+    FinishPracticePlan, GradingAction, GradingActionPlan, GradingActionResult,
     GradingAdjustmentView, GradingAttachmentView, GradingDetail, GradingFilter, GradingListItem,
-    GradingOutcome, IdempotencyRecord, LearningRepository, PracticeAnswerRecord, PracticeContext,
-    PracticeSessionDetail, PracticeSessionFilter, PracticeSessionQuestion, PracticeSessionSummary,
-    PracticeSummary, QuestionReveal, RegradeGradingPlan, RegradeGradingResult, SaveAnswerPlan,
-    SubmitPracticeOutcome, SubmitPracticePlan, SubmitPracticeResult, SubmittedAnswerView,
+    GradingOutcome, IdempotencyRecord, LearningRepository, NewAttachment, PracticeAnswerRecord,
+    PracticeContext, PracticeSessionDetail, PracticeSessionFilter, PracticeSessionQuestion,
+    PracticeSessionSummary, PracticeSummary, QuestionReveal, RecognitionConfirmResult,
+    RecognitionProposal, RecognitionTriggerPlan, RegradeGradingPlan, RegradeGradingResult,
+    SaveAnswerPlan, SubmitPracticeOutcome, SubmitPracticePlan, SubmitPracticeResult,
+    SubmittedAnswerView, TriggerRecognitionResult, UpdateAttachmentProcessingPlan,
 };
 use aqb_application::repositories::RepositoryError;
 use aqb_domain::content::QuestionVersionSnapshot;
@@ -90,6 +94,31 @@ struct AnswerRow {
     is_latest: i64,
     time_spent_ms: Option<i64>,
     submitted_at: Option<i64>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(FromRow)]
+struct AttachmentRow {
+    id: String,
+    answer_id: String,
+    sort_order: i64,
+    original_filename: String,
+    original_relative_path: String,
+    processed_relative_path: Option<String>,
+    mime_type: String,
+    size_bytes: i64,
+    sha256: String,
+    width: Option<i64>,
+    height: Option<i64>,
+    rotation_degrees: i64,
+    crop_json: Option<String>,
+    compress_json: Option<String>,
+    recognition_status: String,
+    ocr_text: Option<String>,
+    ocr_confidence: Option<f64>,
+    recognition_source: Option<String>,
+    recognition_job_id: Option<String>,
     created_at: i64,
     updated_at: i64,
 }
@@ -315,8 +344,11 @@ async fn latest_answer_rows(
     .map_err(database_error)
 }
 
-fn practice_answer_record(row: &AnswerRow) -> Result<PracticeAnswerRecord, RepositoryError> {
-    let view = answer_view(row)?;
+fn practice_answer_record(
+    row: &AnswerRow,
+    attachments: Vec<AttachmentRecord>,
+) -> Result<PracticeAnswerRecord, RepositoryError> {
+    let view = answer_view(row, attachments)?;
     Ok(PracticeAnswerRecord {
         id: view.id,
         session_id: row.session_id.clone(),
@@ -338,10 +370,14 @@ fn practice_answer_record(row: &AnswerRow) -> Result<PracticeAnswerRecord, Repos
         submitted_at: view.submitted_at,
         created_at: view.created_at,
         updated_at: view.updated_at,
+        attachments: view.attachments,
     })
 }
 
-fn answer_view(row: &AnswerRow) -> Result<PracticeAnswerRecordView, RepositoryError> {
+fn answer_view(
+    row: &AnswerRow,
+    attachments: Vec<AttachmentRecord>,
+) -> Result<PracticeAnswerRecordView, RepositoryError> {
     Ok(PracticeAnswerRecordView {
         id: row.id.clone(),
         question_id: row.question_id.clone(),
@@ -361,6 +397,7 @@ fn answer_view(row: &AnswerRow) -> Result<PracticeAnswerRecordView, RepositoryEr
         submitted_at: row.submitted_at,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        attachments,
     })
 }
 
@@ -383,6 +420,7 @@ struct PracticeAnswerRecordView {
     submitted_at: Option<i64>,
     created_at: i64,
     updated_at: i64,
+    attachments: Vec<AttachmentRecord>,
 }
 
 impl From<PracticeAnswerRecordView> for aqb_application::learning::AnswerView {
@@ -406,8 +444,120 @@ impl From<PracticeAnswerRecordView> for aqb_application::learning::AnswerView {
             submitted_at: value.submitted_at,
             created_at: value.created_at,
             updated_at: value.updated_at,
+            attachments: value.attachments.into_iter().map(attachment_view).collect(),
         }
     }
+}
+
+fn attachment_view(record: AttachmentRecord) -> AttachmentView {
+    AttachmentView {
+        id: record.id,
+        answer_id: record.answer_id,
+        sort_order: record.sort_order,
+        original_filename: record.original_filename,
+        mime_type: record.mime_type,
+        size_bytes: record.size_bytes,
+        width: record.width,
+        height: record.height,
+        rotation_degrees: record.rotation_degrees,
+        crop: record.crop,
+        compress: record.compress,
+        recognition_status: record.recognition_status,
+        ocr_text: record.ocr_text,
+        ocr_confidence: record.ocr_confidence,
+        recognition_source: record.recognition_source,
+        recognition_job_id: record.recognition_job_id,
+        has_processed: record.processed_relative_path.is_some(),
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+    }
+}
+
+async fn attachments_for_answer(
+    conn: &mut SqliteConnection,
+    answer_id: &str,
+) -> Result<Vec<AttachmentRecord>, RepositoryError> {
+    let rows = sqlx::query_as::<_, AttachmentRow>(
+        "SELECT id, answer_id, sort_order, original_filename, original_relative_path, \
+                processed_relative_path, mime_type, size_bytes, sha256, width, height, \
+                rotation_degrees, crop_json, compress_json, recognition_status, ocr_text, \
+                ocr_confidence, recognition_source, recognition_job_id, created_at, updated_at \
+         FROM answer_attachments WHERE answer_id = ? AND deleted_at IS NULL \
+         ORDER BY sort_order ASC, id ASC",
+    )
+    .bind(answer_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    rows.into_iter()
+        .map(attachment_record)
+        .collect::<Result<Vec<_>, _>>()
+}
+
+async fn attachments_by_session(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<HashMap<String, Vec<AttachmentRecord>>, RepositoryError> {
+    let rows = sqlx::query_as::<_, AttachmentRow>(
+        "SELECT a.id, a.answer_id, a.sort_order, a.original_filename, a.original_relative_path, \
+                a.processed_relative_path, a.mime_type, a.size_bytes, a.sha256, a.width, a.height, \
+                a.rotation_degrees, a.crop_json, a.compress_json, a.recognition_status, a.ocr_text, \
+                a.ocr_confidence, a.recognition_source, a.recognition_job_id, a.created_at, \
+                a.updated_at \
+         FROM answer_attachments a JOIN practice_answers p ON p.id = a.answer_id \
+         WHERE p.session_id = ? AND a.deleted_at IS NULL \
+         ORDER BY a.answer_id ASC, a.sort_order ASC, a.id ASC",
+    )
+    .bind(session_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let mut map: HashMap<String, Vec<AttachmentRecord>> = HashMap::new();
+    for row in rows {
+        let record = attachment_record(row)?;
+        map.entry(record.answer_id.clone())
+            .or_default()
+            .push(record);
+    }
+    Ok(map)
+}
+
+fn attachment_record(row: AttachmentRow) -> Result<AttachmentRecord, RepositoryError> {
+    let crop = row
+        .crop_json
+        .as_deref()
+        .map(serde_json::from_str::<CropRect>)
+        .transpose()
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    let compress = row
+        .compress_json
+        .as_deref()
+        .map(serde_json::from_str::<CompressOptions>)
+        .transpose()
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    Ok(AttachmentRecord {
+        id: row.id,
+        answer_id: row.answer_id,
+        sort_order: row.sort_order,
+        original_filename: row.original_filename,
+        original_relative_path: row.original_relative_path,
+        processed_relative_path: row.processed_relative_path,
+        mime_type: row.mime_type,
+        size_bytes: row.size_bytes,
+        sha256: row.sha256,
+        width: row.width,
+        height: row.height,
+        rotation_degrees: row.rotation_degrees,
+        crop,
+        compress,
+        recognition_status: row.recognition_status,
+        ocr_text: row.ocr_text,
+        ocr_confidence: row.ocr_confidence,
+        recognition_source: row.recognition_source,
+        recognition_job_id: row.recognition_job_id,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    })
 }
 
 async fn current_grading(
@@ -506,6 +656,7 @@ async fn detail_conn(
     let refs = parse_refs(&row.question_refs_json)?;
     let snapshots = snapshots_for(conn, &refs).await?;
     let answers = latest_answer_rows(conn, session_id).await?;
+    let mut attachments = attachments_by_session(conn, session_id).await?;
     let mut answer_by_question = HashMap::new();
     for answer in &answers {
         answer_by_question.insert(answer.question_id.clone(), answer);
@@ -543,7 +694,10 @@ async fn detail_conn(
             None
         };
         let user = answer
-            .map(|answer| answer_view(answer).map(Into::into))
+            .map(|answer| {
+                let answer_attachments = attachments.remove(&answer.id).unwrap_or_default();
+                answer_view(answer, answer_attachments).map(Into::into)
+            })
             .transpose()?;
         questions.push(PracticeSessionQuestion {
             index: index as i64,
@@ -592,9 +746,11 @@ async fn context_conn(
     let refs = parse_refs(&row.question_refs_json)?;
     let snapshots = snapshots_for(conn, &refs).await?;
     let latest = latest_answer_rows(conn, session_id).await?;
+    let mut attachments = attachments_by_session(conn, session_id).await?;
     let mut latest_answers = Vec::with_capacity(latest.len());
     for answer in &latest {
-        let view = answer_view(answer)?;
+        let answer_attachments = attachments.remove(&answer.id).unwrap_or_default();
+        let view = answer_view(answer, answer_attachments)?;
         latest_answers.push(PracticeAnswerRecord {
             id: view.id,
             session_id: answer.session_id.clone(),
@@ -616,6 +772,7 @@ async fn context_conn(
             submitted_at: view.submitted_at,
             created_at: view.created_at,
             updated_at: view.updated_at,
+            attachments: view.attachments,
         });
     }
     let counts: Vec<(String, i64)> = sqlx::query_as(
@@ -743,6 +900,7 @@ async fn apply_submissions(
                 "作答题目与提交计划不一致".to_owned(),
             ));
         }
+        settle_recognition_on_submit(conn, &plan.answer_id, now).await?;
         sqlx::query(
             "UPDATE practice_answers SET submission_status = 'submitted', submitted_at = ?, \
              updated_at = ? WHERE id = ?",
@@ -1630,7 +1788,8 @@ impl LearningRepository for SqliteLearningRepository {
         };
         let snapshot: QuestionVersionSnapshot = serde_json::from_str(&raw)
             .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
-        let answer = practice_answer_record(&row)?;
+        let attachments = attachments_for_answer(&mut *conn, &row.id).await?;
+        let answer = practice_answer_record(&row, attachments)?;
         Ok(Some(AnswerGradingContext {
             answer,
             snapshot,
@@ -1981,7 +2140,8 @@ impl LearningRepository for SqliteLearningRepository {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
-        let answer = answer_view(&answer_row)?;
+        let answer_attachments = attachments_for_answer(&mut *conn, &row.answer_id).await?;
+        let answer = answer_view(&answer_row, answer_attachments)?;
         Ok(Some(GradingDetail {
             id: row.id,
             answer_id: row.answer_id,
@@ -2484,6 +2644,505 @@ impl LearningRepository for SqliteLearningRepository {
         tx.commit().await.map_err(database_error)?;
         Ok(result)
     }
+
+    async fn load_attachment_action_context(
+        &self,
+        answer_id: &str,
+    ) -> Result<Option<AttachmentActionContext>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        attachment_action_context_conn(&mut conn, answer_id).await
+    }
+
+    async fn add_attachments(
+        &self,
+        plan: AddAttachmentsPlan,
+    ) -> Result<PracticeAnswerRecord, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let context = attachment_action_context_conn(&mut *tx, &plan.answer_id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("作答不存在".to_owned()))?;
+        ensure_answer_draft_mutable(&context, plan.now)?;
+        if plan.attachments.is_empty() {
+            return Err(RepositoryError::InvalidData("至少上传一张图片".to_owned()));
+        }
+        let active_count = context.answer.attachments.len();
+        if active_count + plan.attachments.len() > 5 {
+            return Err(RepositoryError::Conflict(
+                "每题活动附件不能超过 5 张".to_owned(),
+            ));
+        }
+        let active_bytes: i64 = context
+            .answer
+            .attachments
+            .iter()
+            .map(|attachment| attachment.size_bytes)
+            .sum();
+        let new_bytes: i64 = plan
+            .attachments
+            .iter()
+            .map(|attachment| attachment.size_bytes)
+            .sum();
+        if active_bytes.saturating_add(new_bytes) > 25 * 1024 * 1024 {
+            return Err(RepositoryError::Conflict(
+                "每题附件总大小不能超过 25 MiB".to_owned(),
+            ));
+        }
+        let next_sort = context
+            .answer
+            .attachments
+            .iter()
+            .map(|attachment| attachment.sort_order)
+            .max()
+            .unwrap_or(-1)
+            + 1;
+        for (index, attachment) in plan.attachments.iter().enumerate() {
+            insert_attachment_row(
+                &mut *tx,
+                &plan.answer_id,
+                next_sort + index as i64,
+                attachment,
+                plan.now,
+            )
+            .await?;
+        }
+        invalidate_answer_recognition(&mut *tx, &plan.answer_id, plan.now).await?;
+        let answer = load_answer_record_conn(&mut *tx, &plan.answer_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(answer)
+    }
+
+    async fn reorder_attachments(
+        &self,
+        answer_id: &str,
+        attachment_ids: &[String],
+        now: i64,
+    ) -> Result<PracticeAnswerRecord, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let context = attachment_action_context_conn(&mut *tx, answer_id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("作答不存在".to_owned()))?;
+        ensure_answer_draft_mutable(&context, now)?;
+        let active = &context.answer.attachments;
+        let mut unique = HashSet::new();
+        if attachment_ids.len() != active.len()
+            || attachment_ids.iter().any(|id| !unique.insert(id))
+        {
+            return Err(RepositoryError::InvalidData(
+                "排序必须覆盖全部活动附件且不能重复".to_owned(),
+            ));
+        }
+        for id in attachment_ids {
+            if !active.iter().any(|attachment| attachment.id == *id) {
+                return Err(RepositoryError::InvalidData(
+                    "排序包含不属于当前作答的附件".to_owned(),
+                ));
+            }
+        }
+        for (position, id) in attachment_ids.iter().enumerate() {
+            sqlx::query(
+                "UPDATE answer_attachments SET sort_order = ?, updated_at = ? \
+                 WHERE id = ? AND answer_id = ? AND deleted_at IS NULL",
+            )
+            .bind(position as i64)
+            .bind(now)
+            .bind(id)
+            .bind(answer_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        }
+        let answer = load_answer_record_conn(&mut *tx, answer_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(answer)
+    }
+
+    async fn delete_attachment(
+        &self,
+        answer_id: &str,
+        attachment_id: &str,
+        now: i64,
+    ) -> Result<PracticeAnswerRecord, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let context = attachment_action_context_conn(&mut *tx, answer_id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("作答不存在".to_owned()))?;
+        ensure_answer_draft_mutable(&context, now)?;
+        if !context
+            .answer
+            .attachments
+            .iter()
+            .any(|attachment| attachment.id == attachment_id)
+        {
+            return Err(RepositoryError::NotFound("附件不存在".to_owned()));
+        }
+        sqlx::query(
+            "UPDATE answer_attachments SET deleted_at = ?, updated_at = ? \
+             WHERE id = ? AND answer_id = ? AND deleted_at IS NULL",
+        )
+        .bind(now)
+        .bind(now)
+        .bind(attachment_id)
+        .bind(answer_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        invalidate_answer_recognition(&mut *tx, answer_id, now).await?;
+        let answer = load_answer_record_conn(&mut *tx, answer_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(answer)
+    }
+
+    async fn update_attachment_processing(
+        &self,
+        plan: UpdateAttachmentProcessingPlan,
+    ) -> Result<PracticeAnswerRecord, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let context = attachment_action_context_conn(&mut *tx, &plan.answer_id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("作答不存在".to_owned()))?;
+        ensure_answer_draft_mutable(&context, plan.now)?;
+        if !context
+            .answer
+            .attachments
+            .iter()
+            .any(|attachment| attachment.id == plan.attachment_id)
+        {
+            return Err(RepositoryError::NotFound("附件不存在".to_owned()));
+        }
+        let crop_json = plan
+            .crop
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let compress_json = plan
+            .compress
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query(
+            "UPDATE answer_attachments SET processed_relative_path = ?, width = ?, height = ?, \
+                    rotation_degrees = ?, crop_json = ?, compress_json = ?, \
+                    recognition_status = 'none', ocr_text = NULL, ocr_confidence = NULL, \
+                    recognition_source = NULL, recognition_job_id = NULL, updated_at = ? \
+             WHERE id = ? AND answer_id = ? AND deleted_at IS NULL",
+        )
+        .bind(&plan.processed_relative_path)
+        .bind(plan.width)
+        .bind(plan.height)
+        .bind(plan.rotation_degrees)
+        .bind(crop_json)
+        .bind(compress_json)
+        .bind(plan.now)
+        .bind(&plan.attachment_id)
+        .bind(&plan.answer_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        invalidate_answer_recognition(&mut *tx, &plan.answer_id, plan.now).await?;
+        let answer = load_answer_record_conn(&mut *tx, &plan.answer_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(answer)
+    }
+
+    async fn load_attachment(
+        &self,
+        attachment_id: &str,
+    ) -> Result<Option<AttachmentRecord>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let row = sqlx::query_as::<_, AttachmentRow>(
+            "SELECT id, answer_id, sort_order, original_filename, original_relative_path, \
+                    processed_relative_path, mime_type, size_bytes, sha256, width, height, \
+                    rotation_degrees, crop_json, compress_json, recognition_status, ocr_text, \
+                    ocr_confidence, recognition_source, recognition_job_id, created_at, updated_at \
+             FROM answer_attachments WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(attachment_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        row.map(attachment_record).transpose()
+    }
+
+    async fn trigger_recognition(
+        &self,
+        plan: RecognitionTriggerPlan,
+    ) -> Result<TriggerRecognitionResult, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let context = attachment_action_context_conn(&mut *tx, &plan.answer_id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("作答不存在".to_owned()))?;
+        ensure_answer_draft_mutable(&context, plan.now)?;
+        if let Some(job_id) = &context.active_recognition_job_id {
+            return Err(RepositoryError::Conflict(format!(
+                "当前已有进行中的识别任务: {job_id}"
+            )));
+        }
+        if plan.attachment_ids.is_empty() {
+            return Err(RepositoryError::InvalidData("至少选择一张图片".to_owned()));
+        }
+        for attachment_id in &plan.attachment_ids {
+            if !context
+                .answer
+                .attachments
+                .iter()
+                .any(|attachment| attachment.id == *attachment_id)
+            {
+                return Err(RepositoryError::InvalidData(
+                    "识别包含不属于当前作答的附件".to_owned(),
+                ));
+            }
+        }
+        let job_id = Uuid::new_v4().to_string();
+        let payload_json = serde_json::to_string(&plan.job_payload)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query(
+            "INSERT INTO jobs \
+             (id, kind, status, priority, payload_json, max_attempts, related_entity_type, \
+              related_entity_id, created_at, updated_at) \
+             VALUES (?, 'image_recognition', 'pending', 0, ?, 3, 'practice_answer', ?, ?, ?)",
+        )
+        .bind(&job_id)
+        .bind(payload_json)
+        .bind(&plan.answer_id)
+        .bind(plan.now)
+        .bind(plan.now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE practice_answers SET recognition_status = 'pending', recognition_job_id = ?, \
+             recognition_confirmed_at = NULL, updated_at = ? WHERE id = ?",
+        )
+        .bind(&job_id)
+        .bind(plan.now)
+        .bind(&plan.answer_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        for attachment_id in &plan.attachment_ids {
+            sqlx::query(
+                "UPDATE answer_attachments SET recognition_status = 'pending', \
+                 recognition_job_id = ?, ocr_text = NULL, ocr_confidence = NULL, \
+                 recognition_source = NULL, updated_at = ? \
+                 WHERE id = ? AND answer_id = ? AND deleted_at IS NULL",
+            )
+            .bind(&job_id)
+            .bind(plan.now)
+            .bind(attachment_id)
+            .bind(&plan.answer_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(TriggerRecognitionResult {
+            job_id,
+            recognition_status: "pending".to_owned(),
+            attachment_ids: plan.attachment_ids,
+        })
+    }
+
+    async fn confirm_recognition(
+        &self,
+        plan: ConfirmRecognitionPlan,
+    ) -> Result<RecognitionConfirmResult, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let context = attachment_action_context_conn(&mut *tx, &plan.answer_id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("作答不存在".to_owned()))?;
+        ensure_answer_draft_mutable(&context, plan.now)?;
+        let text = plan.text.trim();
+        if text.is_empty() {
+            return Err(RepositoryError::InvalidData("确认文本不能为空".to_owned()));
+        }
+        if text.chars().count() > 20_000 {
+            return Err(RepositoryError::InvalidData("确认文本过长".to_owned()));
+        }
+        sqlx::query(
+            "UPDATE practice_answers SET answer_text = ?, recognition_status = 'confirmed', \
+             recognition_confirmed_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(text)
+        .bind(plan.now)
+        .bind(plan.now)
+        .bind(&plan.answer_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(RecognitionConfirmResult {
+            answer_id: plan.answer_id,
+            recognition_status: "confirmed".to_owned(),
+            answer_text: text.to_owned(),
+            recognition_confirmed_at: plan.now,
+        })
+    }
+
+    async fn finalize_recognition(
+        &self,
+        proposal: RecognitionProposal,
+    ) -> Result<(), RepositoryError> {
+        let now = aqb_common::now_ms();
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let fence: Option<(String,)> = sqlx::query_as(
+            "SELECT id FROM jobs WHERE id = ? AND status = 'running' AND worker_id = ? \
+             AND attempt = ? AND cancel_requested = 0",
+        )
+        .bind(&proposal.fence.job_id)
+        .bind(&proposal.fence.worker_id)
+        .bind(proposal.fence.attempt)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if fence.is_none() {
+            return Err(RepositoryError::Conflict("识别任务租约已失效".to_owned()));
+        }
+        let answer: Option<(String, i64, Option<String>)> = sqlx::query_as(
+            "SELECT submission_status, is_latest, recognition_job_id \
+             FROM practice_answers WHERE id = ?",
+        )
+        .bind(&proposal.answer_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some((submission_status, is_latest, recognition_job_id)) = answer else {
+            return Err(RepositoryError::NotFound("作答不存在".to_owned()));
+        };
+        if submission_status != "draft"
+            || is_latest == 0
+            || recognition_job_id.as_deref() != Some(proposal.fence.job_id.as_str())
+        {
+            tx.commit().await.map_err(database_error)?;
+            return Ok(());
+        }
+        for outcome in &proposal.results {
+            if !matches!(outcome.status.as_str(), "recognized" | "failed") {
+                return Err(RepositoryError::InvalidData(
+                    "识别结果状态不合法".to_owned(),
+                ));
+            }
+            let text = outcome
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned);
+            let status = if outcome.status == "recognized" && text.is_some() {
+                "recognized"
+            } else {
+                "failed"
+            };
+            sqlx::query(
+                "UPDATE answer_attachments SET ocr_text = ?, ocr_confidence = ?, \
+                        recognition_source = ?, recognition_status = ?, updated_at = ? \
+                 WHERE id = ? AND answer_id = ? AND recognition_job_id = ? \
+                   AND deleted_at IS NULL",
+            )
+            .bind(&text)
+            .bind(if status == "recognized" {
+                outcome.confidence
+            } else {
+                None
+            })
+            .bind(if status == "recognized" {
+                outcome.source.as_deref()
+            } else {
+                None
+            })
+            .bind(status)
+            .bind(now)
+            .bind(&outcome.attachment_id)
+            .bind(&proposal.answer_id)
+            .bind(&proposal.fence.job_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        }
+        let texts: Vec<(String,)> = sqlx::query_as(
+            "SELECT ocr_text FROM answer_attachments \
+             WHERE answer_id = ? AND recognition_job_id = ? AND deleted_at IS NULL \
+               AND recognition_status = 'recognized' AND ocr_text IS NOT NULL \
+             ORDER BY sort_order ASC, id ASC",
+        )
+        .bind(&proposal.answer_id)
+        .bind(&proposal.fence.job_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let aggregate = texts
+            .into_iter()
+            .map(|(text,)| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let status = if aggregate.is_empty() {
+            "failed"
+        } else {
+            "recognized"
+        };
+        sqlx::query(
+            "UPDATE practice_answers SET recognition_status = ?, recognized_text = ?, \
+             updated_at = ? WHERE id = ? AND submission_status = 'draft' \
+               AND recognition_job_id = ?",
+        )
+        .bind(status)
+        .bind((!aggregate.is_empty()).then_some(aggregate))
+        .bind(now)
+        .bind(&proposal.answer_id)
+        .bind(&proposal.fence.job_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(())
+    }
 }
 
 async fn recompute_mistakes(
@@ -2805,5 +3464,273 @@ async fn refresh_finished_session_summary(
         .execute(&mut *conn)
         .await
         .map_err(database_error)?;
+    Ok(())
+}
+
+async fn answer_row_by_id(
+    conn: &mut SqliteConnection,
+    answer_id: &str,
+) -> Result<Option<AnswerRow>, RepositoryError> {
+    sqlx::query_as::<_, AnswerRow>(
+        "SELECT id, session_id, question_id, question_version_id, question_index, attempt_no, \
+                submission_status, grading_status, answer_mode, answer_text, answer_json, \
+                recognition_status, recognized_text, recognition_job_id, grading_job_id, \
+                is_latest, time_spent_ms, submitted_at, created_at, updated_at \
+         FROM practice_answers WHERE id = ?",
+    )
+    .bind(answer_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)
+}
+
+async fn load_answer_record_conn(
+    conn: &mut SqliteConnection,
+    answer_id: &str,
+) -> Result<PracticeAnswerRecord, RepositoryError> {
+    let row = answer_row_by_id(conn, answer_id)
+        .await?
+        .ok_or_else(|| RepositoryError::NotFound("作答不存在".to_owned()))?;
+    let attachments = attachments_for_answer(conn, answer_id).await?;
+    practice_answer_record(&row, attachments)
+}
+
+async fn attachment_action_context_conn(
+    conn: &mut SqliteConnection,
+    answer_id: &str,
+) -> Result<Option<AttachmentActionContext>, RepositoryError> {
+    let Some(row) = answer_row_by_id(conn, answer_id).await? else {
+        return Ok(None);
+    };
+    let session = session_row(conn, &row.session_id)
+        .await?
+        .ok_or_else(|| RepositoryError::InvalidData("作答所属会话缺失".to_owned()))?;
+    let (exam_status, exam_deadline_at) = if session.session_type == "exam" {
+        let attempt: Option<(String, i64)> =
+            sqlx::query_as("SELECT status, deadline_at FROM exam_attempts WHERE session_id = ?")
+                .bind(&session.id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+        match attempt {
+            Some((status, deadline)) => (Some(status), Some(deadline)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let attachments = attachments_for_answer(conn, answer_id).await?;
+    let answer = practice_answer_record(&row, attachments)?;
+    let active_recognition_job_id = match &answer.recognition_job_id {
+        Some(job_id) => {
+            let status: Option<(String,)> = sqlx::query_as("SELECT status FROM jobs WHERE id = ?")
+                .bind(job_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+            status
+                .filter(|(status,)| matches!(status.as_str(), "pending" | "running"))
+                .map(|_| job_id.clone())
+        }
+        None => None,
+    };
+    Ok(Some(AttachmentActionContext {
+        answer,
+        session_type: session.session_type,
+        session_status: session.status,
+        exam_status,
+        exam_deadline_at,
+        active_recognition_job_id,
+    }))
+}
+
+fn ensure_answer_draft_mutable(
+    context: &AttachmentActionContext,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    if context.answer.submission_status != "draft" || !context.answer.is_latest {
+        return Err(RepositoryError::Conflict(
+            "仅最新草稿可以修改附件".to_owned(),
+        ));
+    }
+    if context.session_type == "exam" {
+        if context.exam_status.as_deref() != Some("in_progress") {
+            return Err(RepositoryError::Conflict("考试当前不可作答".to_owned()));
+        }
+        if context
+            .exam_deadline_at
+            .is_some_and(|deadline| now >= deadline)
+        {
+            return Err(RepositoryError::Conflict("考试已截止".to_owned()));
+        }
+        return Ok(());
+    }
+    if !matches!(context.session_status.as_str(), "in_progress" | "paused") {
+        return Err(RepositoryError::Conflict("会话已结束".to_owned()));
+    }
+    Ok(())
+}
+
+async fn insert_attachment_row(
+    conn: &mut SqliteConnection,
+    answer_id: &str,
+    sort_order: i64,
+    attachment: &NewAttachment,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    sqlx::query(
+        "INSERT INTO answer_attachments \
+         (id, answer_id, sort_order, original_filename, original_relative_path, mime_type, \
+          size_bytes, sha256, width, height, rotation_degrees, recognition_status, created_at, \
+          updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'none', ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(answer_id)
+    .bind(sort_order)
+    .bind(&attachment.original_filename)
+    .bind(&attachment.original_relative_path)
+    .bind(&attachment.mime_type)
+    .bind(attachment.size_bytes)
+    .bind(&attachment.sha256)
+    .bind(attachment.width)
+    .bind(attachment.height)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+async fn invalidate_answer_recognition(
+    conn: &mut SqliteConnection,
+    answer_id: &str,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT recognition_status, recognition_job_id FROM practice_answers WHERE id = ?",
+    )
+    .bind(answer_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    if let Some((_, Some(job_id))) = row {
+        cancel_pending_or_running_job(conn, &job_id, now).await?;
+    }
+    sqlx::query(
+        "UPDATE practice_answers SET recognition_status = 'none', recognized_text = NULL, \
+         recognition_job_id = NULL, recognition_confirmed_at = NULL, updated_at = ? \
+         WHERE id = ?",
+    )
+    .bind(now)
+    .bind(answer_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+async fn settle_recognition_on_submit(
+    conn: &mut SqliteConnection,
+    answer_id: &str,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    let row: Option<(String, i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT submission_status, is_latest, recognition_status, recognition_job_id, \
+                recognized_text FROM practice_answers WHERE id = ?",
+    )
+    .bind(answer_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let Some((submission_status, is_latest, recognition_status, job_id, recognized_text)) = row
+    else {
+        return Ok(());
+    };
+    if submission_status != "draft" || is_latest == 0 {
+        return Ok(());
+    }
+    let has_text = recognized_text
+        .as_deref()
+        .is_some_and(|text| !text.trim().is_empty());
+    let settled = match recognition_status.as_str() {
+        "confirmed" => "confirmed",
+        _ => {
+            if has_text {
+                "recognized"
+            } else {
+                "failed"
+            }
+        }
+    };
+    let job_is_active = match &job_id {
+        Some(job_id) => {
+            let status: Option<(String,)> = sqlx::query_as("SELECT status FROM jobs WHERE id = ?")
+                .bind(job_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+            status.is_some_and(|(status,)| matches!(status.as_str(), "pending" | "running"))
+        }
+        None => false,
+    };
+    if let Some(job_id) = &job_id {
+        if job_is_active {
+            cancel_pending_or_running_job(conn, job_id, now).await?;
+        }
+        sqlx::query(
+            "UPDATE answer_attachments SET recognition_status = 'failed', updated_at = ? \
+             WHERE answer_id = ? AND recognition_job_id = ? \
+               AND recognition_status = 'pending' AND deleted_at IS NULL",
+        )
+        .bind(now)
+        .bind(answer_id)
+        .bind(job_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    }
+    if job_is_active || recognition_status == "pending" {
+        if recognition_status != "confirmed" {
+            sqlx::query(
+                "UPDATE practice_answers SET recognition_status = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(settled)
+            .bind(now)
+            .bind(answer_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(database_error)?;
+        }
+    }
+    Ok(())
+}
+
+async fn cancel_pending_or_running_job(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    sqlx::query(
+        "UPDATE jobs SET status = 'cancelled', cancel_requested = 1, error_code = 'cancelled', \
+         error_message = 'job cancelled', finished_at = ?, updated_at = ? \
+         WHERE id = ? AND status = 'pending'",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(job_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    sqlx::query(
+        "UPDATE jobs SET cancel_requested = 1, updated_at = ? \
+         WHERE id = ? AND status = 'running'",
+    )
+    .bind(now)
+    .bind(job_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
     Ok(())
 }

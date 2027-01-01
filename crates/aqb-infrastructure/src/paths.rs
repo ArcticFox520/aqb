@@ -41,6 +41,10 @@ impl DataPaths {
         self.data_dir().join("pages")
     }
 
+    pub fn answers_dir(&self) -> PathBuf {
+        self.data_dir().join("answers")
+    }
+
     pub fn exports_dir(&self) -> PathBuf {
         self.data_dir().join("exports")
     }
@@ -72,6 +76,7 @@ impl DataPaths {
             self.uploads_dir(),
             self.documents_dir(),
             self.pages_dir(),
+            self.answers_dir(),
             self.exports_dir(),
             self.backups_dir(),
             self.indexes_dir(),

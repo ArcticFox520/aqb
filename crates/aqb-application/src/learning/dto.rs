@@ -73,6 +73,43 @@ pub struct PracticeSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CropRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompressOptions {
+    pub max_side: Option<u32>,
+    pub quality: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttachmentView {
+    pub id: String,
+    pub answer_id: String,
+    pub sort_order: i64,
+    pub original_filename: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub rotation_degrees: i64,
+    pub crop: Option<CropRect>,
+    pub compress: Option<CompressOptions>,
+    pub recognition_status: String,
+    pub ocr_text: Option<String>,
+    pub ocr_confidence: Option<f64>,
+    pub recognition_source: Option<String>,
+    pub recognition_job_id: Option<String>,
+    pub has_processed: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnswerView {
     pub id: String,
     pub question_id: String,
@@ -92,6 +129,7 @@ pub struct AnswerView {
     pub submitted_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub attachments: Vec<AttachmentView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -380,4 +418,79 @@ pub struct RegradeGradingResult {
     pub job_id: String,
     pub grading_status: String,
     pub superseded_grading_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttachmentUpload {
+    pub filename: String,
+    pub content_base64: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UploadAttachmentsRequest {
+    #[serde(default)]
+    pub attachments: Vec<AttachmentUpload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessAttachmentRequest {
+    #[serde(default)]
+    pub rotation_degrees: i64,
+    #[serde(default)]
+    pub crop: Option<CropRect>,
+    #[serde(default)]
+    pub compress: Option<CompressOptions>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReorderAttachmentsRequest {
+    pub attachment_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TriggerRecognitionRequest {
+    #[serde(default)]
+    pub attachment_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub method: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriggerRecognitionResult {
+    pub job_id: String,
+    pub recognition_status: String,
+    pub attachment_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfirmRecognitionRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecognitionConfirmResult {
+    pub answer_id: String,
+    pub recognition_status: String,
+    pub answer_text: String,
+    pub recognition_confirmed_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttachmentContent {
+    pub mime_type: String,
+    pub content_base64: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecognitionCapabilities {
+    pub ocr_available: bool,
+    pub ocr_message: Option<String>,
+    pub vision_available: bool,
+    pub vision_message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerAttachmentsResult {
+    pub answer_id: String,
+    pub attachments: Vec<AttachmentView>,
 }

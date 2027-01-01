@@ -3,34 +3,45 @@ use std::sync::Arc;
 
 use aqb_domain::content::{normalize_optional_text, Difficulty, QuestionType};
 use aqb_domain::{
-    is_empty_answer, rule_grade, select_questions, validate_draft, validate_submission, AiPurpose,
-    AnswerMode, Job, JobLogLevel, PracticeMode, QuestionCandidate, QuestionRef, SelectionError,
-    SelectionOutcome, SelectionRequest,
+    is_empty_answer, rule_grade, select_questions, validate_draft, validate_submission,
+    AiCapabilityKind, AiPurpose, AnswerMode, Job, JobLogLevel, PracticeMode, QuestionCandidate,
+    QuestionRef, SelectionError, SelectionOutcome, SelectionRequest,
 };
+use base64::Engine;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::ai::{AiChatRequest, AiClient, AiPromptBuilder, AiService, TextGradingPrompt};
+use crate::ai::{
+    AiChatRequest, AiClient, AiConnection, AiImagePart, AiPromptBuilder, AiService,
+    ImageGradingPrompt, ImageRecognitionPrompt, TextGradingPrompt,
+};
 use crate::content::Page;
 use crate::jobs::{JobContext, JobFailure, JobOutcome};
 
 use super::clock::Clock;
 use super::dto::{
-    AdjustGradingRequest, BatchConfirmFailure, BatchConfirmRequest, BatchConfirmResult,
+    AdjustGradingRequest, AnswerAttachmentsResult, AttachmentContent, AttachmentView,
+    BatchConfirmFailure, BatchConfirmRequest, BatchConfirmResult, ConfirmRecognitionRequest,
     CreatePracticeRequest, CreatePracticeResult, FinishPracticeRequest, GradingActionResult,
     GradingDetail, GradingFilter, GradingListItem, PracticePreview, PracticePreviewQuestion,
     PracticeSelectionRequest, PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary,
-    RegradeGradingResult, RejectGradingRequest, SaveAnswerRequest, SubmitPracticeRequest,
-    SubmitPracticeResult,
+    ProcessAttachmentRequest, RecognitionCapabilities, RecognitionConfirmResult,
+    RegradeGradingResult, RejectGradingRequest, ReorderAttachmentsRequest, SaveAnswerRequest,
+    SubmitPracticeRequest, SubmitPracticeResult, TriggerRecognitionRequest,
+    TriggerRecognitionResult, UploadAttachmentsRequest,
 };
 use super::error::LearningError;
+use super::images::{AnswerFileStore, AnswerImageProcessor, ImageOcr, ProcessImageSpec};
 use super::repository::{
-    AiGradingProposal, AnswerSubmissionPlan, CreatePracticePlan, FinishPracticePlan, GradingAction,
-    GradingActionPlan, GradingOutcome, IdempotencyRequest, LearningRepository,
-    PracticeAnswerRecord, PracticeContext, RegradeGradingPlan, SaveAnswerPlan, SubmitPracticePlan,
+    AddAttachmentsPlan, AiGradingProposal, AnswerSubmissionPlan, AttachmentActionContext,
+    AttachmentRecognitionOutcome, AttachmentRecord, ConfirmRecognitionPlan, CreatePracticePlan,
+    FinishPracticePlan, GradingAction, GradingActionPlan, GradingOutcome, IdempotencyRequest,
+    LearningRepository, NewAttachment, PracticeAnswerRecord, PracticeContext, RecognitionProposal,
+    RecognitionTriggerPlan, RegradeGradingPlan, SaveAnswerPlan, SubmitPracticePlan,
+    UpdateAttachmentProcessingPlan,
 };
 
 #[derive(Clone)]
@@ -40,6 +51,9 @@ pub struct LearningService {
     ai_service: Option<Arc<AiService>>,
     ai_client: Option<Arc<dyn AiClient>>,
     prompt_builder: Option<Arc<dyn AiPromptBuilder>>,
+    file_store: Option<Arc<dyn AnswerFileStore>>,
+    image_processor: Option<Arc<dyn AnswerImageProcessor>>,
+    image_ocr: Option<Arc<dyn ImageOcr>>,
 }
 
 struct LoadedSelection {
@@ -56,6 +70,9 @@ impl LearningService {
             ai_service: None,
             ai_client: None,
             prompt_builder: None,
+            file_store: None,
+            image_processor: None,
+            image_ocr: None,
         }
     }
 
@@ -480,7 +497,22 @@ impl LearningService {
             ai_service: Some(ai_service),
             ai_client: Some(ai_client),
             prompt_builder: Some(prompt_builder),
+            file_store: None,
+            image_processor: None,
+            image_ocr: None,
         }
+    }
+
+    pub fn with_media(
+        mut self,
+        file_store: Arc<dyn AnswerFileStore>,
+        image_processor: Arc<dyn AnswerImageProcessor>,
+        image_ocr: Arc<dyn ImageOcr>,
+    ) -> Self {
+        self.file_store = Some(file_store);
+        self.image_processor = Some(image_processor);
+        self.image_ocr = Some(image_ocr);
+        self
     }
 
     async fn plan_ai_grading(
@@ -488,25 +520,44 @@ impl LearningService {
         context: &PracticeContext,
         reference: &QuestionRef,
         answer: &PracticeAnswerRecord,
-        active_attachments: usize,
     ) -> GradingOutcome {
         let has_text = answer
             .answer_text
             .as_deref()
             .is_some_and(|text| !text.trim().is_empty());
+        let has_images = !answer.attachments.is_empty();
+        if has_images {
+            if let Ok(Some(connection)) = self
+                .vision_connection_for(AiPurpose::ImageGrading, None)
+                .await
+            {
+                return GradingOutcome::AiQueued {
+                    job_kind: "image_grading".to_owned(),
+                    job_payload: json!({
+                        "answer_id": answer.id,
+                        "question_id": reference.question_id,
+                        "question_version_id": reference.question_version_id,
+                        "session_id": context.session.id,
+                        "attempt_no": answer.attempt_no,
+                        "max_score": reference.score,
+                        "model_id": connection.model_id,
+                        "purpose": "image_grading",
+                    }),
+                };
+            }
+            if !has_text {
+                return GradingOutcome::Failed {
+                    method: "ai".to_owned(),
+                    code: Some("vision_unavailable".to_owned()),
+                    message: "图片评分模型不可用，请人工评分".to_owned(),
+                };
+            }
+        }
         if !has_text {
             return GradingOutcome::Failed {
                 method: "ai".to_owned(),
-                code: Some(if active_attachments > 0 {
-                    "image_grading_unavailable".to_owned()
-                } else {
-                    "ai_text_missing".to_owned()
-                }),
-                message: if active_attachments > 0 {
-                    "图片评分尚未接入，请人工评分".to_owned()
-                } else {
-                    "主观题缺少可评分文本".to_owned()
-                },
+                code: Some("ai_text_missing".to_owned()),
+                message: "主观题缺少可评分文本".to_owned(),
             };
         }
         let Some(ai_service) = self.ai_service.as_ref() else {
@@ -527,8 +578,10 @@ impl LearningService {
                     "question_id": reference.question_id,
                     "question_version_id": reference.question_version_id,
                     "session_id": context.session.id,
+                    "attempt_no": answer.attempt_no,
                     "max_score": reference.score,
                     "model_id": connection.model_id,
+                    "purpose": "text_grading",
                 }),
             },
             Err(error) => GradingOutcome::Failed {
@@ -688,6 +741,918 @@ impl LearningService {
         }
         Ok(JobOutcome::succeeded(Some(
             json!({"grading_status": "pending_confirmation"}),
+        )))
+    }
+
+    fn media_ports(
+        &self,
+    ) -> Result<
+        (
+            Arc<dyn AnswerFileStore>,
+            Arc<dyn AnswerImageProcessor>,
+            Option<Arc<dyn ImageOcr>>,
+        ),
+        LearningError,
+    > {
+        let file_store = self
+            .file_store
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| LearningError::Unavailable("附件存储未配置".to_owned()))?;
+        let image_processor = self
+            .image_processor
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| LearningError::Unavailable("图片处理未配置".to_owned()))?;
+        Ok((
+            file_store,
+            image_processor,
+            self.image_ocr.as_ref().cloned(),
+        ))
+    }
+
+    async fn attachment_context(
+        &self,
+        answer_id: &str,
+    ) -> Result<AttachmentActionContext, LearningError> {
+        self.repo
+            .load_attachment_action_context(answer_id)
+            .await?
+            .ok_or_else(|| LearningError::not_found("作答不存在"))
+    }
+
+    pub async fn upload_attachments(
+        &self,
+        answer_id: &str,
+        request: UploadAttachmentsRequest,
+    ) -> Result<AnswerAttachmentsResult, LearningError> {
+        let (file_store, image_processor, _) = self.media_ports()?;
+        let now = self.clock.now_ms();
+        let context = self.attachment_context(answer_id).await?;
+        ensure_attachment_mutable(&context, now)?;
+        if request.attachments.is_empty() {
+            return Err(LearningError::validation("至少上传一张图片"));
+        }
+        if context.answer.attachments.len() + request.attachments.len() > 5 {
+            return Err(LearningError::validation_with_data(
+                "每题最多上传 5 张图片",
+                json!({"active": context.answer.attachments.len(), "limit": 5}),
+            ));
+        }
+        let mut decoded = Vec::with_capacity(request.attachments.len());
+        let mut total_bytes: i64 = context
+            .answer
+            .attachments
+            .iter()
+            .map(|attachment| attachment.size_bytes)
+            .sum();
+        for upload in request.attachments {
+            let bytes = decode_attachment_base64(&upload.content_base64)?;
+            if bytes.is_empty() {
+                return Err(LearningError::validation("图片内容为空"));
+            }
+            if bytes.len() > 10 * 1024 * 1024 {
+                return Err(LearningError::validation_with_data(
+                    "单张图片不能超过 10 MiB",
+                    json!({"limit_bytes": 10 * 1024 * 1024}),
+                ));
+            }
+            total_bytes = total_bytes.saturating_add(bytes.len() as i64);
+            if total_bytes > 25 * 1024 * 1024 {
+                return Err(LearningError::validation_with_data(
+                    "每题图片总大小不能超过 25 MiB",
+                    json!({"limit_bytes": 25 * 1024 * 1024}),
+                ));
+            }
+            let info = image_processor
+                .validate(bytes.clone())
+                .await
+                .map_err(media_validation_error)?;
+            let filename = sanitize_upload_filename(&upload.filename);
+            decoded.push((filename, bytes, info));
+        }
+        let mut stored_files = Vec::new();
+        let mut new_attachments = Vec::new();
+        for (filename, bytes, info) in decoded {
+            let stored = file_store
+                .save_original(&filename, &bytes)
+                .await
+                .map_err(media_storage_error)?;
+            stored_files.push(stored.relative_path.clone());
+            new_attachments.push(NewAttachment {
+                original_filename: filename,
+                original_relative_path: stored.relative_path,
+                mime_type: info.mime_type,
+                size_bytes: stored.size_bytes as i64,
+                sha256: stored.sha256,
+                width: Some(info.width as i64),
+                height: Some(info.height as i64),
+            });
+        }
+        let result = self
+            .repo
+            .add_attachments(AddAttachmentsPlan {
+                answer_id: answer_id.to_owned(),
+                attachments: new_attachments,
+                now,
+            })
+            .await;
+        match result {
+            Ok(answer) => Ok(answer_attachments_result(answer)),
+            Err(error) => {
+                for path in stored_files {
+                    let _ = file_store.delete(&path).await;
+                }
+                Err(error.into())
+            }
+        }
+    }
+
+    pub async fn process_attachment(
+        &self,
+        answer_id: &str,
+        attachment_id: &str,
+        request: ProcessAttachmentRequest,
+    ) -> Result<AnswerAttachmentsResult, LearningError> {
+        let (file_store, image_processor, _) = self.media_ports()?;
+        let now = self.clock.now_ms();
+        let context = self.attachment_context(answer_id).await?;
+        ensure_attachment_mutable(&context, now)?;
+        let attachment = context
+            .answer
+            .attachments
+            .iter()
+            .find(|attachment| attachment.id == attachment_id)
+            .ok_or_else(|| LearningError::not_found("附件不存在"))?
+            .clone();
+        let bytes = file_store
+            .read(&attachment.original_relative_path)
+            .await
+            .map_err(media_storage_error)?;
+        let spec = ProcessImageSpec {
+            rotation_degrees: request.rotation_degrees,
+            crop: request.crop.clone(),
+            compress: request.compress.clone(),
+        };
+        let processed = image_processor
+            .process(bytes, &spec)
+            .await
+            .map_err(media_validation_error)?;
+        let stored = file_store
+            .save_processed(&processed.bytes)
+            .await
+            .map_err(media_storage_error)?;
+        let plan = UpdateAttachmentProcessingPlan {
+            answer_id: answer_id.to_owned(),
+            attachment_id: attachment_id.to_owned(),
+            processed_relative_path: stored.relative_path.clone(),
+            width: processed.width as i64,
+            height: processed.height as i64,
+            rotation_degrees: request.rotation_degrees,
+            crop: request.crop,
+            compress: request.compress,
+            now,
+        };
+        match self.repo.update_attachment_processing(plan).await {
+            Ok(answer) => {
+                if let Some(old) = attachment.processed_relative_path {
+                    if old != stored.relative_path {
+                        let _ = file_store.delete(&old).await;
+                    }
+                }
+                Ok(answer_attachments_result(answer))
+            }
+            Err(error) => {
+                let _ = file_store.delete(&stored.relative_path).await;
+                Err(error.into())
+            }
+        }
+    }
+
+    pub async fn reorder_attachments(
+        &self,
+        answer_id: &str,
+        request: ReorderAttachmentsRequest,
+    ) -> Result<AnswerAttachmentsResult, LearningError> {
+        let now = self.clock.now_ms();
+        let context = self.attachment_context(answer_id).await?;
+        ensure_attachment_mutable(&context, now)?;
+        let active_ids: Vec<&str> = context
+            .answer
+            .attachments
+            .iter()
+            .map(|attachment| attachment.id.as_str())
+            .collect();
+        let mut unique = HashSet::new();
+        if request.attachment_ids.len() != active_ids.len()
+            || request.attachment_ids.iter().any(|id| !unique.insert(id))
+            || request
+                .attachment_ids
+                .iter()
+                .any(|id| !active_ids.contains(&id.as_str()))
+        {
+            return Err(LearningError::validation(
+                "排序必须覆盖全部活动附件且不能重复",
+            ));
+        }
+        let answer = self
+            .repo
+            .reorder_attachments(answer_id, &request.attachment_ids, now)
+            .await?;
+        Ok(answer_attachments_result(answer))
+    }
+
+    pub async fn delete_attachment(
+        &self,
+        answer_id: &str,
+        attachment_id: &str,
+    ) -> Result<AnswerAttachmentsResult, LearningError> {
+        let now = self.clock.now_ms();
+        let answer = self
+            .repo
+            .delete_attachment(answer_id, attachment_id, now)
+            .await?;
+        Ok(answer_attachments_result(answer))
+    }
+
+    pub async fn get_attachment_content(
+        &self,
+        attachment_id: &str,
+        variant: Option<&str>,
+    ) -> Result<AttachmentContent, LearningError> {
+        let (file_store, _, _) = self.media_ports()?;
+        let attachment = self
+            .repo
+            .load_attachment(attachment_id)
+            .await?
+            .ok_or_else(|| LearningError::not_found("附件不存在"))?;
+        let variant = variant.unwrap_or("original");
+        let relative_path = match variant {
+            "original" => attachment.original_relative_path.clone(),
+            "processed" => attachment
+                .processed_relative_path
+                .clone()
+                .unwrap_or_else(|| attachment.original_relative_path.clone()),
+            _ => {
+                return Err(LearningError::validation(
+                    "variant 必须为 original 或 processed",
+                ))
+            }
+        };
+        let bytes = file_store
+            .read(&relative_path)
+            .await
+            .map_err(|error| LearningError::not_found(error.message))?;
+        Ok(AttachmentContent {
+            mime_type: attachment.mime_type,
+            content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        })
+    }
+
+    pub async fn recognition_capabilities(&self) -> RecognitionCapabilities {
+        let ocr_available = match self.image_ocr.as_ref() {
+            Some(ocr) => ocr.available().await,
+            None => false,
+        };
+        let (vision_available, vision_message) =
+            match self.vision_connection(AiPurpose::ImageRecognition).await {
+                Ok(Some(_)) => (true, None),
+                Ok(None) => (false, Some("未配置支持视觉的识别模型".to_owned())),
+                Err(message) => (false, Some(message)),
+            };
+        RecognitionCapabilities {
+            ocr_available,
+            ocr_message: if ocr_available {
+                None
+            } else {
+                Some("本地 OCR 不可用".to_owned())
+            },
+            vision_available,
+            vision_message,
+        }
+    }
+
+    async fn vision_connection(&self, purpose: AiPurpose) -> Result<Option<AiConnection>, String> {
+        self.vision_connection_for(purpose, None).await
+    }
+
+    async fn vision_connection_for(
+        &self,
+        purpose: AiPurpose,
+        model_id: Option<&str>,
+    ) -> Result<Option<AiConnection>, String> {
+        let Some(ai_service) = self.ai_service.as_ref() else {
+            return Ok(None);
+        };
+        let connection = ai_service
+            .resolve_connection(purpose, model_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let vision = connection
+            .capabilities
+            .get(&AiCapabilityKind::Vision)
+            .and_then(|capability| capability.supported)
+            == Some(true);
+        Ok(vision.then_some(connection))
+    }
+
+    pub async fn trigger_recognition(
+        &self,
+        answer_id: &str,
+        request: TriggerRecognitionRequest,
+    ) -> Result<TriggerRecognitionResult, LearningError> {
+        let now = self.clock.now_ms();
+        let context = self.attachment_context(answer_id).await?;
+        ensure_attachment_mutable(&context, now)?;
+        if let Some(job_id) = &context.active_recognition_job_id {
+            return Err(LearningError::conflict_with_data(
+                "当前已有进行中的识别任务",
+                json!({"job_id": job_id}),
+            ));
+        }
+        let active_ids: Vec<String> = context
+            .answer
+            .attachments
+            .iter()
+            .map(|attachment| attachment.id.clone())
+            .collect();
+        if active_ids.is_empty() {
+            return Err(LearningError::validation("作答没有活动图片"));
+        }
+        let selected = match request.attachment_ids {
+            Some(ids) => {
+                if ids.is_empty() {
+                    return Err(LearningError::validation("至少选择一张图片"));
+                }
+                for id in &ids {
+                    if !active_ids.contains(id) {
+                        return Err(LearningError::validation("识别包含不属于当前作答的附件"));
+                    }
+                }
+                ids
+            }
+            None => active_ids,
+        };
+        let method = request.method.unwrap_or_else(|| "auto".to_owned());
+        if !matches!(method.as_str(), "auto" | "ocr" | "vision") {
+            return Err(LearningError::validation("method 必须为 auto/ocr/vision"));
+        }
+        let ocr = self.image_ocr.as_ref();
+        let ocr_available = match ocr {
+            Some(ocr) => ocr.available().await,
+            None => false,
+        };
+        let vision = self.vision_connection(AiPurpose::ImageRecognition).await;
+        let vision_connection = match vision {
+            Ok(connection) => connection,
+            Err(message) => {
+                if method == "vision" || method == "auto" {
+                    return Err(LearningError::conflict_with_data(
+                        "视觉识别不可用",
+                        json!({"reason": "vision_unavailable", "message": message}),
+                    ));
+                }
+                None
+            }
+        };
+        let vision_available = vision_connection.is_some();
+        match method.as_str() {
+            "ocr" if !ocr_available => {
+                return Err(LearningError::conflict_with_data(
+                    "本地 OCR 不可用",
+                    json!({"reason": "ocr_unavailable"}),
+                ));
+            }
+            "vision" if !vision_available => {
+                return Err(LearningError::conflict_with_data(
+                    "视觉识别不可用",
+                    json!({"reason": "vision_unavailable"}),
+                ));
+            }
+            "auto" if !ocr_available && !vision_available => {
+                return Err(LearningError::conflict_with_data(
+                    "本地 OCR 与视觉识别均不可用",
+                    json!({"reason": "recognition_unavailable"}),
+                ));
+            }
+            _ => {}
+        }
+        let model_id = vision_connection
+            .as_ref()
+            .and_then(|connection| connection.model_id.clone());
+        let payload = json!({
+            "answer_id": answer_id,
+            "attachment_ids": selected,
+            "method": method,
+            "model_id": model_id,
+            "purpose": "image_recognition",
+        });
+        let result = self
+            .repo
+            .trigger_recognition(RecognitionTriggerPlan {
+                answer_id: answer_id.to_owned(),
+                attachment_ids: selected,
+                job_payload: payload,
+                now,
+            })
+            .await?;
+        Ok(result)
+    }
+
+    pub async fn confirm_recognition(
+        &self,
+        answer_id: &str,
+        request: ConfirmRecognitionRequest,
+    ) -> Result<RecognitionConfirmResult, LearningError> {
+        let now = self.clock.now_ms();
+        let context = self.attachment_context(answer_id).await?;
+        ensure_attachment_mutable(&context, now)?;
+        let text = request.text.trim();
+        if text.is_empty() {
+            return Err(LearningError::validation("确认文本不能为空"));
+        }
+        if text.chars().count() > 20_000 {
+            return Err(LearningError::validation("确认文本过长"));
+        }
+        Ok(self
+            .repo
+            .confirm_recognition(ConfirmRecognitionPlan {
+                answer_id: answer_id.to_owned(),
+                text: text.to_owned(),
+                now,
+            })
+            .await?)
+    }
+
+    pub async fn run_image_grading(
+        &self,
+        job: &Job,
+        ctx: &JobContext,
+    ) -> Result<JobOutcome, JobFailure> {
+        let answer_id = job
+            .payload
+            .get("answer_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| JobFailure::permanent("invalid_job", "评分任务缺少作答 ID"))?;
+        let max_score = job
+            .payload
+            .get("max_score")
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .ok_or_else(|| JobFailure::permanent("invalid_job", "评分任务缺少有效满分"))?;
+        let model_id = job
+            .payload
+            .get("model_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let context = self
+            .repo
+            .load_answer_grading_context(answer_id)
+            .await
+            .map_err(|error| JobFailure::retryable("storage", error.to_string()))?
+            .ok_or_else(|| JobFailure::permanent("answer_not_found", "作答不存在"))?;
+        if context.answer.attachments.is_empty() {
+            return Err(JobFailure::permanent("image_missing", "答案没有可用图片"));
+        }
+        let (file_store, image_processor, _) = match self.media_ports() {
+            Ok(ports) => ports,
+            Err(_) => {
+                return Err(JobFailure::permanent(
+                    "media_not_configured",
+                    "附件或图片处理服务未配置",
+                ))
+            }
+        };
+        let (Some(ai_service), Some(ai_client), Some(prompt_builder)) = (
+            self.ai_service.as_ref(),
+            self.ai_client.as_ref(),
+            self.prompt_builder.as_ref(),
+        ) else {
+            return Err(JobFailure::permanent(
+                "ai_not_configured",
+                "AI 评分服务未配置",
+            ));
+        };
+        let connection = ai_service
+            .resolve_connection(AiPurpose::ImageGrading, model_id.as_deref())
+            .await
+            .map_err(|error| JobFailure::permanent("ai_model_unavailable", error.to_string()))?;
+        let vision = connection
+            .capabilities
+            .get(&AiCapabilityKind::Vision)
+            .and_then(|capability| capability.supported)
+            == Some(true);
+        if !vision {
+            return Err(JobFailure::permanent(
+                "vision_unavailable",
+                "评分模型不支持视觉",
+            ));
+        }
+        let mut images = Vec::new();
+        for attachment in &context.answer.attachments {
+            if ctx.is_cancelled() {
+                return Ok(JobOutcome::cancelled());
+            }
+            let relative_path = attachment
+                .processed_relative_path
+                .as_deref()
+                .unwrap_or(&attachment.original_relative_path);
+            let bytes = file_store
+                .read(relative_path)
+                .await
+                .map_err(|error| JobFailure::permanent("image_read_failed", error.message))?;
+            let prepared = image_processor
+                .prepare_ai_image(bytes)
+                .await
+                .map_err(|error| {
+                    if error.retryable {
+                        JobFailure::retryable("image_prepare_failed", error.message)
+                    } else {
+                        JobFailure::permanent("image_prepare_failed", error.message)
+                    }
+                })?;
+            images.push(AiImagePart {
+                media_type: prepared.media_type,
+                data_base64: prepared.data_base64,
+            });
+        }
+        let reference_answer = context.snapshot.reference_answer.clone();
+        let answer_text = context.answer.answer_text.clone().unwrap_or_default();
+        let prompt = ImageGradingPrompt {
+            question: context.snapshot,
+            answer_text,
+            max_score,
+            images,
+        };
+        let messages = prompt_builder.image_grading_messages(&prompt);
+        let result = match ai_client
+            .chat(
+                &connection,
+                AiChatRequest {
+                    messages,
+                    json_mode: true,
+                    temperature: None,
+                    max_tokens: None,
+                },
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = ai_service
+                    .record_usage_for_entity(
+                        &connection,
+                        "image_grading",
+                        "practice_answer",
+                        answer_id,
+                        &error.usage,
+                    )
+                    .await;
+                return Err(JobFailure::retryable("ai_request_failed", error.message));
+            }
+        };
+        ai_service
+            .record_usage_for_entity(
+                &connection,
+                "image_grading",
+                "practice_answer",
+                answer_id,
+                &result.usage,
+            )
+            .await
+            .map_err(|error| JobFailure::retryable("usage_persist_failed", error.to_string()))?;
+        if ctx.is_cancelled() {
+            return Ok(JobOutcome::cancelled());
+        }
+        let value = prompt_builder
+            .parse_json_object(&result.content)
+            .map_err(|error| JobFailure::retryable("invalid_grading_response", error))?;
+        let score = value
+            .get("score")
+            .and_then(Value::as_f64)
+            .filter(|score| score.is_finite() && *score >= 0.0 && *score <= max_score)
+            .ok_or_else(|| {
+                JobFailure::retryable("invalid_grading_score", "AI 评分不在 0 到满分之间")
+            })?;
+        let reason = value
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .ok_or_else(|| JobFailure::retryable("invalid_grading_response", "AI 评分缺少理由"))?;
+        let loss_reason = value
+            .get("loss_reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let suggestions = value
+            .get("suggestions")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let confidence = value
+            .get("confidence")
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
+        let scoring_points = value.get("scoring_points").cloned();
+        let proposal = AiGradingProposal {
+            fence: ctx.fence(),
+            answer_id: answer_id.to_owned(),
+            question_id: context.answer.question_id.clone(),
+            raw_score: (score * 1_000_000.0).round() / 1_000_000.0,
+            max_score,
+            scoring_points,
+            reason: Some(reason.to_owned()),
+            loss_reason,
+            reference_answer,
+            suggestions,
+            confidence,
+            provider_id: connection.provider_id.clone(),
+            model_id: connection.model_id.clone(),
+            provider_name: Some(connection.provider_name.clone()),
+            model_name: Some(connection.model_name.clone()),
+        };
+        if let Err(error) = self.repo.finalize_ai_grading(proposal).await {
+            if ctx.is_cancelled() {
+                return Ok(JobOutcome::cancelled());
+            }
+            let _ = ctx.log(JobLogLevel::Error, "评分结果写入失败", None).await;
+            return Err(JobFailure::permanent(
+                "grading_write_failed",
+                error.to_string(),
+            ));
+        }
+        Ok(JobOutcome::succeeded(Some(
+            json!({"grading_status": "pending_confirmation"}),
+        )))
+    }
+
+    pub async fn run_image_recognition(
+        &self,
+        job: &Job,
+        ctx: &JobContext,
+    ) -> Result<JobOutcome, JobFailure> {
+        let answer_id = job
+            .payload
+            .get("answer_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| JobFailure::permanent("invalid_job", "识别任务缺少作答 ID"))?;
+        let attachment_ids: Vec<String> = job
+            .payload
+            .get("attachment_ids")
+            .and_then(Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if attachment_ids.is_empty() {
+            return Err(JobFailure::permanent("invalid_job", "识别任务缺少附件 ID"));
+        }
+        let method = job
+            .payload
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("auto")
+            .to_owned();
+        let model_id = job
+            .payload
+            .get("model_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let (file_store, image_processor, image_ocr) = match self.media_ports() {
+            Ok(ports) => ports,
+            Err(_) => {
+                return Err(JobFailure::permanent(
+                    "media_not_configured",
+                    "附件或图片处理服务未配置",
+                ))
+            }
+        };
+        let context = self
+            .repo
+            .load_answer_grading_context(answer_id)
+            .await
+            .map_err(|error| JobFailure::retryable("storage", error.to_string()))?
+            .ok_or_else(|| JobFailure::permanent("answer_not_found", "作答不存在"))?;
+        if context.answer.submission_status != "draft"
+            || !context.answer.is_latest
+            || context.answer.recognition_job_id.as_deref() != Some(job.id.as_str())
+        {
+            return Ok(JobOutcome::succeeded(Some(json!({"skipped": true}))));
+        }
+        if ctx.is_cancelled() {
+            return Ok(JobOutcome::cancelled());
+        }
+        let ocr_available = match image_ocr.as_ref() {
+            Some(ocr) => ocr.available().await,
+            None => false,
+        };
+        let vision_connection = match self
+            .vision_connection_for(AiPurpose::ImageRecognition, model_id.as_deref())
+            .await
+        {
+            Ok(connection) => connection,
+            Err(message) => {
+                if method == "vision" {
+                    return Err(JobFailure::permanent("vision_unavailable", message));
+                }
+                None
+            }
+        };
+        if method == "ocr" && !ocr_available {
+            return Err(JobFailure::permanent("ocr_unavailable", "本地 OCR 不可用"));
+        }
+        if method == "vision" && vision_connection.is_none() {
+            return Err(JobFailure::permanent(
+                "vision_unavailable",
+                "视觉识别模型不可用",
+            ));
+        }
+        if method == "auto" && !ocr_available && vision_connection.is_none() {
+            return Err(JobFailure::permanent(
+                "recognition_unavailable",
+                "本地 OCR 与视觉识别均不可用",
+            ));
+        }
+        let mut results = Vec::with_capacity(attachment_ids.len());
+        for attachment_id in &attachment_ids {
+            if ctx.is_cancelled() {
+                return Ok(JobOutcome::cancelled());
+            }
+            let Some(attachment) = context
+                .answer
+                .attachments
+                .iter()
+                .find(|attachment| attachment.id == *attachment_id)
+            else {
+                results.push(AttachmentRecognitionOutcome {
+                    attachment_id: attachment_id.clone(),
+                    text: None,
+                    confidence: None,
+                    source: None,
+                    status: "failed".to_owned(),
+                });
+                continue;
+            };
+            let relative_path = attachment
+                .processed_relative_path
+                .as_deref()
+                .unwrap_or(&attachment.original_relative_path);
+            let mut recognized: Option<(String, Option<f64>, String)> = None;
+            if method != "vision" && ocr_available && recognized.is_none() {
+                if let Some(ocr) = image_ocr.as_ref() {
+                    match file_store.resolve_path(relative_path).await {
+                        Ok(path) => match ocr.recognize(&path, ctx.cancellation_flag()).await {
+                            Ok(result) => {
+                                let text = result.text.trim();
+                                if !text.is_empty() {
+                                    recognized = Some((
+                                        text.to_owned(),
+                                        result.confidence,
+                                        "ocr".to_owned(),
+                                    ));
+                                }
+                            }
+                            Err(_) => {}
+                        },
+                        Err(_) => {}
+                    }
+                }
+            }
+            if method != "ocr" && recognized.is_none() {
+                if let Some(connection) = vision_connection.as_ref() {
+                    let (Some(ai_service), Some(ai_client), Some(prompt_builder)) = (
+                        self.ai_service.as_ref(),
+                        self.ai_client.as_ref(),
+                        self.prompt_builder.as_ref(),
+                    ) else {
+                        return Err(JobFailure::permanent(
+                            "ai_not_configured",
+                            "AI 识别服务未配置",
+                        ));
+                    };
+                    let bytes = file_store.read(relative_path).await.map_err(|error| {
+                        JobFailure::permanent("image_read_failed", error.message)
+                    })?;
+                    let prepared =
+                        image_processor
+                            .prepare_ai_image(bytes)
+                            .await
+                            .map_err(|error| {
+                                JobFailure::permanent("image_prepare_failed", error.message)
+                            })?;
+                    let messages =
+                        prompt_builder.image_recognition_messages(&ImageRecognitionPrompt {
+                            images: vec![AiImagePart {
+                                media_type: prepared.media_type,
+                                data_base64: prepared.data_base64,
+                            }],
+                        });
+                    match ai_client
+                        .chat(
+                            connection,
+                            AiChatRequest {
+                                messages,
+                                json_mode: true,
+                                temperature: None,
+                                max_tokens: None,
+                            },
+                        )
+                        .await
+                    {
+                        Ok(result) => {
+                            ai_service
+                                .record_usage_for_entity(
+                                    connection,
+                                    "image_recognition",
+                                    "practice_answer",
+                                    answer_id,
+                                    &result.usage,
+                                )
+                                .await
+                                .map_err(|error| {
+                                    JobFailure::retryable("usage_persist_failed", error.to_string())
+                                })?;
+                            let value = prompt_builder.parse_json_object(&result.content).map_err(
+                                |error| {
+                                    JobFailure::retryable("invalid_recognition_response", error)
+                                },
+                            )?;
+                            let text = value
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|text| !text.is_empty());
+                            if let Some(text) = text {
+                                recognized = Some((text.to_owned(), None, "vision_ai".to_owned()));
+                            }
+                        }
+                        Err(error) => {
+                            let _ = ai_service
+                                .record_usage_for_entity(
+                                    connection,
+                                    "image_recognition",
+                                    "practice_answer",
+                                    answer_id,
+                                    &error.usage,
+                                )
+                                .await;
+                            return Err(JobFailure::retryable(
+                                "vision_request_failed",
+                                error.message,
+                            ));
+                        }
+                    }
+                }
+            }
+            if ctx.is_cancelled() {
+                return Ok(JobOutcome::cancelled());
+            }
+            results.push(match recognized {
+                Some((text, confidence, source)) => AttachmentRecognitionOutcome {
+                    attachment_id: attachment_id.clone(),
+                    text: Some(text),
+                    confidence,
+                    source: Some(source),
+                    status: "recognized".to_owned(),
+                },
+                None => AttachmentRecognitionOutcome {
+                    attachment_id: attachment_id.clone(),
+                    text: None,
+                    confidence: None,
+                    source: None,
+                    status: "failed".to_owned(),
+                },
+            });
+        }
+        if ctx.is_cancelled() {
+            return Ok(JobOutcome::cancelled());
+        }
+        if let Err(error) = self
+            .repo
+            .finalize_recognition(RecognitionProposal {
+                fence: ctx.fence(),
+                answer_id: answer_id.to_owned(),
+                results,
+            })
+            .await
+        {
+            if ctx.is_cancelled() {
+                return Ok(JobOutcome::cancelled());
+            }
+            return Err(JobFailure::retryable(
+                "recognition_write_failed",
+                error.to_string(),
+            ));
+        }
+        Ok(JobOutcome::succeeded(Some(
+            json!({"recognition_status": "settled"}),
         )))
     }
 
@@ -950,9 +1915,7 @@ async fn build_submission_plans(
             continue;
         }
         let outcome = if snapshot.question_type.is_subjective() {
-            service
-                .plan_ai_grading(context, reference, answer, active)
-                .await
+            service.plan_ai_grading(context, reference, answer).await
         } else {
             match rule_grade(snapshot, answer.answer_json.as_ref(), reference.score) {
                 Ok(score) => GradingOutcome::Rule { score },
@@ -997,6 +1960,107 @@ fn hash_request<T: Serialize>(request: &T) -> Result<String, LearningError> {
     let bytes = serde_json::to_vec(request)
         .map_err(|error| LearningError::internal(format!("请求无法序列化: {error}")))?;
     Ok(hex::encode(Sha256::digest(&bytes)))
+}
+
+fn decode_attachment_base64(raw: &str) -> Result<Vec<u8>, LearningError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(LearningError::validation("图片内容为空"));
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(trimmed)
+        .map_err(|_| LearningError::validation("图片 Base64 无效"))
+}
+
+fn sanitize_upload_filename(raw: &str) -> String {
+    let basename = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let cleaned = basename
+        .chars()
+        .filter(|character| !character.is_control() && *character != '\0')
+        .collect::<String>();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "image".to_owned()
+    } else {
+        trimmed.chars().take(255).collect()
+    }
+}
+
+fn media_validation_error(error: super::images::MediaError) -> LearningError {
+    let reason = if error.message.contains("过大") {
+        "image_too_large"
+    } else {
+        "image_invalid"
+    };
+    LearningError::validation_with_data(error.message, json!({"reason": reason}))
+}
+
+fn media_storage_error(error: super::images::MediaError) -> LearningError {
+    if error.retryable {
+        LearningError::Unavailable(error.message)
+    } else {
+        LearningError::internal(error.message)
+    }
+}
+
+fn ensure_attachment_mutable(
+    context: &AttachmentActionContext,
+    now: i64,
+) -> Result<(), LearningError> {
+    if context.answer.submission_status != "draft" || !context.answer.is_latest {
+        return Err(LearningError::conflict("仅最新草稿可以修改附件"));
+    }
+    if context.session_type == "exam" {
+        if context.exam_status.as_deref() != Some("in_progress") {
+            return Err(LearningError::conflict("考试当前不可作答"));
+        }
+        if context
+            .exam_deadline_at
+            .is_some_and(|deadline| now >= deadline)
+        {
+            return Err(LearningError::conflict("考试已截止"));
+        }
+        return Ok(());
+    }
+    if !matches!(context.session_status.as_str(), "in_progress" | "paused") {
+        return Err(LearningError::conflict("会话已结束"));
+    }
+    Ok(())
+}
+
+fn attachment_view_from_record(record: &AttachmentRecord) -> AttachmentView {
+    AttachmentView {
+        id: record.id.clone(),
+        answer_id: record.answer_id.clone(),
+        sort_order: record.sort_order,
+        original_filename: record.original_filename.clone(),
+        mime_type: record.mime_type.clone(),
+        size_bytes: record.size_bytes,
+        width: record.width,
+        height: record.height,
+        rotation_degrees: record.rotation_degrees,
+        crop: record.crop.clone(),
+        compress: record.compress.clone(),
+        recognition_status: record.recognition_status.clone(),
+        ocr_text: record.ocr_text.clone(),
+        ocr_confidence: record.ocr_confidence,
+        recognition_source: record.recognition_source.clone(),
+        recognition_job_id: record.recognition_job_id.clone(),
+        has_processed: record.processed_relative_path.is_some(),
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+    }
+}
+
+fn answer_attachments_result(answer: PracticeAnswerRecord) -> AnswerAttachmentsResult {
+    AnswerAttachmentsResult {
+        answer_id: answer.id,
+        attachments: answer
+            .attachments
+            .iter()
+            .map(attachment_view_from_record)
+            .collect(),
+    }
 }
 
 fn normalize_grading_reason(raw: &str, label: &str) -> Result<String, LearningError> {

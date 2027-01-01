@@ -24,6 +24,7 @@ pub enum StorageArea {
     Uploads,
     Documents,
     Pages,
+    Answers,
     Exports,
 }
 
@@ -33,6 +34,7 @@ impl StorageArea {
             Self::Uploads => paths.uploads_dir(),
             Self::Documents => paths.documents_dir(),
             Self::Pages => paths.pages_dir(),
+            Self::Answers => paths.answers_dir(),
             Self::Exports => paths.exports_dir(),
         }
     }

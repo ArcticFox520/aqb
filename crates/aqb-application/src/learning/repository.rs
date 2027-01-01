@@ -10,8 +10,9 @@ use crate::jobs::JobFence;
 use crate::repositories::RepositoryError;
 
 use super::dto::{
-    GradingActionResult, GradingDetail, GradingFilter, GradingListItem, PracticeSessionDetail,
-    PracticeSessionFilter, PracticeSessionSummary, RegradeGradingResult, SubmitPracticeResult,
+    CompressOptions, CropRect, GradingActionResult, GradingDetail, GradingFilter, GradingListItem,
+    PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary, RecognitionConfirmResult,
+    RegradeGradingResult, SubmitPracticeResult, TriggerRecognitionResult,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +70,32 @@ pub struct PracticeAnswerRecord {
     pub is_latest: bool,
     pub time_spent_ms: Option<i64>,
     pub submitted_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub attachments: Vec<AttachmentRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachmentRecord {
+    pub id: String,
+    pub answer_id: String,
+    pub sort_order: i64,
+    pub original_filename: String,
+    pub original_relative_path: String,
+    pub processed_relative_path: Option<String>,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub rotation_degrees: i64,
+    pub crop: Option<CropRect>,
+    pub compress: Option<CompressOptions>,
+    pub recognition_status: String,
+    pub ocr_text: Option<String>,
+    pub ocr_confidence: Option<f64>,
+    pub recognition_source: Option<String>,
+    pub recognition_job_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -170,6 +197,78 @@ pub enum GradingAction {
     Confirm,
     Adjust { score: f64, reason: String },
     Reject { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachmentActionContext {
+    pub answer: PracticeAnswerRecord,
+    pub session_type: String,
+    pub session_status: String,
+    pub exam_status: Option<String>,
+    pub exam_deadline_at: Option<i64>,
+    pub active_recognition_job_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewAttachment {
+    pub original_filename: String,
+    pub original_relative_path: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddAttachmentsPlan {
+    pub answer_id: String,
+    pub attachments: Vec<NewAttachment>,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdateAttachmentProcessingPlan {
+    pub answer_id: String,
+    pub attachment_id: String,
+    pub processed_relative_path: String,
+    pub width: i64,
+    pub height: i64,
+    pub rotation_degrees: i64,
+    pub crop: Option<CropRect>,
+    pub compress: Option<CompressOptions>,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecognitionTriggerPlan {
+    pub answer_id: String,
+    pub attachment_ids: Vec<String>,
+    pub job_payload: Value,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfirmRecognitionPlan {
+    pub answer_id: String,
+    pub text: String,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachmentRecognitionOutcome {
+    pub attachment_id: String,
+    pub text: Option<String>,
+    pub confidence: Option<f64>,
+    pub source: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecognitionProposal {
+    pub fence: JobFence,
+    pub answer_id: String,
+    pub results: Vec<AttachmentRecognitionOutcome>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -281,4 +380,44 @@ pub trait LearningRepository: Send + Sync {
         &self,
         plan: RegradeGradingPlan,
     ) -> Result<RegradeGradingResult, RepositoryError>;
+    async fn load_attachment_action_context(
+        &self,
+        answer_id: &str,
+    ) -> Result<Option<AttachmentActionContext>, RepositoryError>;
+    async fn add_attachments(
+        &self,
+        plan: AddAttachmentsPlan,
+    ) -> Result<PracticeAnswerRecord, RepositoryError>;
+    async fn reorder_attachments(
+        &self,
+        answer_id: &str,
+        attachment_ids: &[String],
+        now: i64,
+    ) -> Result<PracticeAnswerRecord, RepositoryError>;
+    async fn delete_attachment(
+        &self,
+        answer_id: &str,
+        attachment_id: &str,
+        now: i64,
+    ) -> Result<PracticeAnswerRecord, RepositoryError>;
+    async fn update_attachment_processing(
+        &self,
+        plan: UpdateAttachmentProcessingPlan,
+    ) -> Result<PracticeAnswerRecord, RepositoryError>;
+    async fn load_attachment(
+        &self,
+        attachment_id: &str,
+    ) -> Result<Option<AttachmentRecord>, RepositoryError>;
+    async fn trigger_recognition(
+        &self,
+        plan: RecognitionTriggerPlan,
+    ) -> Result<TriggerRecognitionResult, RepositoryError>;
+    async fn confirm_recognition(
+        &self,
+        plan: ConfirmRecognitionPlan,
+    ) -> Result<RecognitionConfirmResult, RepositoryError>;
+    async fn finalize_recognition(
+        &self,
+        proposal: RecognitionProposal,
+    ) -> Result<(), RepositoryError>;
 }

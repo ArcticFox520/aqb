@@ -6,13 +6,15 @@ use aqb_ai::{DefaultPromptBuilder, OpenAiCompatibleClient};
 use aqb_application::ai::{AiClient, AiPromptBuilder, AiService};
 use aqb_application::content::ContentService;
 use aqb_application::document::{
-    DocumentLimits, DocumentOcrHandler, DocumentParseHandler, DocumentService,
+    DocumentLimits, DocumentOcrHandler, DocumentParseHandler, DocumentParser, DocumentService,
 };
 use aqb_application::generation::{
     GenerationConfig, GenerationService, KnowledgeExtractionHandler, QuestionGenerationHandler,
 };
 use aqb_application::jobs::JobService;
-use aqb_application::learning::{LearningService, SystemClock, TextGradingHandler};
+use aqb_application::learning::{
+    ImageGradingHandler, ImageRecognitionHandler, LearningService, SystemClock, TextGradingHandler,
+};
 use aqb_application::Application;
 use aqb_document::{DocumentEngineOptions, ExternalDocumentParser};
 use aqb_domain::JobKind;
@@ -23,7 +25,9 @@ use crate::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
 use crate::document::{FileDocumentFileStore, SqliteDocumentRepository};
 use crate::files::FileStorage;
 use crate::generation::SqliteGenerationRepository;
-use crate::learning::SqliteLearningRepository;
+use crate::learning::{
+    DefaultAnswerImageProcessor, DocumentParserOcr, FileAnswerFileStore, SqliteLearningRepository,
+};
 use crate::paths::DataPaths;
 use crate::repositories::{SqliteJobRepository, SqliteSettingsRepository};
 use crate::secrets::SecretStore;
@@ -61,11 +65,14 @@ pub async fn build_application(
 
     let document_repository = Arc::new(SqliteDocumentRepository::new(database.clone()));
     let job_repository = Arc::new(SqliteJobRepository::new(database.clone()));
-    let files = Arc::new(FileDocumentFileStore::new(storage));
-    let parser = Arc::new(ExternalDocumentParser::new(
+    let files = Arc::new(FileDocumentFileStore::new(storage.clone()));
+    let parser: Arc<dyn DocumentParser> = Arc::new(ExternalDocumentParser::new(
         DocumentEngineOptions::default(),
         limits.clone(),
     ));
+    let answer_files = Arc::new(FileAnswerFileStore::new(storage));
+    let image_processor = Arc::new(DefaultAnswerImageProcessor::new());
+    let image_ocr = Arc::new(DocumentParserOcr::new(parser.clone(), None));
     let document_service = Arc::new(DocumentService::new(
         document_repository.clone(),
         files,
@@ -99,13 +106,16 @@ pub async fn build_application(
     ));
 
     let learning_repository = Arc::new(SqliteLearningRepository::new(database.clone()));
-    let learning_service = Arc::new(LearningService::with_ai(
-        learning_repository,
-        Arc::new(SystemClock),
-        ai_service.clone(),
-        ai_client.clone(),
-        prompt_builder,
-    ));
+    let learning_service = Arc::new(
+        LearningService::with_ai(
+            learning_repository,
+            Arc::new(SystemClock),
+            ai_service.clone(),
+            ai_client.clone(),
+            prompt_builder,
+        )
+        .with_media(answer_files, image_processor, image_ocr),
+    );
     let job_service = Arc::new(JobService::new(job_repository.clone()));
     let mut dispatcher = JobDispatcher::new();
     dispatcher.register(
@@ -127,6 +137,14 @@ pub async fn build_application(
     dispatcher.register(
         JobKind::TextGrading,
         Arc::new(TextGradingHandler::new(learning_service.clone())),
+    );
+    dispatcher.register(
+        JobKind::ImageGrading,
+        Arc::new(ImageGradingHandler::new(learning_service.clone())),
+    );
+    dispatcher.register(
+        JobKind::ImageRecognition,
+        Arc::new(ImageRecognitionHandler::new(learning_service.clone())),
     );
     let worker = Arc::new(JobWorker::new(
         job_repository,
