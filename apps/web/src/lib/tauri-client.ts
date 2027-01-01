@@ -1,15 +1,29 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
   AqbClientError,
+  type AiClient,
   type AqbClient,
   type AppInfo,
   type CategoriesClient,
+  type DocumentsClient,
   type HealthReport,
+  type JobsClient,
   type KnowledgePointsClient,
   type QuestionBanksClient,
   type QuestionsClient,
   type TagsClient,
 } from './api-contract'
+import type {
+  AiBindings,
+  AiModel,
+  AiProbeResult,
+  AiProvider,
+  AiUsage,
+  CreateGenerationResult,
+  Generation,
+  GenerationDetailResponse,
+  GenerationReviewResult,
+} from './contracts/ai'
 import type {
   Category,
   ExportFile,
@@ -19,9 +33,18 @@ import type {
   Page,
   Question,
   QuestionBank,
+  QuestionReviewEvent,
   QuestionTag,
   QuestionVersion,
 } from './contracts/content'
+import type {
+  Document,
+  DocumentCapabilities,
+  DocumentJob,
+  DocumentPage,
+  DocumentPageDetail,
+} from './contracts/documents'
+import type { Job, JobLog } from './contracts/jobs'
 
 function toClientError(error: unknown): AqbClientError {
   if (error instanceof AqbClientError) {
@@ -167,6 +190,146 @@ export class TauriAqbClient implements AqbClient {
       this.invokeCommand<ImportReport>('import_questions', { request }),
     export: (request) =>
       this.invokeCommand<ExportFile>('export_questions', { request }),
+    review: (id, request) =>
+      this.invokeCommand<Question>('review_question', { id, request }),
+    reviews: (id) =>
+      this.invokeCommand<QuestionReviewEvent[]>('list_question_reviews', {
+        id,
+      }),
+  }
+
+  readonly documents: DocumentsClient = {
+    list: (filter) =>
+      this.invokeCommand<Page<Document>>('list_documents', {
+        filter: filter ?? {},
+      }),
+    get: (id) => this.invokeCommand<Document>('get_document', { id }),
+    create: (request) =>
+      this.invokeCommand<Document>('create_document', { request }),
+    delete: async (id) => {
+      await this.invokeCommand<unknown>('delete_document', { id })
+    },
+    parse: (id, request) =>
+      this.invokeCommand<DocumentJob>('parse_document', {
+        id,
+        request: request ?? {},
+      }),
+    ocr: (id, request) =>
+      this.invokeCommand<DocumentJob>('ocr_document', {
+        id,
+        request: request ?? {},
+      }),
+    listPages: (id, page = 1, pageSize = 20) =>
+      this.invokeCommand<Page<DocumentPage>>('list_document_pages', {
+        id,
+        page,
+        page_size: pageSize,
+      }),
+    getPage: (id, pageNo) =>
+      this.invokeCommand<DocumentPageDetail>('get_document_page', {
+        id,
+        page_no: pageNo,
+      }),
+    capabilities: () =>
+      this.invokeCommand<DocumentCapabilities>('document_capabilities'),
+  }
+
+  readonly jobs: JobsClient = {
+    list: (filter) =>
+      this.invokeCommand<Page<Job>>('list_jobs', {
+        filter: filter ?? {},
+      }),
+    get: (id) => this.invokeCommand<Job>('get_job', { id }),
+    logs: (id, page = 1, pageSize = 20) =>
+      this.invokeCommand<Page<JobLog>>('list_job_logs', {
+        id,
+        page,
+        page_size: pageSize,
+      }),
+    cancel: (id) => this.invokeCommand<Job>('cancel_job', { id }),
+  }
+
+  readonly ai: AiClient = {
+    providers: {
+      list: () =>
+        this.invokeCommand<AiProvider[]>('list_ai_providers'),
+      get: (id) =>
+        this.invokeCommand<AiProvider>('get_ai_provider', { id }),
+      create: (request) =>
+        this.invokeCommand<AiProvider>('create_ai_provider', { request }),
+      update: (id, request) =>
+        this.invokeCommand<AiProvider>('update_ai_provider', {
+          id,
+          request,
+        }),
+      delete: async (id, force = false) => {
+        await this.invokeCommand<unknown>('delete_ai_provider', {
+          id,
+          force,
+        })
+      },
+      test: (id, request) =>
+        this.invokeCommand<AiProbeResult>('test_ai_provider', {
+          id,
+          request: request ?? {},
+        }),
+    },
+    models: {
+      list: (providerId) =>
+        this.invokeCommand<AiModel[]>('list_ai_models', {
+          provider_id: providerId ?? null,
+        }),
+      get: (id) => this.invokeCommand<AiModel>('get_ai_model', { id }),
+      create: (request) =>
+        this.invokeCommand<AiModel>('create_ai_model', { request }),
+      update: (id, request) =>
+        this.invokeCommand<AiModel>('update_ai_model', { id, request }),
+      delete: async (id, force = false) => {
+        await this.invokeCommand<unknown>('delete_ai_model', { id, force })
+      },
+    },
+    bindings: {
+      get: () => this.invokeCommand<AiBindings>('get_ai_bindings'),
+      set: (bindings) =>
+        this.invokeCommand<AiBindings>('set_ai_bindings', { bindings }),
+    },
+    usage: {
+      list: (filter) =>
+        this.invokeCommand<Page<AiUsage>>('list_ai_usage', {
+          filter: filter ?? {},
+        }),
+    },
+    knowledgeExtractions: {
+      create: (request) =>
+        this.invokeCommand<CreateGenerationResult>(
+          'create_knowledge_extraction',
+          { request },
+        ),
+    },
+    generations: {
+      list: (filter) =>
+        this.invokeCommand<Page<Generation>>('list_generations', {
+          filter: filter ?? {},
+        }),
+      create: (request) =>
+        this.invokeCommand<CreateGenerationResult>('create_generation', {
+          request,
+        }),
+      get: (id) =>
+        this.invokeCommand<GenerationDetailResponse>('get_generation', {
+          id,
+        }),
+      confirm: (id, request) =>
+        this.invokeCommand<GenerationReviewResult>('confirm_generation', {
+          generation_id: id,
+          request: request ?? {},
+        }),
+      reject: (id, request) =>
+        this.invokeCommand<GenerationReviewResult>('reject_generation', {
+          generation_id: id,
+          request: request ?? {},
+        }),
+    },
   }
 
   getInfo(): Promise<AppInfo> {

@@ -1,6 +1,18 @@
 import { vi } from 'vitest'
 import type { AqbClient, AppInfo, HealthReport } from '@/lib/api-contract'
 import type {
+  AiBindings,
+  AiModel,
+  AiProbeResult,
+  AiProvider,
+  AiUsage,
+  CreateGenerationResult,
+  Generation,
+  GenerationCounts,
+  GenerationDetail,
+  GenerationReviewResult,
+} from '@/lib/contracts/ai'
+import type {
   Category,
   ExportFile,
   ImportReport,
@@ -12,6 +24,13 @@ import type {
   QuestionVersion,
   QuestionVersionSnapshot,
 } from '@/lib/contracts/content'
+import type {
+  Document,
+  DocumentCapabilities,
+  DocumentPage,
+  DocumentPageDetail,
+} from '@/lib/contracts/documents'
+import type { Job, JobLog } from '@/lib/contracts/jobs'
 
 const emptySource: QuestionSource = {
   document_id: null,
@@ -146,6 +165,249 @@ const baseExportFile: ExportFile = {
   content_base64: '',
 }
 
+const baseDocumentLimitValues = {
+  max_file_bytes: 100 * 1024 * 1024,
+  max_image_bytes: 20 * 1024 * 1024,
+  max_request_bytes: 200 * 1024 * 1024,
+  max_pages: 2_000,
+  max_page_text_chars: 2_000_000,
+  chunk_max_chars: 12_000,
+  text_threshold_chars: 20,
+  max_image_side: 4_000,
+  max_image_pixels: 40_000_000,
+  pdf_dpi: 150,
+  command_timeout_seconds: 120,
+  default_ocr_languages: 'chi_sim+eng',
+}
+
+const baseDocument: Document = {
+  id: 'document-1',
+  bank_id: baseBank.id,
+  title: 'Mock Document',
+  original_filename: 'mock.pdf',
+  file_ext: 'pdf',
+  mime_type: 'application/pdf',
+  size_bytes: 0,
+  sha256: '',
+  status: 'parsed',
+  page_count: 1,
+  parsed_page_count: 1,
+  ocr_page_count: 0,
+  chunk_count: 0,
+  parse_config: null,
+  error_message: null,
+  latest_job_id: null,
+  parse_started_at: null,
+  parse_finished_at: null,
+  created_at: 0,
+  updated_at: 0,
+  deleted_at: null,
+}
+
+const baseDocumentPage: DocumentPage = {
+  page_no: 1,
+  status: 'succeeded',
+  extraction_method: 'text',
+  ocr_confidence: null,
+  width: null,
+  height: null,
+  char_count: 0,
+  error_message: null,
+  has_image: false,
+  created_at: 0,
+  updated_at: 0,
+}
+
+const baseDocumentPageDetail: DocumentPageDetail = {
+  page_no: 1,
+  status: 'succeeded',
+  extraction_method: 'text',
+  text: 'Mock page text',
+  ocr_confidence: null,
+  width: null,
+  height: null,
+  char_count: 15,
+  error_message: null,
+  image_base64: null,
+  image_mime_type: null,
+  created_at: 0,
+  updated_at: 0,
+}
+
+const baseDocumentCapabilities: DocumentCapabilities = {
+  poppler: {
+    available: false,
+    version: null,
+    message: null,
+  },
+  tesseract: {
+    available: false,
+    version: null,
+    message: null,
+  },
+  ocr_languages: ['eng'],
+  limits: baseDocumentLimitValues,
+}
+
+const baseJob: Job = {
+  id: 'job-1',
+  kind: 'document_parse',
+  status: 'succeeded',
+  priority: 0,
+  result: null,
+  progress: 100,
+  attempt: 1,
+  max_attempts: 3,
+  retry_of_job_id: null,
+  cancel_requested: false,
+  timeout_seconds: null,
+  related_entity_type: null,
+  related_entity_id: null,
+  error_code: null,
+  error_message: null,
+  created_at: 0,
+  updated_at: 0,
+  started_at: null,
+  finished_at: null,
+}
+
+const baseJobLog: JobLog = {
+  id: 'job-log-1',
+  job_id: baseJob.id,
+  level: 'info',
+  message: 'Mock job log',
+  details: null,
+  created_at: 0,
+}
+
+const baseAiProvider: AiProvider = {
+  id: 'provider-1',
+  name: 'Mock Provider',
+  base_url: 'http://localhost:1234/v1',
+  has_api_key: false,
+  api_key_hint: null,
+  key_version: 0,
+  timeout_seconds: 60,
+  max_retries: 2,
+  custom_headers: {},
+  enabled: true,
+  last_test_at: null,
+  last_test_status: null,
+  last_test_message: null,
+  created_at: 0,
+  updated_at: 0,
+}
+
+const baseAiModel: AiModel = {
+  id: 'model-1',
+  provider_id: baseAiProvider.id,
+  model_name: 'mock-model',
+  display_name: 'Mock Model',
+  context_window: 4096,
+  max_output_tokens: 1024,
+  default_temperature: 0.7,
+  capabilities: {},
+  enabled: true,
+  last_probe_at: null,
+  last_probe_status: null,
+  created_at: 0,
+  updated_at: 0,
+}
+
+const baseAiBindings: AiBindings = {
+  bindings: {
+    knowledge_extraction: null,
+    question_generation: null,
+  },
+  models: [baseAiModel],
+}
+
+const baseAiUsage: AiUsage = {
+  id: 'usage-1',
+  generation_job_id: null,
+  provider_id: baseAiProvider.id,
+  model_id: baseAiModel.id,
+  provider_name: baseAiProvider.name,
+  model_name: baseAiModel.model_name,
+  request_type: 'probe_connectivity',
+  status: 'success',
+  request_at: 0,
+  response_at: 0,
+  latency_ms: 0,
+  http_status: 200,
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  total_tokens: 0,
+  error_code: null,
+  error_message: null,
+  upstream_request_id: null,
+  related_entity_type: 'provider',
+  related_entity_id: baseAiProvider.id,
+  metadata: null,
+  created_at: 0,
+}
+
+const baseAiProbeResult: AiProbeResult = {
+  checks: [
+    {
+      check: 'connectivity',
+      ok: true,
+      supported: true,
+      error: null,
+    },
+  ],
+  provider: baseAiProvider,
+  model: baseAiModel,
+}
+
+const baseGenerationCounts: GenerationCounts = {
+  total: 0,
+  pending_review: 0,
+  approved: 0,
+  rejected: 0,
+}
+
+const baseGeneration: Generation = {
+  id: 'generation-1',
+  job_id: baseJob.id,
+  task_type: 'question_generation',
+  status: 'succeeded',
+  provider_id: baseAiProvider.id,
+  model_id: baseAiModel.id,
+  provider_name: baseAiProvider.name,
+  model_name: baseAiModel.model_name,
+  bank_id: baseBank.id,
+  document_id: null,
+  params: {},
+  result: null,
+  result_count: 0,
+  error_code: null,
+  error_message: null,
+  created_at: 0,
+  updated_at: 0,
+  started_at: null,
+  finished_at: null,
+}
+
+const baseGenerationDetail: GenerationDetail = {
+  ...baseGeneration,
+  items: [],
+  counts: baseGenerationCounts,
+}
+
+const baseGenerationReviewResult: GenerationReviewResult = {
+  approved: 0,
+  rejected: 0,
+  skipped: [],
+  counts: baseGenerationCounts,
+}
+
+const baseCreateGenerationResult: CreateGenerationResult = {
+  generation_id: baseGeneration.id,
+  job_id: baseJob.id,
+  created: true,
+}
+
 export function mockQuestionBank(
   overrides: Partial<QuestionBank> = {},
 ): QuestionBank {
@@ -190,6 +452,86 @@ export function mockExportFile(
   return { ...baseExportFile, ...overrides }
 }
 
+export function mockDocument(overrides: Partial<Document> = {}): Document {
+  return { ...baseDocument, ...overrides }
+}
+
+export function mockDocumentPage(
+  overrides: Partial<DocumentPage> = {},
+): DocumentPage {
+  return { ...baseDocumentPage, ...overrides }
+}
+
+export function mockDocumentPageDetail(
+  overrides: Partial<DocumentPageDetail> = {},
+): DocumentPageDetail {
+  return { ...baseDocumentPageDetail, ...overrides }
+}
+
+export function mockDocumentCapabilities(
+  overrides: Partial<DocumentCapabilities> = {},
+): DocumentCapabilities {
+  return { ...baseDocumentCapabilities, ...overrides }
+}
+
+export function mockJob(overrides: Partial<Job> = {}): Job {
+  return { ...baseJob, ...overrides }
+}
+
+export function mockJobLog(overrides: Partial<JobLog> = {}): JobLog {
+  return { ...baseJobLog, ...overrides }
+}
+
+export function mockAiProvider(
+  overrides: Partial<AiProvider> = {},
+): AiProvider {
+  return { ...baseAiProvider, ...overrides }
+}
+
+export function mockAiModel(overrides: Partial<AiModel> = {}): AiModel {
+  return { ...baseAiModel, ...overrides }
+}
+
+export function mockAiBindings(
+  overrides: Partial<AiBindings> = {},
+): AiBindings {
+  return { ...baseAiBindings, ...overrides }
+}
+
+export function mockAiUsage(overrides: Partial<AiUsage> = {}): AiUsage {
+  return { ...baseAiUsage, ...overrides }
+}
+
+export function mockAiProbeResult(
+  overrides: Partial<AiProbeResult> = {},
+): AiProbeResult {
+  return { ...baseAiProbeResult, ...overrides }
+}
+
+export function mockGeneration(
+  overrides: Partial<Generation> = {},
+): Generation {
+  return { ...baseGeneration, ...overrides }
+}
+
+export function mockGenerationDetail(
+  overrides: Partial<GenerationDetail> = {},
+): GenerationDetail {
+  return { ...baseGenerationDetail, ...overrides }
+}
+
+export function mockGenerationReviewResult(
+  overrides: Partial<GenerationReviewResult> = {},
+): GenerationReviewResult {
+  return { ...baseGenerationReviewResult, ...overrides }
+}
+
+export function mockCreateGenerationResult(
+  overrides: Partial<CreateGenerationResult> = {},
+): CreateGenerationResult {
+  return { ...baseCreateGenerationResult, ...overrides }
+}
+
 export interface MockClientOverrides {
   getInfo?: AqbClient['getInfo']
   getHealth?: AqbClient['getHealth']
@@ -198,6 +540,16 @@ export interface MockClientOverrides {
   knowledgePoints?: Partial<AqbClient['knowledgePoints']>
   tags?: Partial<AqbClient['tags']>
   questions?: Partial<AqbClient['questions']>
+  documents?: Partial<AqbClient['documents']>
+  jobs?: Partial<AqbClient['jobs']>
+  ai?: {
+    providers?: Partial<AqbClient['ai']['providers']>
+    models?: Partial<AqbClient['ai']['models']>
+    bindings?: Partial<AqbClient['ai']['bindings']>
+    usage?: Partial<AqbClient['ai']['usage']>
+    knowledgeExtractions?: Partial<AqbClient['ai']['knowledgeExtractions']>
+    generations?: Partial<AqbClient['ai']['generations']>
+  }
 }
 
 export function makeMockClient(
@@ -262,6 +614,94 @@ export function makeMockClient(
       restoreVersion: vi.fn(async () => mockQuestion()),
       import: vi.fn(async () => mockImportReport()),
       export: vi.fn(async () => mockExportFile()),
+      review: vi.fn(async () =>
+        mockQuestion({ review_status: 'approved' }),
+      ),
+      reviews: vi.fn(async () => []),
+    },
+    documents: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      get: vi.fn(async () => mockDocument()),
+      create: vi.fn(async () => mockDocument()),
+      delete: vi.fn(async () => {}),
+      parse: vi.fn(async () => ({ job_id: baseJob.id })),
+      ocr: vi.fn(async () => ({ job_id: baseJob.id })),
+      listPages: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      getPage: vi.fn(async () => mockDocumentPageDetail()),
+      capabilities: vi.fn(async () => mockDocumentCapabilities()),
+    },
+    jobs: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      get: vi.fn(async () => mockJob()),
+      logs: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      cancel: vi.fn(async () => mockJob({ status: 'cancelled' })),
+    },
+    ai: {
+      providers: {
+        list: vi.fn(async () => []),
+        get: vi.fn(async () => mockAiProvider()),
+        create: vi.fn(async () => mockAiProvider()),
+        update: vi.fn(async () => mockAiProvider()),
+        delete: vi.fn(async () => {}),
+        test: vi.fn(async () => mockAiProbeResult()),
+      },
+      models: {
+        list: vi.fn(async () => []),
+        get: vi.fn(async () => mockAiModel()),
+        create: vi.fn(async () => mockAiModel()),
+        update: vi.fn(async () => mockAiModel()),
+        delete: vi.fn(async () => {}),
+      },
+      bindings: {
+        get: vi.fn(async () => mockAiBindings()),
+        set: vi.fn(async () => mockAiBindings()),
+      },
+      usage: {
+        list: vi.fn(async () => ({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+        })),
+      },
+      knowledgeExtractions: {
+        create: vi.fn(async () => mockCreateGenerationResult()),
+      },
+      generations: {
+        list: vi.fn(async () => ({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+        })),
+        create: vi.fn(async () => mockCreateGenerationResult()),
+        get: vi.fn(async () => ({
+          ...mockGenerationDetail(),
+          job: mockJob(),
+        })),
+        confirm: vi.fn(async () => mockGenerationReviewResult()),
+        reject: vi.fn(async () => mockGenerationReviewResult()),
+      },
     },
   }
 
@@ -288,6 +728,40 @@ export function makeMockClient(
     questions: {
       ...client.questions,
       ...overrides.questions,
+    },
+    documents: {
+      ...client.documents,
+      ...overrides.documents,
+    },
+    jobs: {
+      ...client.jobs,
+      ...overrides.jobs,
+    },
+    ai: {
+      providers: {
+        ...client.ai.providers,
+        ...overrides.ai?.providers,
+      },
+      models: {
+        ...client.ai.models,
+        ...overrides.ai?.models,
+      },
+      bindings: {
+        ...client.ai.bindings,
+        ...overrides.ai?.bindings,
+      },
+      usage: {
+        ...client.ai.usage,
+        ...overrides.ai?.usage,
+      },
+      knowledgeExtractions: {
+        ...client.ai.knowledgeExtractions,
+        ...overrides.ai?.knowledgeExtractions,
+      },
+      generations: {
+        ...client.ai.generations,
+        ...overrides.ai?.generations,
+      },
     },
   }
 }

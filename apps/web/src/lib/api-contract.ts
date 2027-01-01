@@ -19,14 +19,49 @@ import type {
   Question,
   QuestionBank,
   QuestionFilter,
+  QuestionReviewEvent,
   QuestionTag,
   QuestionVersion,
+  ReviewQuestion,
   UpdateBank,
   UpdateCategory,
   UpdateKnowledgePoint,
   UpdateQuestion,
   UpdateTag,
 } from './contracts/content'
+import type {
+  AiBindings,
+  AiModel,
+  AiProbeRequest,
+  AiProbeResult,
+  AiProvider,
+  AiUsage,
+  AiUsageFilter,
+  CreateGeneration,
+  CreateGenerationResult,
+  CreateKnowledgeExtraction,
+  CreateModel,
+  CreateProvider,
+  Generation,
+  GenerationDetailResponse,
+  GenerationFilter,
+  GenerationReviewRequest,
+  GenerationReviewResult,
+  UpdateModel,
+  UpdateProvider,
+} from './contracts/ai'
+import type {
+  CreateDocument,
+  Document,
+  DocumentCapabilities,
+  DocumentFilter,
+  DocumentJob,
+  DocumentOcrRequest,
+  DocumentPage,
+  DocumentPageDetail,
+  DocumentParseRequest,
+} from './contracts/documents'
+import type { Job, JobFilter, JobLog } from './contracts/jobs'
 
 export interface AppInfo {
   name: string
@@ -102,6 +137,89 @@ export interface QuestionsClient {
   ): Promise<Question>
   import(request: ImportQuestions): Promise<ImportReport>
   export(request: ExportQuestions): Promise<ExportFile>
+  review(id: string, request: ReviewQuestion): Promise<Question>
+  reviews(id: string): Promise<QuestionReviewEvent[]>
+}
+
+export interface DocumentsClient {
+  list(filter?: DocumentFilter): Promise<Page<Document>>
+  get(id: string): Promise<Document>
+  create(request: CreateDocument): Promise<Document>
+  delete(id: string): Promise<void>
+  parse(
+    id: string,
+    request?: DocumentParseRequest,
+  ): Promise<DocumentJob>
+  ocr(id: string, request?: DocumentOcrRequest): Promise<DocumentJob>
+  listPages(
+    id: string,
+    page?: number,
+    pageSize?: number,
+  ): Promise<Page<DocumentPage>>
+  getPage(id: string, pageNo: number): Promise<DocumentPageDetail>
+  capabilities(): Promise<DocumentCapabilities>
+}
+
+export interface JobsClient {
+  list(filter?: JobFilter): Promise<Page<Job>>
+  get(id: string): Promise<Job>
+  logs(id: string, page?: number, pageSize?: number): Promise<Page<JobLog>>
+  cancel(id: string): Promise<Job>
+}
+
+export interface AiProvidersClient {
+  list(): Promise<AiProvider[]>
+  get(id: string): Promise<AiProvider>
+  create(request: CreateProvider): Promise<AiProvider>
+  update(id: string, request: UpdateProvider): Promise<AiProvider>
+  delete(id: string, force?: boolean): Promise<void>
+  test(id: string, request?: AiProbeRequest): Promise<AiProbeResult>
+}
+
+export interface AiModelsClient {
+  list(providerId?: string): Promise<AiModel[]>
+  get(id: string): Promise<AiModel>
+  create(request: CreateModel): Promise<AiModel>
+  update(id: string, request: UpdateModel): Promise<AiModel>
+  delete(id: string, force?: boolean): Promise<void>
+}
+
+export interface AiBindingsClient {
+  get(): Promise<AiBindings>
+  set(bindings: Record<string, string | null>): Promise<AiBindings>
+}
+
+export interface AiUsageClient {
+  list(filter?: AiUsageFilter): Promise<Page<AiUsage>>
+}
+
+export interface AiKnowledgeExtractionsClient {
+  create(
+    request: CreateKnowledgeExtraction,
+  ): Promise<CreateGenerationResult>
+}
+
+export interface AiGenerationsClient {
+  list(filter?: GenerationFilter): Promise<Page<Generation>>
+  create(request: CreateGeneration): Promise<CreateGenerationResult>
+  get(id: string): Promise<GenerationDetailResponse>
+  confirm(
+    id: string,
+    request?: GenerationReviewRequest,
+  ): Promise<GenerationReviewResult>
+  reject(
+    id: string,
+    request: GenerationReviewRequest,
+  ): Promise<GenerationReviewResult>
+}
+
+export interface AiClient {
+  providers: AiProvidersClient
+  models: AiModelsClient
+  bindings: AiBindingsClient
+  usage: AiUsageClient
+  knowledgeExtractions: AiKnowledgeExtractionsClient
+  generations: AiGenerationsClient
 }
 
 export interface AqbClient {
@@ -112,6 +230,9 @@ export interface AqbClient {
   knowledgePoints: KnowledgePointsClient
   tags: TagsClient
   questions: QuestionsClient
+  documents: DocumentsClient
+  jobs: JobsClient
+  ai: AiClient
 }
 
 export class AqbClientError extends Error {

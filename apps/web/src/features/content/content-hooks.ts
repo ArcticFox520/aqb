@@ -1,10 +1,11 @@
 import { useMemo } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAqbClient } from '@/lib/client-context'
 import type {
   BankStatus,
   KnowledgePointFilter,
   QuestionFilter,
+  ReviewQuestion,
 } from '@/lib/contracts/content'
 import { invalidatePrefix, queryKeys } from '@/lib/query-keys'
 
@@ -68,6 +69,34 @@ export function useQuestionVersions(id?: string) {
     queryKey: queryKeys.questions.versions(id ?? ''),
     queryFn: () => client.questions.versions(id ?? ''),
     enabled: Boolean(id),
+  })
+}
+
+export function useQuestionReviews(id?: string) {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.questions.reviews(id ?? ''),
+    queryFn: () => client.questions.reviews(id ?? ''),
+    enabled: Boolean(id),
+  })
+}
+
+export function useReviewQuestion() {
+  const client = useAqbClient()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      id,
+      request,
+    }: {
+      id: string
+      request: ReviewQuestion
+    }) => client.questions.review(id, request),
+    onSuccess: () =>
+      Promise.all([
+        invalidatePrefix(queryClient, queryKeys.questions.all),
+        invalidatePrefix(queryClient, queryKeys.ai.generations.all),
+      ]),
   })
 }
 

@@ -392,3 +392,351 @@ describe('TauriAqbClient content command mapping', () => {
     })
   })
 })
+
+describe('TauriAqbClient phase 4 command mapping', () => {
+  it('maps every phase 4 resource method to the snake_case command and arguments', async () => {
+    const cases: Array<{
+      name: string
+      run: (client: TauriAqbClient) => Promise<unknown>
+      command: string
+      args?: Record<string, unknown>
+    }> = [
+      {
+        name: 'documents.list',
+        run: (client) => client.documents.list({ bank_id: 'bank-1' }),
+        command: 'list_documents',
+        args: { filter: { bank_id: 'bank-1' } },
+      },
+      {
+        name: 'documents.get',
+        run: (client) => client.documents.get('document-1'),
+        command: 'get_document',
+        args: { id: 'document-1' },
+      },
+      {
+        name: 'documents.create',
+        run: (client) =>
+          client.documents.create({
+            filename: 'doc.pdf',
+            content_base64: 'JVBERi0=',
+          }),
+        command: 'create_document',
+        args: {
+          request: { filename: 'doc.pdf', content_base64: 'JVBERi0=' },
+        },
+      },
+      {
+        name: 'documents.delete',
+        run: (client) => client.documents.delete('document-1'),
+        command: 'delete_document',
+        args: { id: 'document-1' },
+      },
+      {
+        name: 'documents.parse',
+        run: (client) =>
+          client.documents.parse('document-1', { force: true }),
+        command: 'parse_document',
+        args: { id: 'document-1', request: { force: true } },
+      },
+      {
+        name: 'documents.parse defaults',
+        run: (client) => client.documents.parse('document-1'),
+        command: 'parse_document',
+        args: { id: 'document-1', request: {} },
+      },
+      {
+        name: 'documents.ocr',
+        run: (client) =>
+          client.documents.ocr('document-1', { force: true }),
+        command: 'ocr_document',
+        args: { id: 'document-1', request: { force: true } },
+      },
+      {
+        name: 'documents.listPages',
+        run: (client) => client.documents.listPages('document-1'),
+        command: 'list_document_pages',
+        args: { id: 'document-1', page: 1, page_size: 20 },
+      },
+      {
+        name: 'documents.listPages page',
+        run: (client) => client.documents.listPages('document-1', 2, 10),
+        command: 'list_document_pages',
+        args: { id: 'document-1', page: 2, page_size: 10 },
+      },
+      {
+        name: 'documents.getPage',
+        run: (client) => client.documents.getPage('document-1', 3),
+        command: 'get_document_page',
+        args: { id: 'document-1', page_no: 3 },
+      },
+      {
+        name: 'documents.capabilities',
+        run: (client) => client.documents.capabilities(),
+        command: 'document_capabilities',
+      },
+      {
+        name: 'jobs.list',
+        run: (client) =>
+          client.jobs.list({ kind: 'document_parse', status: 'pending' }),
+        command: 'list_jobs',
+        args: {
+          filter: { kind: 'document_parse', status: 'pending' },
+        },
+      },
+      {
+        name: 'jobs.get',
+        run: (client) => client.jobs.get('job-1'),
+        command: 'get_job',
+        args: { id: 'job-1' },
+      },
+      {
+        name: 'jobs.logs',
+        run: (client) => client.jobs.logs('job-1'),
+        command: 'list_job_logs',
+        args: { id: 'job-1', page: 1, page_size: 20 },
+      },
+      {
+        name: 'jobs.cancel',
+        run: (client) => client.jobs.cancel('job-1'),
+        command: 'cancel_job',
+        args: { id: 'job-1' },
+      },
+      {
+        name: 'ai.providers.list',
+        run: (client) => client.ai.providers.list(),
+        command: 'list_ai_providers',
+      },
+      {
+        name: 'ai.providers.get',
+        run: (client) => client.ai.providers.get('provider-1'),
+        command: 'get_ai_provider',
+        args: { id: 'provider-1' },
+      },
+      {
+        name: 'ai.providers.create',
+        run: (client) =>
+          client.ai.providers.create({
+            name: 'Provider',
+            base_url: 'http://localhost:1234/v1',
+          }),
+        command: 'create_ai_provider',
+        args: {
+          request: {
+            name: 'Provider',
+            base_url: 'http://localhost:1234/v1',
+          },
+        },
+      },
+      {
+        name: 'ai.providers.update',
+        run: (client) =>
+          client.ai.providers.update('provider-1', {
+            name: 'Provider',
+            base_url: 'http://localhost:1234/v1',
+          }),
+        command: 'update_ai_provider',
+        args: {
+          id: 'provider-1',
+          request: {
+            name: 'Provider',
+            base_url: 'http://localhost:1234/v1',
+          },
+        },
+      },
+      {
+        name: 'ai.providers.delete',
+        run: (client) => client.ai.providers.delete('provider-1', true),
+        command: 'delete_ai_provider',
+        args: { id: 'provider-1', force: true },
+      },
+      {
+        name: 'ai.providers.delete defaults',
+        run: (client) => client.ai.providers.delete('provider-1'),
+        command: 'delete_ai_provider',
+        args: { id: 'provider-1', force: false },
+      },
+      {
+        name: 'ai.providers.test',
+        run: (client) =>
+          client.ai.providers.test('provider-1', {
+            checks: ['connectivity'],
+          }),
+        command: 'test_ai_provider',
+        args: {
+          id: 'provider-1',
+          request: { checks: ['connectivity'] },
+        },
+      },
+      {
+        name: 'ai.models.list',
+        run: (client) => client.ai.models.list('provider-1'),
+        command: 'list_ai_models',
+        args: { provider_id: 'provider-1' },
+      },
+      {
+        name: 'ai.models.list defaults',
+        run: (client) => client.ai.models.list(),
+        command: 'list_ai_models',
+        args: { provider_id: null },
+      },
+      {
+        name: 'ai.models.get',
+        run: (client) => client.ai.models.get('model-1'),
+        command: 'get_ai_model',
+        args: { id: 'model-1' },
+      },
+      {
+        name: 'ai.models.create',
+        run: (client) =>
+          client.ai.models.create({
+            provider_id: 'provider-1',
+            model_name: 'model',
+          }),
+        command: 'create_ai_model',
+        args: {
+          request: { provider_id: 'provider-1', model_name: 'model' },
+        },
+      },
+      {
+        name: 'ai.models.update',
+        run: (client) =>
+          client.ai.models.update('model-1', {
+            model_name: 'model',
+          }),
+        command: 'update_ai_model',
+        args: { id: 'model-1', request: { model_name: 'model' } },
+      },
+      {
+        name: 'ai.models.delete',
+        run: (client) => client.ai.models.delete('model-1'),
+        command: 'delete_ai_model',
+        args: { id: 'model-1', force: false },
+      },
+      {
+        name: 'ai.bindings.get',
+        run: (client) => client.ai.bindings.get(),
+        command: 'get_ai_bindings',
+      },
+      {
+        name: 'ai.bindings.set',
+        run: (client) =>
+          client.ai.bindings.set({ question_generation: 'model-1' }),
+        command: 'set_ai_bindings',
+        args: { bindings: { question_generation: 'model-1' } },
+      },
+      {
+        name: 'ai.usage.list',
+        run: (client) =>
+          client.ai.usage.list({ provider_id: 'provider-1' }),
+        command: 'list_ai_usage',
+        args: { filter: { provider_id: 'provider-1' } },
+      },
+      {
+        name: 'ai.knowledgeExtractions.create',
+        run: (client) =>
+          client.ai.knowledgeExtractions.create({
+            bank_id: 'bank-1',
+            document_id: 'document-1',
+          }),
+        command: 'create_knowledge_extraction',
+        args: {
+          request: {
+            bank_id: 'bank-1',
+            document_id: 'document-1',
+          },
+        },
+      },
+      {
+        name: 'ai.generations.list',
+        run: (client) =>
+          client.ai.generations.list({
+            task_type: 'question_generation',
+          }),
+        command: 'list_generations',
+        args: { filter: { task_type: 'question_generation' } },
+      },
+      {
+        name: 'ai.generations.create',
+        run: (client) =>
+          client.ai.generations.create({
+            bank_id: 'bank-1',
+            knowledge_point_ids: ['kp-1'],
+          }),
+        command: 'create_generation',
+        args: {
+          request: {
+            bank_id: 'bank-1',
+            knowledge_point_ids: ['kp-1'],
+          },
+        },
+      },
+      {
+        name: 'ai.generations.get',
+        run: (client) => client.ai.generations.get('generation-1'),
+        command: 'get_generation',
+        args: { id: 'generation-1' },
+      },
+      {
+        name: 'ai.generations.confirm',
+        run: (client) =>
+          client.ai.generations.confirm('generation-1', {
+            question_ids: ['question-1'],
+          }),
+        command: 'confirm_generation',
+        args: {
+          generation_id: 'generation-1',
+          request: { question_ids: ['question-1'] },
+        },
+      },
+      {
+        name: 'ai.generations.reject',
+        run: (client) =>
+          client.ai.generations.reject('generation-1', {
+            question_ids: ['question-1'],
+            reason: 'bad',
+          }),
+        command: 'reject_generation',
+        args: {
+          generation_id: 'generation-1',
+          request: { question_ids: ['question-1'], reason: 'bad' },
+        },
+      },
+      {
+        name: 'questions.review',
+        run: (client) =>
+          client.questions.review('question-1', {
+            expected_revision: 1,
+            action: 'confirm',
+          }),
+        command: 'review_question',
+        args: {
+          id: 'question-1',
+          request: { expected_revision: 1, action: 'confirm' },
+        },
+      },
+      {
+        name: 'questions.reviews',
+        run: (client) => client.questions.reviews('question-1'),
+        command: 'list_question_reviews',
+        args: { id: 'question-1' },
+      },
+    ]
+
+    for (const testCase of cases) {
+      invokeMock.mockReset()
+      invokeMock.mockResolvedValue({})
+      const client = new TauriAqbClient()
+
+      await testCase.run(client)
+
+      if (testCase.args) {
+        expect(
+          invokeMock,
+          testCase.name,
+        ).toHaveBeenCalledWith(testCase.command, testCase.args)
+      } else {
+        expect(invokeMock, testCase.name).toHaveBeenCalledWith(testCase.command)
+      }
+    }
+  })
+})

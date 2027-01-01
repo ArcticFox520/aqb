@@ -1,15 +1,29 @@
 import {
   AqbClientError,
+  type AiClient,
   type ApiEnvelope,
   type AqbClient,
   type AppInfo,
   type CategoriesClient,
+  type DocumentsClient,
   type HealthReport,
+  type JobsClient,
   type KnowledgePointsClient,
   type QuestionBanksClient,
   type QuestionsClient,
   type TagsClient,
 } from './api-contract'
+import type {
+  AiBindings,
+  AiModel,
+  AiProbeResult,
+  AiProvider,
+  AiUsage,
+  CreateGenerationResult,
+  Generation,
+  GenerationDetailResponse,
+  GenerationReviewResult,
+} from './contracts/ai'
 import type {
   Category,
   ExportFile,
@@ -19,9 +33,18 @@ import type {
   Page,
   Question,
   QuestionBank,
+  QuestionReviewEvent,
   QuestionTag,
   QuestionVersion,
 } from './contracts/content'
+import type {
+  Document,
+  DocumentCapabilities,
+  DocumentJob,
+  DocumentPage,
+  DocumentPageDetail,
+} from './contracts/documents'
+import type { Job, JobLog } from './contracts/jobs'
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
@@ -214,6 +237,154 @@ export class HttpAqbClient implements AqbClient {
         method: 'POST',
         body: request,
       }),
+    review: (id, request) =>
+      this.request<Question>(`/questions/${idPath(id)}/review`, {
+        method: 'POST',
+        body: request,
+      }),
+    reviews: (id) =>
+      this.request<QuestionReviewEvent[]>(
+        `/questions/${idPath(id)}/reviews`,
+      ),
+  }
+
+  readonly documents: DocumentsClient = {
+    list: (filter) =>
+      this.request<Page<Document>>('/documents', { query: filter }),
+    get: (id) => this.request<Document>(`/documents/${idPath(id)}`),
+    create: (request) =>
+      this.request<Document>('/documents', { method: 'POST', body: request }),
+    delete: async (id) => {
+      await this.request<unknown>(`/documents/${idPath(id)}`, {
+        method: 'DELETE',
+      })
+    },
+    parse: (id, request) =>
+      this.request<DocumentJob>(`/documents/${idPath(id)}/parse`, {
+        method: 'POST',
+        body: request ?? {},
+      }),
+    ocr: (id, request) =>
+      this.request<DocumentJob>(`/documents/${idPath(id)}/ocr`, {
+        method: 'POST',
+        body: request ?? {},
+      }),
+    listPages: (id, page = 1, pageSize = 20) =>
+      this.request<Page<DocumentPage>>(
+        `/documents/${idPath(id)}/pages`,
+        { query: { page, page_size: pageSize } },
+      ),
+    getPage: (id, pageNo) =>
+      this.request<DocumentPageDetail>(
+        `/documents/${idPath(id)}/pages/${pageNo}`,
+      ),
+    capabilities: () =>
+      this.request<DocumentCapabilities>('/documents/capabilities'),
+  }
+
+  readonly jobs: JobsClient = {
+    list: (filter) =>
+      this.request<Page<Job>>('/jobs', { query: filter }),
+    get: (id) => this.request<Job>(`/jobs/${idPath(id)}`),
+    logs: (id, page = 1, pageSize = 20) =>
+      this.request<Page<JobLog>>(`/jobs/${idPath(id)}/logs`, {
+        query: { page, page_size: pageSize },
+      }),
+    cancel: (id) =>
+      this.request<Job>(`/jobs/${idPath(id)}/cancel`, { method: 'POST' }),
+  }
+
+  readonly ai: AiClient = {
+    providers: {
+      list: () => this.request<AiProvider[]>('/ai/providers'),
+      get: (id) => this.request<AiProvider>(`/ai/providers/${idPath(id)}`),
+      create: (request) =>
+        this.request<AiProvider>('/ai/providers', {
+          method: 'POST',
+          body: request,
+        }),
+      update: (id, request) =>
+        this.request<AiProvider>(`/ai/providers/${idPath(id)}`, {
+          method: 'PUT',
+          body: request,
+        }),
+      delete: async (id, force = false) => {
+        await this.request<unknown>(`/ai/providers/${idPath(id)}`, {
+          method: 'DELETE',
+          query: { force },
+        })
+      },
+      test: (id, request) =>
+        this.request<AiProbeResult>(`/ai/providers/${idPath(id)}/test`, {
+          method: 'POST',
+          body: request ?? {},
+        }),
+    },
+    models: {
+      list: (providerId) =>
+        this.request<AiModel[]>('/ai/models', {
+          query: { provider_id: providerId },
+        }),
+      get: (id) => this.request<AiModel>(`/ai/models/${idPath(id)}`),
+      create: (request) =>
+        this.request<AiModel>('/ai/models', {
+          method: 'POST',
+          body: request,
+        }),
+      update: (id, request) =>
+        this.request<AiModel>(`/ai/models/${idPath(id)}`, {
+          method: 'PUT',
+          body: request,
+        }),
+      delete: async (id, force = false) => {
+        await this.request<unknown>(`/ai/models/${idPath(id)}`, {
+          method: 'DELETE',
+          query: { force },
+        })
+      },
+    },
+    bindings: {
+      get: () => this.request<AiBindings>('/ai/bindings'),
+      set: (bindings) =>
+        this.request<AiBindings>('/ai/bindings', {
+          method: 'PUT',
+          body: { bindings },
+        }),
+    },
+    usage: {
+      list: (filter) =>
+        this.request<Page<AiUsage>>('/ai/usage', { query: filter }),
+    },
+    knowledgeExtractions: {
+      create: (request) =>
+        this.request<CreateGenerationResult>('/ai/knowledge-extractions', {
+          method: 'POST',
+          body: request,
+        }),
+    },
+    generations: {
+      list: (filter) =>
+        this.request<Page<Generation>>('/ai/generations', { query: filter }),
+      create: (request) =>
+        this.request<CreateGenerationResult>('/ai/generations', {
+          method: 'POST',
+          body: request,
+        }),
+      get: (id) =>
+        this.request<GenerationDetailResponse>(
+          `/ai/generations/${idPath(id)}`,
+        ),
+      confirm: (id, request) =>
+        this.request<GenerationReviewResult>(
+          `/ai/generations/${idPath(id)}/confirm`,
+          { method: 'POST', body: request ?? {} },
+        ),
+      reject: (id, request) =>
+        this.request<GenerationReviewResult>(
+          `/ai/generations/${idPath(id)}/reject`,
+          { method: 'POST', body: request ?? {} },
+        ),
+    },
   }
 
   constructor(baseUrl = '/api/v1') {
