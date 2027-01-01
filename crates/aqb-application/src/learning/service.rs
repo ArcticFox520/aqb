@@ -39,6 +39,10 @@ use super::dto::{
     TriggerRecognitionRequest, TriggerRecognitionResult, UpdateExamRequest, UpdateFavoriteRequest,
     UpdateMistakeRequest, UploadAttachmentsRequest,
 };
+use super::dto::{
+    LearningSettings, StatsKnowledgePoints, StatsMistakeDistribution, StatsOverview, StatsQuery,
+    StatsRebuildResult, StatsTrends, StatsTrendsQuery, UpdateLearningSettingsRequest,
+};
 use super::error::LearningError;
 use super::images::{AnswerFileStore, AnswerImageProcessor, ImageOcr, ProcessImageSpec};
 use super::repository::{
@@ -1665,6 +1669,124 @@ impl LearningService {
         )))
     }
 
+    pub async fn get_learning_settings(&self) -> Result<LearningSettings, LearningError> {
+        Ok(self.repo.get_learning_settings().await?)
+    }
+
+    pub async fn update_learning_settings(
+        &self,
+        request: UpdateLearningSettingsRequest,
+    ) -> Result<LearningSettings, LearningError> {
+        if !request.stats_subjective_correct_ratio.is_finite()
+            || !(0.0..=1.0).contains(&request.stats_subjective_correct_ratio)
+        {
+            return Err(LearningError::validation(
+                "主观题正确率阈值必须在 0 到 1 之间",
+            ));
+        }
+        if !super::time::is_valid_timezone(&request.stats_timezone) {
+            return Err(LearningError::validation("时区不可用"));
+        }
+        let settings = LearningSettings {
+            review_include_exams: request.review_include_exams,
+            exam_auto_submit_on_timeout: request.exam_auto_submit_on_timeout,
+            stats_timezone: request.stats_timezone.trim().to_owned(),
+            stats_subjective_correct_ratio: request.stats_subjective_correct_ratio,
+        };
+        let now = self.clock.now_ms();
+        self.repo.save_learning_settings(&settings, now).await?;
+        self.repo.rebuild_stats(now).await?;
+        Ok(settings)
+    }
+
+    pub async fn stats_rebuild(&self) -> Result<StatsRebuildResult, LearningError> {
+        Ok(self.repo.rebuild_stats(self.clock.now_ms()).await?)
+    }
+
+    pub async fn stats_overview(&self, query: StatsQuery) -> Result<StatsOverview, LearningError> {
+        validate_stats_query(&query)?;
+        Ok(self
+            .repo
+            .stats_overview(&query, self.clock.now_ms())
+            .await?)
+    }
+
+    pub async fn stats_trends(
+        &self,
+        query: StatsTrendsQuery,
+    ) -> Result<StatsTrends, LearningError> {
+        let granularity = query
+            .granularity
+            .clone()
+            .unwrap_or_else(|| "day".to_owned());
+        if !matches!(granularity.as_str(), "day" | "week") {
+            return Err(LearningError::validation("granularity 必须为 day 或 week"));
+        }
+        let (from, to) = self
+            .stats_date_range(query.from_date.as_deref(), query.to_date.as_deref())
+            .await?;
+        let query = StatsTrendsQuery {
+            from_date: Some(from),
+            to_date: Some(to),
+            granularity: Some(granularity),
+            ..query
+        };
+        Ok(self.repo.stats_trends(&query, self.clock.now_ms()).await?)
+    }
+
+    pub async fn stats_knowledge_points(
+        &self,
+        query: StatsQuery,
+    ) -> Result<StatsKnowledgePoints, LearningError> {
+        validate_stats_query(&query)?;
+        let (from, to) = self
+            .stats_date_range(query.from_date.as_deref(), query.to_date.as_deref())
+            .await?;
+        let query = StatsQuery {
+            from_date: Some(from),
+            to_date: Some(to),
+            ..query
+        };
+        Ok(self
+            .repo
+            .stats_knowledge_points(&query, self.clock.now_ms())
+            .await?)
+    }
+
+    pub async fn stats_mistakes(
+        &self,
+        query: StatsQuery,
+    ) -> Result<StatsMistakeDistribution, LearningError> {
+        validate_stats_query(&query)?;
+        Ok(self
+            .repo
+            .stats_mistakes(&query, self.clock.now_ms())
+            .await?)
+    }
+
+    async fn stats_date_range(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<(String, String), LearningError> {
+        if let Some(from) = from {
+            validate_stats_date(from)?;
+        }
+        if let Some(to) = to {
+            validate_stats_date(to)?;
+        }
+        let settings = self.repo.get_learning_settings().await?;
+        let today = super::time::local_date_string(self.clock.now_ms(), &settings.stats_timezone);
+        let to = to.map(str::to_owned).unwrap_or(today);
+        let from = from
+            .map(str::to_owned)
+            .unwrap_or_else(|| super::time::add_days(&to, -29).unwrap_or_else(|| to.clone()));
+        if from > to {
+            return Err(LearningError::validation("开始日期不能晚于结束日期"));
+        }
+        Ok((from, to))
+    }
+
     pub async fn list_exams(&self, filter: ExamFilter) -> Result<Page<ExamSummary>, LearningError> {
         Ok(self.repo.list_exams(&filter).await?)
     }
@@ -2149,19 +2271,17 @@ impl LearningService {
         filter: ReviewEventFilter,
     ) -> Result<Page<ReviewEventView>, LearningError> {
         let timezone = self.timezone().await?;
-        let offset = super::time::timezone_offset_minutes(&timezone);
         let from_ms = match filter.from_date.as_deref() {
             Some(date) => Some(
-                super::time::parse_local_date_start_ms(date, offset)
+                super::time::parse_local_date_start_ms_tz(date, &timezone)
                     .ok_or_else(|| LearningError::validation("from_date 必须为 YYYY-MM-DD"))?,
             ),
             None => None,
         };
         let to_ms = match filter.to_date.as_deref() {
             Some(date) => Some(
-                super::time::parse_local_date_start_ms(date, offset)
-                    .ok_or_else(|| LearningError::validation("to_date 必须为 YYYY-MM-DD"))?
-                    + 86_400_000,
+                super::time::parse_local_date_end_ms_tz(date, &timezone)
+                    .ok_or_else(|| LearningError::validation("to_date 必须为 YYYY-MM-DD"))?,
             ),
             None => None,
         };
@@ -2257,10 +2377,9 @@ impl LearningService {
         }
         let now = self.clock.now_ms();
         let timezone = self.timezone().await?;
-        let offset = super::time::timezone_offset_minutes(&timezone);
         let due_before = Some(now);
         let due_after = if request.mode == "due" && !request.include_overdue {
-            Some(super::time::local_day_start_ms(now, offset))
+            Some(super::time::local_day_start_ms_tz(now, &timezone))
         } else {
             None
         };
@@ -2716,6 +2835,28 @@ fn answer_attachments_result(answer: PracticeAnswerRecord) -> AnswerAttachmentsR
             .map(attachment_view_from_record)
             .collect(),
     }
+}
+
+fn validate_stats_date(date: &str) -> Result<(), LearningError> {
+    if super::time::parse_local_date_start_ms_tz(date, "UTC").is_none() {
+        return Err(LearningError::validation("日期必须为 YYYY-MM-DD"));
+    }
+    Ok(())
+}
+
+fn validate_stats_query(query: &StatsQuery) -> Result<(), LearningError> {
+    if let Some(from) = query.from_date.as_deref() {
+        validate_stats_date(from)?;
+    }
+    if let Some(to) = query.to_date.as_deref() {
+        validate_stats_date(to)?;
+    }
+    if let (Some(from), Some(to)) = (query.from_date.as_deref(), query.to_date.as_deref()) {
+        if from > to {
+            return Err(LearningError::validation("开始日期不能晚于结束日期"));
+        }
+    }
+    Ok(())
 }
 
 fn validate_exam_group(group: &ExamGroupInput) -> Result<(), LearningError> {

@@ -942,3 +942,116 @@ pub struct SweepExpiredExamsResult {
     pub attempt_ids: Vec<String>,
     pub elapsed_ms: i64,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LearningSettings {
+    pub review_include_exams: bool,
+    pub exam_auto_submit_on_timeout: bool,
+    pub stats_timezone: String,
+    pub stats_subjective_correct_ratio: f64,
+}
+
+pub type UpdateLearningSettingsRequest = LearningSettings;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatsQuery {
+    pub from_date: Option<String>,
+    pub to_date: Option<String>,
+    pub bank_id: Option<String>,
+    pub question_type: Option<String>,
+    pub knowledge_point_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatsTrendsQuery {
+    pub from_date: Option<String>,
+    pub to_date: Option<String>,
+    pub bank_id: Option<String>,
+    pub question_type: Option<String>,
+    pub knowledge_point_id: Option<String>,
+    pub granularity: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsBreakdownItem {
+    pub key: String,
+    pub label: Option<String>,
+    pub answer_count: i64,
+    pub correct_count: i64,
+    pub wrong_count: i64,
+    pub accuracy: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsOverview {
+    pub from_date: Option<String>,
+    pub to_date: Option<String>,
+    pub answer_count: i64,
+    pub correct_count: i64,
+    pub wrong_count: i64,
+    pub accuracy: f64,
+    pub attempt_count: i64,
+    pub confirmed_score_sum: f64,
+    pub max_score_sum: f64,
+    pub score_rate: f64,
+    pub practice_session_count: i64,
+    pub review_session_count: i64,
+    pub exam_count: i64,
+    pub review_count: i64,
+    pub study_duration_ms: i64,
+    pub by_type: Vec<StatsBreakdownItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsTrendPoint {
+    pub date: String,
+    pub answer_count: i64,
+    pub correct_count: i64,
+    pub wrong_count: i64,
+    pub accuracy: f64,
+    pub attempt_count: i64,
+    pub confirmed_score_sum: f64,
+    pub max_score_sum: f64,
+    pub practice_session_count: i64,
+    pub review_session_count: i64,
+    pub exam_count: i64,
+    pub review_count: i64,
+    pub study_duration_ms: i64,
+    pub by_type: Vec<StatsBreakdownItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsTrends {
+    pub granularity: String,
+    pub from_date: String,
+    pub to_date: String,
+    pub points: Vec<StatsTrendPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsKnowledgePoints {
+    pub items: Vec<StatsBreakdownItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsMistakeDistribution {
+    pub total: i64,
+    pub unmastered: i64,
+    pub mastered: i64,
+    pub by_type: Vec<StatsBreakdownItem>,
+    pub by_bank: Vec<StatsBreakdownItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsStateView {
+    pub timezone: String,
+    pub subjective_correct_ratio: f64,
+    pub caliber_version: i64,
+    pub rebuilt_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsRebuildResult {
+    pub rows: i64,
+    pub state: StatsStateView,
+}

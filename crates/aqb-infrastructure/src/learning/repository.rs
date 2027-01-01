@@ -9,14 +9,16 @@ use aqb_application::learning::{
     ExamDetail, ExamFilter, ExamMissingAnswer, ExamQuestionPlan, ExamSummary, FavoriteFilter,
     FavoriteItem, FinishPracticePlan, GradingAction, GradingActionPlan, GradingActionResult,
     GradingAdjustmentView, GradingAttachmentView, GradingDetail, GradingFilter, GradingListItem,
-    GradingOutcome, IdempotencyRecord, LearningRepository, MistakeFilter, MistakeItem,
-    NewAttachment, PracticeAnswerRecord, PracticeContext, PracticeSessionDetail,
+    GradingOutcome, IdempotencyRecord, LearningRepository, LearningSettings, MistakeFilter,
+    MistakeItem, NewAttachment, PracticeAnswerRecord, PracticeContext, PracticeSessionDetail,
     PracticeSessionFilter, PracticeSessionQuestion, PracticeSessionSummary, PracticeSummary,
     QuestionReveal, RecognitionConfirmResult, RecognitionProposal, RecognitionTriggerPlan,
     RegradeGradingPlan, RegradeGradingResult, ReviewAction, ReviewActionPlan, ReviewEventQuery,
     ReviewEventView, ReviewFilter, ReviewItem, ReviewSummary, SaveAnswerPlan, Sm2Policy,
-    StartExamPlan, StartExamResult, SubmitExamResult, SubmitPracticeOutcome, SubmitPracticePlan,
-    SubmitPracticeResult, SubmittedAnswerView, TriggerRecognitionResult,
+    StartExamPlan, StartExamResult, StatsBreakdownItem, StatsKnowledgePoints,
+    StatsMistakeDistribution, StatsOverview, StatsQuery, StatsRebuildResult, StatsStateView,
+    StatsTrendPoint, StatsTrends, StatsTrendsQuery, SubmitExamResult, SubmitPracticeOutcome,
+    SubmitPracticePlan, SubmitPracticeResult, SubmittedAnswerView, TriggerRecognitionResult,
     UpdateAttachmentProcessingPlan, UpdateExamPlan,
 };
 use aqb_application::repositories::RepositoryError;
@@ -1253,6 +1255,9 @@ async fn apply_submissions(
             }
         }
     }
+    if !answers.is_empty() {
+        mark_stats_dirty(conn).await?;
+    }
     Ok(submitted)
 }
 
@@ -1919,6 +1924,7 @@ impl LearningRepository for SqliteLearningRepository {
         .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        mark_stats_dirty(&mut *tx).await?;
         let detail = detail_conn(&mut *tx, &plan.session_id)
             .await?
             .ok_or_else(|| RepositoryError::InvalidData("会话无法读取".to_owned()))?;
@@ -2664,6 +2670,7 @@ impl LearningRepository for SqliteLearningRepository {
             }
         }
         reconcile_exam_attempt(&mut *tx, &session_id, plan.now).await?;
+        mark_stats_dirty(&mut *tx).await?;
         refresh_finished_session_summary(&mut tx, &session_id, plan.now).await?;
         let result = GradingActionResult {
             grading_id: record.id.clone(),
@@ -3714,9 +3721,8 @@ impl LearningRepository for SqliteLearningRepository {
         .fetch_all(&mut *conn)
         .await
         .map_err(database_error)?;
-        let offset = aqb_application::learning::time::timezone_offset_minutes(&timezone);
-        let day_start = aqb_application::learning::time::local_day_start_ms(now, offset);
-        let day_end = aqb_application::learning::time::local_day_end_ms(now, offset);
+        let day_start = aqb_application::learning::time::local_day_start_ms_tz(now, &timezone);
+        let day_end = aqb_application::learning::time::local_day_end_ms_tz(now, &timezone);
         let mut summary = ReviewSummary {
             due_now: 0,
             due_today: 0,
@@ -4555,6 +4561,7 @@ impl LearningRepository for SqliteLearningRepository {
         .await
         .map_err(database_error)?;
         reconcile_exam_attempt(&mut *tx, &plan.session_id, plan.now).await?;
+        mark_stats_dirty(&mut *tx).await?;
         let summary =
             practice_summary(&mut *tx, &plan.session_id, context.session.question_count).await?;
         let summary_json = serde_json::to_string(&summary)
@@ -4612,6 +4619,219 @@ impl LearningRepository for SqliteLearningRepository {
         .await
         .map_err(database_error)?;
         Ok(rows.into_iter().map(attempt_summary_from_row).collect())
+    }
+
+    async fn get_learning_settings(&self) -> Result<LearningSettings, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        learning_settings_conn(&mut conn).await
+    }
+
+    async fn save_learning_settings(
+        &self,
+        settings: &LearningSettings,
+        now: i64,
+    ) -> Result<(), RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        upsert_setting(
+            &mut *tx,
+            "review.include_exams",
+            serde_json::json!(settings.review_include_exams),
+            now,
+        )
+        .await?;
+        upsert_setting(
+            &mut *tx,
+            "exam.auto_submit_on_timeout",
+            serde_json::json!(settings.exam_auto_submit_on_timeout),
+            now,
+        )
+        .await?;
+        upsert_setting(
+            &mut *tx,
+            "stats.timezone",
+            serde_json::json!(settings.stats_timezone),
+            now,
+        )
+        .await?;
+        upsert_setting(
+            &mut *tx,
+            "stats.subjective_correct_ratio",
+            serde_json::json!(settings.stats_subjective_correct_ratio),
+            now,
+        )
+        .await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(())
+    }
+
+    async fn stats_state(&self) -> Result<StatsStateView, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        stats_state_view_conn(&mut conn).await
+    }
+
+    async fn rebuild_stats(&self, now: i64) -> Result<StatsRebuildResult, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        rebuild_stats_conn(&mut conn, now).await
+    }
+
+    async fn stats_overview(
+        &self,
+        query: &StatsQuery,
+        now: i64,
+    ) -> Result<StatsOverview, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let settings = ensure_stats_current_conn(&mut conn, now).await?;
+        let raw = load_stats_raw(
+            &mut *conn,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        )
+        .await?;
+        Ok(compute_overview(
+            &raw,
+            query,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        ))
+    }
+
+    async fn stats_trends(
+        &self,
+        query: &StatsTrendsQuery,
+        now: i64,
+    ) -> Result<StatsTrends, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let settings = ensure_stats_current_conn(&mut conn, now).await?;
+        let raw = load_stats_raw(
+            &mut *conn,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        )
+        .await?;
+        compute_trends(
+            &raw,
+            query,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        )
+    }
+
+    async fn stats_knowledge_points(
+        &self,
+        query: &StatsQuery,
+        now: i64,
+    ) -> Result<StatsKnowledgePoints, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let settings = ensure_stats_current_conn(&mut conn, now).await?;
+        let raw = load_stats_raw(
+            &mut *conn,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        )
+        .await?;
+        let items = compute_knowledge_points(
+            &raw,
+            query,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        );
+        Ok(StatsKnowledgePoints { items })
+    }
+
+    async fn stats_mistakes(
+        &self,
+        query: &StatsQuery,
+        now: i64,
+    ) -> Result<StatsMistakeDistribution, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let _ = ensure_stats_current_conn(&mut conn, now).await?;
+        let rows: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT m.mastered, q.type, q.bank_id FROM mistakes m \
+             JOIN questions q ON q.id = m.question_id \
+             WHERE q.deleted_at IS NULL \
+               AND (?1 IS NULL OR q.bank_id = ?1) \
+               AND (?2 IS NULL OR q.type = ?2)",
+        )
+        .bind(query.bank_id.as_deref())
+        .bind(query.question_type.as_deref())
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let mut total = 0_i64;
+        let mut mastered = 0_i64;
+        let mut by_type: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+        let mut by_bank: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+        for (is_mastered, question_type, bank_id) in rows {
+            total += 1;
+            if is_mastered != 0 {
+                mastered += 1;
+            }
+            *by_type.entry(question_type).or_default() += 1;
+            *by_bank.entry(bank_id).or_default() += 1;
+        }
+        let item = |key: String, count: i64| StatsBreakdownItem {
+            key,
+            label: None,
+            answer_count: count,
+            correct_count: 0,
+            wrong_count: count,
+            accuracy: 0.0,
+        };
+        Ok(StatsMistakeDistribution {
+            total,
+            unmastered: total - mastered,
+            mastered,
+            by_type: by_type
+                .into_iter()
+                .map(|(key, count)| item(key, count))
+                .collect(),
+            by_bank: by_bank
+                .into_iter()
+                .map(|(key, count)| item(key, count))
+                .collect(),
+        })
     }
 }
 
@@ -5169,6 +5389,776 @@ async fn reconcile_exam_attempt(
     Ok(())
 }
 
+struct StatsUnit {
+    session_type: String,
+    date: String,
+    bank_id: String,
+    question_type: String,
+    knowledge_points: Vec<(String, String)>,
+    final_score: f64,
+    max_score: f64,
+    correct: bool,
+}
+
+struct StatsAttempt {
+    date: String,
+    bank_id: String,
+    question_type: String,
+    knowledge_points: Vec<(String, String)>,
+}
+
+struct StatsSession {
+    date: String,
+    session_type: String,
+    duration_ms: i64,
+    banks: Vec<String>,
+}
+
+struct StatsExam {
+    date: String,
+    banks: Vec<String>,
+}
+
+struct StatsRaw {
+    units: Vec<StatsUnit>,
+    attempts: Vec<StatsAttempt>,
+    sessions: Vec<StatsSession>,
+    exams: Vec<StatsExam>,
+}
+
+async fn setting_f64(
+    conn: &mut SqliteConnection,
+    key: &str,
+    default: f64,
+) -> Result<f64, RepositoryError> {
+    let raw: Option<(String,)> =
+        sqlx::query_as("SELECT value_json FROM app_settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let Some((raw,)) = raw else {
+        return Ok(default);
+    };
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    Ok(value.as_f64().unwrap_or(default))
+}
+
+async fn learning_settings_conn(
+    conn: &mut SqliteConnection,
+) -> Result<aqb_application::learning::LearningSettings, RepositoryError> {
+    Ok(aqb_application::learning::LearningSettings {
+        review_include_exams: setting_bool(conn, "review.include_exams", false).await?,
+        exam_auto_submit_on_timeout: setting_bool(conn, "exam.auto_submit_on_timeout", true)
+            .await?,
+        stats_timezone: setting_string(conn, "stats.timezone", "Asia/Shanghai").await?,
+        stats_subjective_correct_ratio: setting_f64(conn, "stats.subjective_correct_ratio", 0.6)
+            .await?,
+    })
+}
+
+async fn upsert_setting(
+    conn: &mut SqliteConnection,
+    key: &str,
+    value: Value,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    let value_json = serde_json::to_string(&value)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    sqlx::query(
+        "INSERT INTO app_settings \
+         (id, key, value_json, category, version, created_at, updated_at) \
+         VALUES (?, ?, ?, 'learning', 1, ?, ?) \
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, \
+             updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(key)
+    .bind(value_json)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+async fn stats_state_view_conn(
+    conn: &mut SqliteConnection,
+) -> Result<StatsStateView, RepositoryError> {
+    let row: Option<(String, f64, i64, i64)> = sqlx::query_as(
+        "SELECT timezone, subjective_correct_ratio, caliber_version, rebuilt_at \
+         FROM learning_stats_state WHERE id = 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    Ok(match row {
+        Some((timezone, ratio, caliber_version, rebuilt_at)) => StatsStateView {
+            timezone,
+            subjective_correct_ratio: ratio,
+            caliber_version,
+            rebuilt_at,
+        },
+        None => StatsStateView {
+            timezone: String::new(),
+            subjective_correct_ratio: -1.0,
+            caliber_version: 0,
+            rebuilt_at: 0,
+        },
+    })
+}
+
+fn stats_caliber_version() -> i64 {
+    1
+}
+
+async fn ensure_stats_current_conn(
+    conn: &mut SqliteConnection,
+    now: i64,
+) -> Result<aqb_application::learning::LearningSettings, RepositoryError> {
+    let settings = learning_settings_conn(conn).await?;
+    let state = stats_state_view_conn(conn).await?;
+    let stale = state.rebuilt_at == 0
+        || state.timezone != settings.stats_timezone
+        || state.caliber_version != stats_caliber_version()
+        || (state.subjective_correct_ratio - settings.stats_subjective_correct_ratio).abs() > 1e-9;
+    if stale {
+        rebuild_stats_conn(conn, now).await?;
+    }
+    Ok(settings)
+}
+
+async fn rebuild_stats_conn(
+    conn: &mut SqliteConnection,
+    now: i64,
+) -> Result<StatsRebuildResult, RepositoryError> {
+    let settings = learning_settings_conn(conn).await?;
+    let raw = load_stats_raw(
+        conn,
+        &settings.stats_timezone,
+        settings.stats_subjective_correct_ratio,
+    )
+    .await?;
+    let mut dates: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for unit in &raw.units {
+        dates.insert(unit.date.clone());
+    }
+    for attempt in &raw.attempts {
+        dates.insert(attempt.date.clone());
+    }
+    for session in &raw.sessions {
+        dates.insert(session.date.clone());
+    }
+    for exam in &raw.exams {
+        dates.insert(exam.date.clone());
+    }
+    sqlx::query("DELETE FROM learning_daily_stats")
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    let mut rows = 0_i64;
+    for date in &dates {
+        let query = StatsQuery {
+            from_date: Some(date.clone()),
+            to_date: Some(date.clone()),
+            bank_id: None,
+            question_type: None,
+            knowledge_point_id: None,
+        };
+        let overview = compute_overview(
+            &raw,
+            &query,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        );
+        let knowledge_points = compute_knowledge_points(
+            &raw,
+            &query,
+            &settings.stats_timezone,
+            settings.stats_subjective_correct_ratio,
+        );
+        let type_json = serde_json::to_string(&overview.by_type)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let kp_json = serde_json::to_string(&knowledge_points)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query(
+            "INSERT INTO learning_daily_stats \
+             (id, stat_date, practice_session_count, review_session_count, exam_count, \
+              answer_count, correct_count, wrong_count, review_count, study_duration_ms, \
+              confirmed_score_sum, max_score_sum, type_breakdown_json, \
+              knowledge_point_breakdown_json, computed_at, attempt_count) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(date)
+        .bind(overview.practice_session_count)
+        .bind(overview.review_session_count)
+        .bind(overview.exam_count)
+        .bind(overview.answer_count)
+        .bind(overview.correct_count)
+        .bind(overview.wrong_count)
+        .bind(overview.review_count)
+        .bind(overview.study_duration_ms)
+        .bind(overview.confirmed_score_sum)
+        .bind(overview.max_score_sum)
+        .bind(type_json)
+        .bind(kp_json)
+        .bind(now)
+        .bind(overview.attempt_count)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        rows += 1;
+    }
+    sqlx::query(
+        "INSERT INTO learning_stats_state \
+         (id, timezone, subjective_correct_ratio, caliber_version, rebuilt_at) \
+         VALUES (1, ?, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET timezone = excluded.timezone, \
+             subjective_correct_ratio = excluded.subjective_correct_ratio, \
+             caliber_version = excluded.caliber_version, rebuilt_at = excluded.rebuilt_at",
+    )
+    .bind(&settings.stats_timezone)
+    .bind(settings.stats_subjective_correct_ratio)
+    .bind(stats_caliber_version())
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    Ok(StatsRebuildResult {
+        rows,
+        state: StatsStateView {
+            timezone: settings.stats_timezone,
+            subjective_correct_ratio: settings.stats_subjective_correct_ratio,
+            caliber_version: stats_caliber_version(),
+            rebuilt_at: now,
+        },
+    })
+}
+
+async fn load_stats_raw(
+    conn: &mut SqliteConnection,
+    timezone: &str,
+    threshold: f64,
+) -> Result<StatsRaw, RepositoryError> {
+    use aqb_application::learning::time::local_date_string;
+    let unit_rows: Vec<(String, String, i64, i64, String, String, f64, f64)> = sqlx::query_as(
+        "SELECT a.session_id, a.question_id, a.attempt_no, a.submitted_at, s.session_type, \
+                v.snapshot_json, g.final_score, g.max_score \
+         FROM practice_answers a \
+         JOIN practice_sessions s ON s.id = a.session_id \
+         JOIN grading_records g ON g.answer_id = a.id AND g.is_current = 1 AND g.status = 'confirmed' \
+         JOIN question_versions v ON v.id = a.question_version_id \
+         WHERE a.submission_status = 'submitted' AND a.submitted_at IS NOT NULL \
+         ORDER BY a.session_id, a.question_id, a.attempt_no",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let mut latest: std::collections::HashMap<(String, String), (i64, StatsUnit)> =
+        std::collections::HashMap::new();
+    for row in unit_rows {
+        let snapshot: QuestionVersionSnapshot = serde_json::from_str(&row.5)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let subjective = snapshot.question_type.is_subjective();
+        let ratio = if row.7 > 0.0 { row.6 / row.7 } else { 0.0 };
+        let correct = if subjective {
+            ratio + 1e-9 >= threshold
+        } else {
+            row.6 + 1e-9 >= row.7
+        };
+        let unit = StatsUnit {
+            session_type: row.4,
+            date: local_date_string(row.3, timezone),
+            bank_id: snapshot.bank_id,
+            question_type: snapshot.question_type.as_str().to_owned(),
+            knowledge_points: snapshot
+                .knowledge_points
+                .iter()
+                .map(|point| (point.id.clone(), point.name.clone()))
+                .collect(),
+            final_score: row.6,
+            max_score: row.7,
+            correct,
+        };
+        latest.insert((row.0, row.1), (row.2, unit));
+    }
+    let units = latest.into_values().map(|(_, unit)| unit).collect();
+    let attempt_rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT a.submitted_at, v.snapshot_json \
+         FROM practice_answers a JOIN question_versions v ON v.id = a.question_version_id \
+         WHERE a.submission_status = 'submitted' AND a.submitted_at IS NOT NULL",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let mut attempts = Vec::new();
+    for (submitted_at, raw) in attempt_rows {
+        let snapshot: QuestionVersionSnapshot = serde_json::from_str(&raw)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        attempts.push(StatsAttempt {
+            date: local_date_string(submitted_at, timezone),
+            bank_id: snapshot.bank_id,
+            question_type: snapshot.question_type.as_str().to_owned(),
+            knowledge_points: snapshot
+                .knowledge_points
+                .iter()
+                .map(|point| (point.id.clone(), point.name.clone()))
+                .collect(),
+        });
+    }
+    let version_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, snapshot_json FROM question_versions")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let mut version_bank: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for (id, raw) in version_rows {
+        if let Ok(snapshot) = serde_json::from_str::<QuestionVersionSnapshot>(&raw) {
+            version_bank.insert(id, snapshot.bank_id);
+        }
+    }
+    let exam_bank_rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT id, bank_ids_json FROM exams")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let mut exam_banks: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    for (id, raw) in exam_bank_rows {
+        let banks: Vec<String> = raw
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?
+            .unwrap_or_default();
+        exam_banks.insert(id, banks);
+    }
+    let session_rows: Vec<(String, Option<String>, i64, i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT session_type, bank_id, started_at, active_duration_ms, question_refs_json, exam_id \
+         FROM practice_sessions WHERE status = 'finished'",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let mut sessions = Vec::new();
+    for (session_type, bank_id, started_at, duration_ms, refs_json, exam_id) in session_rows {
+        let mut banks = Vec::new();
+        if session_type == "practice" {
+            if let Some(bank_id) = bank_id.clone() {
+                banks.push(bank_id);
+            }
+        } else if session_type == "review" {
+            for reference in parse_refs(&refs_json)? {
+                if let Some(bank_id) = version_bank.get(&reference.question_version_id) {
+                    if !banks.contains(bank_id) {
+                        banks.push(bank_id.clone());
+                    }
+                }
+            }
+        } else if session_type == "exam" {
+            if let Some(exam_banks) = exam_id.as_ref().and_then(|id| exam_banks.get(id)) {
+                banks = exam_banks.clone();
+            }
+        }
+        sessions.push(StatsSession {
+            date: local_date_string(started_at, timezone),
+            session_type,
+            duration_ms,
+            banks,
+        });
+    }
+    let exam_rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT a.confirmed_at, e.bank_ids_json FROM exam_attempts a \
+         JOIN exams e ON e.id = a.exam_id \
+         WHERE a.status = 'confirmed' AND a.confirmed_at IS NOT NULL",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let mut exams = Vec::new();
+    for (confirmed_at, raw) in exam_rows {
+        let banks: Vec<String> = raw
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?
+            .unwrap_or_default();
+        exams.push(StatsExam {
+            date: local_date_string(confirmed_at, timezone),
+            banks,
+        });
+    }
+    Ok(StatsRaw {
+        units,
+        attempts,
+        sessions,
+        exams,
+    })
+}
+
+fn date_in_range(date: &str, from: Option<&str>, to: Option<&str>) -> bool {
+    if let Some(from) = from {
+        if date < from {
+            return false;
+        }
+    }
+    if let Some(to) = to {
+        if date > to {
+            return false;
+        }
+    }
+    true
+}
+
+fn unit_matches(unit: &StatsUnit, query: &StatsQuery) -> bool {
+    date_in_range(
+        &unit.date,
+        query.from_date.as_deref(),
+        query.to_date.as_deref(),
+    ) && query
+        .bank_id
+        .as_deref()
+        .is_none_or(|bank| unit.bank_id == bank)
+        && query
+            .question_type
+            .as_deref()
+            .is_none_or(|kind| unit.question_type == kind)
+        && query
+            .knowledge_point_id
+            .as_deref()
+            .is_none_or(|point| unit.knowledge_points.iter().any(|(id, _)| id == point))
+}
+
+fn attempt_matches(attempt: &StatsAttempt, query: &StatsQuery) -> bool {
+    date_in_range(
+        &attempt.date,
+        query.from_date.as_deref(),
+        query.to_date.as_deref(),
+    ) && query
+        .bank_id
+        .as_deref()
+        .is_none_or(|bank| attempt.bank_id == bank)
+        && query
+            .question_type
+            .as_deref()
+            .is_none_or(|kind| attempt.question_type == kind)
+        && query
+            .knowledge_point_id
+            .as_deref()
+            .is_none_or(|point| attempt.knowledge_points.iter().any(|(id, _)| id == point))
+}
+
+fn session_matches(session: &StatsSession, query: &StatsQuery) -> bool {
+    date_in_range(
+        &session.date,
+        query.from_date.as_deref(),
+        query.to_date.as_deref(),
+    ) && query
+        .bank_id
+        .as_deref()
+        .is_none_or(|bank| session.banks.iter().any(|value| value == bank))
+}
+
+fn exam_matches(exam: &StatsExam, query: &StatsQuery) -> bool {
+    date_in_range(
+        &exam.date,
+        query.from_date.as_deref(),
+        query.to_date.as_deref(),
+    ) && query
+        .bank_id
+        .as_deref()
+        .is_none_or(|bank| exam.banks.iter().any(|value| value == bank))
+}
+
+fn ratio(numerator: i64, denominator: i64) -> f64 {
+    if denominator > 0 {
+        round6(numerator as f64 / denominator as f64)
+    } else {
+        0.0
+    }
+}
+
+fn breakdown_item(
+    key: String,
+    label: Option<String>,
+    count: i64,
+    correct: i64,
+) -> StatsBreakdownItem {
+    StatsBreakdownItem {
+        key,
+        label,
+        answer_count: count,
+        correct_count: correct,
+        wrong_count: count - correct,
+        accuracy: ratio(correct, count),
+    }
+}
+
+fn compute_overview(
+    raw: &StatsRaw,
+    query: &StatsQuery,
+    _timezone: &str,
+    _threshold: f64,
+) -> StatsOverview {
+    let units: Vec<&StatsUnit> = raw
+        .units
+        .iter()
+        .filter(|unit| unit_matches(unit, query))
+        .collect();
+    let attempts = raw
+        .attempts
+        .iter()
+        .filter(|attempt| attempt_matches(attempt, query))
+        .count() as i64;
+    let sessions: Vec<&StatsSession> = raw
+        .sessions
+        .iter()
+        .filter(|session| session_matches(session, query))
+        .collect();
+    let exams = raw
+        .exams
+        .iter()
+        .filter(|exam| exam_matches(exam, query))
+        .count() as i64;
+    let answer_count = units.len() as i64;
+    let correct_count = units.iter().filter(|unit| unit.correct).count() as i64;
+    let confirmed_score_sum: f64 = units.iter().map(|unit| unit.final_score).sum();
+    let max_score_sum: f64 = units.iter().map(|unit| unit.max_score).sum();
+    let review_count = units
+        .iter()
+        .filter(|unit| unit.session_type == "review")
+        .count() as i64;
+    let practice_session_count = sessions
+        .iter()
+        .filter(|session| session.session_type == "practice")
+        .count() as i64;
+    let review_session_count = sessions
+        .iter()
+        .filter(|session| session.session_type == "review")
+        .count() as i64;
+    let study_duration_ms: i64 = sessions.iter().map(|session| session.duration_ms).sum();
+    let mut by_type: std::collections::BTreeMap<String, (i64, i64)> =
+        std::collections::BTreeMap::new();
+    for unit in &units {
+        let entry = by_type.entry(unit.question_type.clone()).or_default();
+        entry.0 += 1;
+        if unit.correct {
+            entry.1 += 1;
+        }
+    }
+    StatsOverview {
+        from_date: query.from_date.clone(),
+        to_date: query.to_date.clone(),
+        answer_count,
+        correct_count,
+        wrong_count: answer_count - correct_count,
+        accuracy: ratio(correct_count, answer_count),
+        attempt_count: attempts,
+        confirmed_score_sum: round6(confirmed_score_sum),
+        max_score_sum: round6(max_score_sum),
+        score_rate: if max_score_sum > 0.0 {
+            round6(confirmed_score_sum / max_score_sum)
+        } else {
+            0.0
+        },
+        practice_session_count,
+        review_session_count,
+        exam_count: exams,
+        review_count,
+        study_duration_ms,
+        by_type: by_type
+            .into_iter()
+            .map(|(key, (count, correct))| breakdown_item(key, None, count, correct))
+            .collect(),
+    }
+}
+
+fn compute_knowledge_points(
+    raw: &StatsRaw,
+    query: &StatsQuery,
+    _timezone: &str,
+    _threshold: f64,
+) -> Vec<StatsBreakdownItem> {
+    let mut points: std::collections::BTreeMap<String, (Option<String>, i64, i64)> =
+        std::collections::BTreeMap::new();
+    for unit in raw.units.iter().filter(|unit| unit_matches(unit, query)) {
+        for (id, name) in &unit.knowledge_points {
+            let entry = points
+                .entry(id.clone())
+                .or_insert((Some(name.clone()), 0, 0));
+            entry.1 += 1;
+            if unit.correct {
+                entry.2 += 1;
+            }
+        }
+    }
+    points
+        .into_iter()
+        .map(|(key, (label, count, correct))| breakdown_item(key, label, count, correct))
+        .collect()
+}
+
+#[derive(Default)]
+struct TrendBucket {
+    answer_count: i64,
+    correct_count: i64,
+    attempt_count: i64,
+    confirmed_score_sum: f64,
+    max_score_sum: f64,
+    practice_session_count: i64,
+    review_session_count: i64,
+    exam_count: i64,
+    review_count: i64,
+    study_duration_ms: i64,
+    by_type: std::collections::BTreeMap<String, (i64, i64)>,
+}
+
+fn compute_trends(
+    raw: &StatsRaw,
+    query: &StatsTrendsQuery,
+    timezone: &str,
+    threshold: f64,
+) -> Result<StatsTrends, RepositoryError> {
+    use aqb_application::learning::time::{add_days, week_start_date};
+    let granularity = query
+        .granularity
+        .clone()
+        .unwrap_or_else(|| "day".to_owned());
+    let week = granularity == "week";
+    let from = query.from_date.clone().unwrap_or_default();
+    let to = query.to_date.clone().unwrap_or_default();
+    if from.is_empty() || to.is_empty() || from > to {
+        return Ok(StatsTrends {
+            granularity,
+            from_date: from,
+            to_date: to,
+            points: Vec::new(),
+        });
+    }
+    let base_query = StatsQuery {
+        from_date: query.from_date.clone(),
+        to_date: query.to_date.clone(),
+        bank_id: query.bank_id.clone(),
+        question_type: query.question_type.clone(),
+        knowledge_point_id: query.knowledge_point_id.clone(),
+    };
+    let bucket_key = |date: &str| -> String {
+        if week {
+            week_start_date(date).unwrap_or_else(|| date.to_owned())
+        } else {
+            date.to_owned()
+        }
+    };
+    let mut buckets: std::collections::BTreeMap<String, TrendBucket> =
+        std::collections::BTreeMap::new();
+    for unit in raw
+        .units
+        .iter()
+        .filter(|unit| unit_matches(unit, &base_query))
+    {
+        let bucket = buckets.entry(bucket_key(&unit.date)).or_default();
+        bucket.answer_count += 1;
+        if unit.correct {
+            bucket.correct_count += 1;
+        }
+        bucket.confirmed_score_sum += unit.final_score;
+        bucket.max_score_sum += unit.max_score;
+        if unit.session_type == "review" {
+            bucket.review_count += 1;
+        }
+        let entry = bucket
+            .by_type
+            .entry(unit.question_type.clone())
+            .or_default();
+        entry.0 += 1;
+        if unit.correct {
+            entry.1 += 1;
+        }
+    }
+    for attempt in raw
+        .attempts
+        .iter()
+        .filter(|attempt| attempt_matches(attempt, &base_query))
+    {
+        buckets
+            .entry(bucket_key(&attempt.date))
+            .or_default()
+            .attempt_count += 1;
+    }
+    for session in raw
+        .sessions
+        .iter()
+        .filter(|session| session_matches(session, &base_query))
+    {
+        let bucket = buckets.entry(bucket_key(&session.date)).or_default();
+        match session.session_type.as_str() {
+            "practice" => bucket.practice_session_count += 1,
+            "review" => bucket.review_session_count += 1,
+            _ => {}
+        }
+        bucket.study_duration_ms += session.duration_ms;
+    }
+    for exam in raw
+        .exams
+        .iter()
+        .filter(|exam| exam_matches(exam, &base_query))
+    {
+        buckets
+            .entry(bucket_key(&exam.date))
+            .or_default()
+            .exam_count += 1;
+    }
+    let mut points = Vec::new();
+    let mut cursor = if week {
+        week_start_date(&from).unwrap_or_else(|| from.clone())
+    } else {
+        from.clone()
+    };
+    let last = if week {
+        week_start_date(&to).unwrap_or_else(|| to.clone())
+    } else {
+        to.clone()
+    };
+    while cursor <= last {
+        let bucket = buckets.remove(&cursor).unwrap_or_default();
+        points.push(StatsTrendPoint {
+            date: cursor.clone(),
+            answer_count: bucket.answer_count,
+            correct_count: bucket.correct_count,
+            wrong_count: bucket.answer_count - bucket.correct_count,
+            accuracy: ratio(bucket.correct_count, bucket.answer_count),
+            attempt_count: bucket.attempt_count,
+            confirmed_score_sum: round6(bucket.confirmed_score_sum),
+            max_score_sum: round6(bucket.max_score_sum),
+            practice_session_count: bucket.practice_session_count,
+            review_session_count: bucket.review_session_count,
+            exam_count: bucket.exam_count,
+            review_count: bucket.review_count,
+            study_duration_ms: bucket.study_duration_ms,
+            by_type: bucket
+                .by_type
+                .into_iter()
+                .map(|(key, (count, correct))| breakdown_item(key, None, count, correct))
+                .collect(),
+        });
+        let Some(next) = add_days(&cursor, if week { 7 } else { 1 }) else {
+            break;
+        };
+        cursor = next;
+    }
+    let _ = (timezone, threshold);
+    Ok(StatsTrends {
+        granularity,
+        from_date: from,
+        to_date: to,
+        points,
+    })
+}
+
 fn paginate<T>(items: Vec<T>, page: i64, page_size: i64) -> Page<T> {
     let total = items.len() as i64;
     let page = page.max(1);
@@ -5391,6 +6381,14 @@ async fn setting_bool(
     let value: Value = serde_json::from_str(&raw)
         .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
     Ok(value.as_bool().unwrap_or(default))
+}
+
+async fn mark_stats_dirty(conn: &mut SqliteConnection) -> Result<(), RepositoryError> {
+    sqlx::query("UPDATE learning_stats_state SET rebuilt_at = 0 WHERE id = 1")
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }
 
 async fn recompute_mistakes(

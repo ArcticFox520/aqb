@@ -12,10 +12,13 @@ use crate::repositories::RepositoryError;
 use super::dto::{
     CompressOptions, CreateExamResult, CropRect, ExamAttemptDetail, ExamAttemptFilter,
     ExamAttemptSummary, ExamDetail, ExamFilter, ExamSummary, FavoriteFilter, FavoriteItem,
-    GradingActionResult, GradingDetail, GradingFilter, GradingListItem, MistakeFilter, MistakeItem,
-    PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary, RecognitionConfirmResult,
-    RegradeGradingResult, ReviewEventView, ReviewFilter, ReviewItem, ReviewSummary,
-    StartExamResult, SubmitExamResult, SubmitPracticeResult, TriggerRecognitionResult,
+    GradingActionResult, GradingDetail, GradingFilter, GradingListItem, LearningSettings,
+    MistakeFilter, MistakeItem, PracticeSessionDetail, PracticeSessionFilter,
+    PracticeSessionSummary, RecognitionConfirmResult, RegradeGradingResult, ReviewEventView,
+    ReviewFilter, ReviewItem, ReviewSummary, StartExamResult, StatsKnowledgePoints,
+    StatsMistakeDistribution, StatsOverview, StatsQuery, StatsRebuildResult, StatsStateView,
+    StatsTrends, StatsTrendsQuery, SubmitExamResult, SubmitPracticeResult,
+    TriggerRecognitionResult,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -587,4 +590,32 @@ pub trait LearningRepository: Send + Sync {
         &self,
         now: i64,
     ) -> Result<Vec<ExamAttemptSummary>, RepositoryError>;
+    async fn get_learning_settings(&self) -> Result<LearningSettings, RepositoryError>;
+    async fn save_learning_settings(
+        &self,
+        settings: &LearningSettings,
+        now: i64,
+    ) -> Result<(), RepositoryError>;
+    async fn stats_state(&self) -> Result<StatsStateView, RepositoryError>;
+    async fn rebuild_stats(&self, now: i64) -> Result<StatsRebuildResult, RepositoryError>;
+    async fn stats_overview(
+        &self,
+        query: &StatsQuery,
+        now: i64,
+    ) -> Result<StatsOverview, RepositoryError>;
+    async fn stats_trends(
+        &self,
+        query: &StatsTrendsQuery,
+        now: i64,
+    ) -> Result<StatsTrends, RepositoryError>;
+    async fn stats_knowledge_points(
+        &self,
+        query: &StatsQuery,
+        now: i64,
+    ) -> Result<StatsKnowledgePoints, RepositoryError>;
+    async fn stats_mistakes(
+        &self,
+        query: &StatsQuery,
+        now: i64,
+    ) -> Result<StatsMistakeDistribution, RepositoryError>;
 }
