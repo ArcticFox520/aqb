@@ -4,6 +4,7 @@ import { useAqbClient } from '@/lib/client-context'
 import type {
   BankStatus,
   KnowledgePointFilter,
+  QuestionFilter,
 } from '@/lib/contracts/content'
 import { invalidatePrefix, queryKeys } from '@/lib/query-keys'
 
@@ -41,6 +42,14 @@ export function useTags() {
   return useQuery({
     queryKey: queryKeys.tags.list(),
     queryFn: () => client.tags.list(),
+  })
+}
+
+export function useQuestions(filter: QuestionFilter) {
+  const client = useAqbClient()
+  return useQuery({
+    queryKey: queryKeys.questions.list(filter),
+    queryFn: () => client.questions.list(filter),
   })
 }
 

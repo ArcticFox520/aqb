@@ -11,7 +11,9 @@ export function NotFoundPage() {
       <p className="text-sm leading-6 text-muted-foreground">
         这个地址还没有对应模块。请从导航进入题库核心页面，或返回总览。
       </p>
-      <Button render={<Link to="/" />}>返回总览</Button>
+      <Button nativeButton={false} render={<Link to="/" />}>
+        返回总览
+      </Button>
     </div>
   )
 }

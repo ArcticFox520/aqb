@@ -8,6 +8,7 @@ import { DashboardPage } from '@/features/dashboard/dashboard-page'
 import { KnowledgePointsPage } from '@/features/knowledge-points/knowledge-points-page'
 import { NotFoundPage } from '@/features/not-found/not-found-page'
 import { QuestionBanksPage } from '@/features/question-banks/question-banks-page'
+import { QuestionsPage } from '@/features/questions/questions-page'
 import { SettingsPage } from '@/features/settings/settings-page'
 import { createAqbClient } from '@/lib/client'
 
@@ -35,10 +36,7 @@ export default function App() {
           <Route element={<AppShell />}>
             <Route index element={<DashboardPage />} />
             <Route path="banks" element={<QuestionBanksPage />} />
-            <Route
-              path="questions"
-              element={<RoutePlaceholder title="题目" />}
-            />
+            <Route path="questions" element={<QuestionsPage />} />
             <Route
               path="questions/new"
               element={<RoutePlaceholder title="新建题目" />}
