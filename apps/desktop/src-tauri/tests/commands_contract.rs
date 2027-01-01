@@ -47,6 +47,7 @@ fn desktop_bootstrap_creates_and_migrates_its_database() {
     assert!(DataPaths::new(&root).database_path().is_file());
     let health = tauri::async_runtime::block_on(state.application().health());
     assert_eq!(health.status, HealthStatus::Ok);
+    assert!(state.application().content().is_ok());
 }
 
 #[test]

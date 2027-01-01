@@ -1,4 +1,4 @@
-use aqb_common::{AppError, AppInfo, ErrorCode};
+use aqb_common::{AppError, AppInfo, CommandError, ErrorCode};
 
 #[test]
 fn app_info_uses_the_workspace_version() {
@@ -22,4 +22,15 @@ fn app_error_displays_its_message() {
 
     assert_eq!(error.code, ErrorCode::NotFound);
     assert_eq!(error.to_string(), "resource not found");
+}
+
+#[test]
+fn command_error_converts_app_errors_and_serializes_stable_codes() {
+    let error = CommandError::from(AppError::new(ErrorCode::Conflict, "记录已被更新"));
+
+    assert_eq!(error.code, 40901);
+    assert_eq!(error.message, "记录已被更新");
+    let serialized = serde_json::to_value(&error).expect("serialize command error");
+    assert_eq!(serialized["code"], 40901);
+    assert_eq!(serialized["message"], "记录已被更新");
 }

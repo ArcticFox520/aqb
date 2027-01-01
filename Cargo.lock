@@ -153,6 +153,7 @@ name = "aqb-common"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror 2.0.30",
 ]
 
@@ -162,8 +163,12 @@ version = "0.1.0"
 dependencies = [
  "aqb-application",
  "aqb-common",
+ "aqb-domain",
  "aqb-infrastructure",
  "async-trait",
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tempfile",

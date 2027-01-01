@@ -81,3 +81,28 @@ impl AppError {
         }
     }
 }
+
+/// Serializable error payload returned by Tauri commands.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommandError {
+    pub code: i32,
+    pub message: String,
+}
+
+impl CommandError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code: code.as_i32(),
+            message: message.into(),
+        }
+    }
+}
+
+impl From<AppError> for CommandError {
+    fn from(error: AppError) -> Self {
+        Self {
+            code: error.code.as_i32(),
+            message: error.message,
+        }
+    }
+}
