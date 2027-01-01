@@ -425,6 +425,29 @@ impl ContentService {
             .await
     }
 
+    pub async fn prepare_ai_question(
+        &self,
+        bank_id: &str,
+        draft: aqb_domain::content::QuestionDraft,
+        ai_generation_job_id: &str,
+        now_ms: i64,
+    ) -> Result<NewQuestionRecord, ContentError> {
+        let bank_id = required_id(bank_id, "题库 ID")?.to_owned();
+        let prepared = self
+            .prepare_question(&bank_id, draft, SourceMode::ResolveDocument)
+            .await?;
+        Ok(NewQuestionRecord {
+            bank_id,
+            content: prepared.content,
+            snapshot: prepared.snapshot,
+            origin: QuestionOrigin::Ai,
+            review_status: ReviewStatus::PendingReview,
+            ai_generation_job_id: Some(ai_generation_job_id.to_owned()),
+            change_note: None,
+            now_ms,
+        })
+    }
+
     async fn create_question_with_origin(
         &self,
         request: CreateQuestion,

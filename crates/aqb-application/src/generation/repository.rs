@@ -1,12 +1,18 @@
+// Explicit field-by-field repository ports keep the generation boundary typed.
+#![allow(clippy::too_many_arguments)]
+
 use aqb_domain::{Generation, GenerationItem, GenerationStatus, GenerationTaskType};
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::content::NewQuestionRecord;
 use crate::content::Page;
 use crate::jobs::JobFence;
 use crate::repositories::RepositoryError;
 
-use super::dto::{GenerationCounts, GenerationFilter, PreparedKnowledgePoint};
+use super::dto::{
+    GenerationCounts, GenerationFilter, KnowledgePointUpsertSummary, PreparedKnowledgePoint,
+};
 
 #[derive(Debug, Clone)]
 pub struct NewGeneration {
@@ -65,6 +71,25 @@ pub trait GenerationRepository: Send + Sync {
         status: GenerationStatus,
         result: &Value,
         points: &[PreparedKnowledgePoint],
+        now_ms: i64,
+    ) -> Result<Option<Generation>, RepositoryError>;
+    async fn upsert_auto_extraction_points(
+        &self,
+        fence: &JobFence,
+        generation_id: &str,
+        bank_id: &str,
+        document_id: &str,
+        points: &[PreparedKnowledgePoint],
+        now_ms: i64,
+    ) -> Result<Option<KnowledgePointUpsertSummary>, RepositoryError>;
+    async fn finalize_question_generation(
+        &self,
+        fence: &JobFence,
+        generation_id: &str,
+        job_id: &str,
+        status: GenerationStatus,
+        result: &Value,
+        records: &[NewQuestionRecord],
         now_ms: i64,
     ) -> Result<Option<Generation>, RepositoryError>;
     async fn generation_counts(

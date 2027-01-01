@@ -2,24 +2,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use aqb_common::now_ms;
-use aqb_domain::content::{normalize_name, normalize_optional_text};
-use aqb_domain::{
-    AiPurpose, DocumentChunk, Generation, GenerationStatus, GenerationTaskType, Job, JobKind,
-    JobLogLevel, NewJob,
+use aqb_domain::content::{
+    normalize_name, normalize_optional_text, Difficulty, KnowledgePoint, KnowledgeStatus,
+    QuestionDraft, QuestionOption, QuestionSource, QuestionType, ScoringPoint,
 };
+use aqb_domain::{
+    AiPurpose, DocumentChunk, DocumentPageStatus, Generation, GenerationStatus, GenerationTaskType,
+    Job, JobKind, JobLogLevel, NewJob,
+};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::ai::{
-    AiChatRequest, AiClient, AiPromptBuilder, AiService, KnowledgeChunk, KnowledgeExtractionPrompt,
+    AiChatRequest, AiClient, AiConnection, AiPromptBuilder, AiService, GenerationPromptInput,
+    KnowledgeChunk, KnowledgeExtractionPrompt,
 };
-use crate::content::ContentService;
+use crate::content::{ContentError, ContentService, NewQuestionRecord};
 use crate::document::DocumentRepository;
-use crate::jobs::{JobContext, JobFailure, JobOutcome};
+use crate::jobs::{JobContext, JobFailure, JobFence, JobOutcome};
 use crate::repositories::RepositoryError;
 
 use super::dto::{
-    CreateGenerationResult, CreateKnowledgeExtraction, GenerationConfig, PreparedKnowledgePoint,
+    CreateGeneration, CreateGenerationResult, CreateKnowledgeExtraction, GenerationConfig,
+    PreparedKnowledgePoint,
 };
 use super::error::GenerationError;
 use super::repository::{CreateGenerationOutcome, GenerationRepository, NewGeneration};
@@ -32,7 +39,6 @@ const MAX_POINT_EXCERPT_CHARS: usize = 50_000;
 #[derive(Clone)]
 pub struct GenerationService {
     generation_repo: Arc<dyn GenerationRepository>,
-    #[allow(dead_code)]
     content: Arc<ContentService>,
     document_repo: Arc<dyn DocumentRepository>,
     ai_service: Arc<AiService>,
@@ -469,6 +475,1293 @@ impl GenerationService {
         }
     }
 
+    pub async fn create_generation(
+        &self,
+        request: CreateGeneration,
+    ) -> Result<CreateGenerationResult, GenerationError> {
+        let CreateGeneration {
+            bank_id: raw_bank_id,
+            document_id: raw_document_id,
+            knowledge_point_ids: raw_knowledge_point_ids,
+            category_id: raw_category_id,
+            count: raw_count,
+            question_types: raw_question_types,
+            difficulty: raw_difficulty,
+            model_id: raw_model_id,
+            instructions: raw_instructions,
+            auto_extract_knowledge,
+            idempotency_key: raw_idempotency_key,
+        } = request;
+        let bank_id = required_id(raw_bank_id.as_str(), "题库 ID")?;
+        if !self.document_repo.bank_exists(&bank_id).await? {
+            return Err(GenerationError::NotFound("题库不存在".to_owned()));
+        }
+        let document_id = normalize_optional_id(raw_document_id.as_deref(), "资料 ID")?;
+        let knowledge_point_ids = normalize_string_ids(raw_knowledge_point_ids, "知识点 ID")?;
+        if document_id.is_none() && knowledge_point_ids.is_empty() {
+            return Err(GenerationError::Validation(
+                "至少需要提供资料或知识点".to_owned(),
+            ));
+        }
+        if let Some(document_id) = document_id.as_deref() {
+            let document = self
+                .document_repo
+                .get_document(document_id, false)
+                .await?
+                .ok_or_else(|| GenerationError::NotFound("资料不存在".to_owned()))?;
+            if document.parsed_page_count <= 0 {
+                return Err(GenerationError::Validation("资料尚未成功解析".to_owned()));
+            }
+        }
+        for point_id in &knowledge_point_ids {
+            let point = self.content.get_knowledge_point(point_id).await?;
+            if point.bank_id != bank_id {
+                return Err(GenerationError::Validation(
+                    "知识点不属于当前题库".to_owned(),
+                ));
+            }
+            if point.status != KnowledgeStatus::Active || point.deleted_at.is_some() {
+                return Err(GenerationError::Validation(
+                    "知识点已停用或不可用".to_owned(),
+                ));
+            }
+        }
+        let category_id = normalize_optional_id(raw_category_id.as_deref(), "分类 ID")?;
+        if let Some(category_id) = category_id.as_deref() {
+            let category = self.content.get_category(category_id).await?;
+            if category.bank_id != bank_id {
+                return Err(GenerationError::Validation("分类不属于当前题库".to_owned()));
+            }
+            if category.deleted_at.is_some() {
+                return Err(GenerationError::Validation("分类不存在或已删除".to_owned()));
+            }
+        }
+        let count = raw_count.unwrap_or(self.config.default_count);
+        if !(1..=50).contains(&count) {
+            return Err(GenerationError::Validation(
+                "生成数量必须在 1 到 50 之间".to_owned(),
+            ));
+        }
+        let question_types =
+            normalize_question_types(raw_question_types, &self.config.default_types)?;
+        let difficulty = raw_difficulty.unwrap_or(self.config.default_difficulty);
+        let instructions = normalize_optional_text(
+            raw_instructions.as_deref(),
+            "生成要求",
+            MAX_INSTRUCTIONS_CHARS,
+        )
+        .map_err(|error| GenerationError::Validation(error.message))?;
+        let idempotency_key = normalize_idempotency_key(raw_idempotency_key.as_deref())?;
+        let model_id = normalize_optional_id(raw_model_id.as_deref(), "模型 ID")?;
+        let connection = self
+            .ai_service
+            .resolve_connection(AiPurpose::QuestionGeneration, model_id.as_deref())
+            .await?;
+        let question_type_names: Vec<&str> =
+            question_types.iter().map(|kind| kind.as_str()).collect();
+        let canonical_params = json!({
+            "task_type": GenerationTaskType::QuestionGeneration.as_str(),
+            "bank_id": &bank_id,
+            "document_id": &document_id,
+            "knowledge_point_ids": &knowledge_point_ids,
+            "category_id": &category_id,
+            "count": count,
+            "question_types": question_type_names,
+            "difficulty": difficulty.as_str(),
+            "model_id": &model_id,
+            "instructions": &instructions,
+            "auto_extract_knowledge": auto_extract_knowledge,
+        });
+        let generation_id = Uuid::new_v4().to_string();
+        let new_generation = NewGeneration {
+            id: generation_id.clone(),
+            task_type: GenerationTaskType::QuestionGeneration,
+            provider_id: connection.provider_id.clone(),
+            model_id: connection.model_id.clone(),
+            provider_name: Some(connection.provider_name.clone()),
+            model_name: Some(connection.model_name.clone()),
+            bank_id: Some(bank_id.to_owned()),
+            document_id: document_id.clone(),
+            params: canonical_params.clone(),
+        };
+        let mut job = NewJob::new(
+            JobKind::QuestionGeneration,
+            json!({"generation_id": &generation_id}),
+        );
+        job.related_entity_type = Some("generation".to_owned());
+        job.related_entity_id = Some(generation_id.clone());
+        job.max_attempts = DEFAULT_MAX_ATTEMPTS;
+        let outcome = self
+            .generation_repo
+            .create_generation_with_job(
+                &new_generation,
+                &job,
+                idempotency_key.as_deref(),
+                &canonical_params,
+                now_ms(),
+            )
+            .await?;
+        match outcome {
+            CreateGenerationOutcome::Created { generation, job_id } => Ok(CreateGenerationResult {
+                generation_id: generation.id,
+                job_id,
+                created: true,
+            }),
+            CreateGenerationOutcome::Existing { generation, job_id } => {
+                Ok(CreateGenerationResult {
+                    generation_id: generation.id,
+                    job_id,
+                    created: false,
+                })
+            }
+            CreateGenerationOutcome::IdempotencyConflict => Err(GenerationError::Conflict(
+                "幂等键已用于不同的请求参数".to_owned(),
+            )),
+        }
+    }
+
+    pub async fn run_question_generation(
+        &self,
+        job: &Job,
+        ctx: &JobContext,
+    ) -> Result<JobOutcome, JobFailure> {
+        if job.kind != JobKind::QuestionGeneration {
+            return Err(JobFailure::permanent("invalid_job", "任务类型不匹配"));
+        }
+        let generation_id = job_generation_id(job)?;
+        let Some(generation) = self
+            .generation_repo
+            .get_generation(&generation_id)
+            .await
+            .map_err(storage_failure)?
+        else {
+            return Err(JobFailure::permanent(
+                "generation_not_found",
+                "生成记录不存在",
+            ));
+        };
+        if generation.job_id.as_deref() != Some(job.id.as_str()) {
+            return Ok(JobOutcome::cancelled());
+        }
+        if generation.status.is_terminal() {
+            return terminal_generation_outcome(generation);
+        }
+        let params = match parse_question_generation_params(&generation.params) {
+            Ok(params) => params,
+            Err(message) => {
+                let fence = ctx.fence();
+                let result = json!({
+                    "requested": 0,
+                    "generated": 0,
+                    "skipped": [],
+                    "auto_extracted": false,
+                    "truncated_source": false,
+                });
+                return self
+                    .fail_question_generation(
+                        ctx,
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        &result,
+                        &message,
+                    )
+                    .await;
+            }
+        };
+        let fence = ctx.fence();
+        let marked = self
+            .generation_repo
+            .mark_generation_running(&fence, &generation_id, now_ms())
+            .await
+            .map_err(storage_failure)?;
+        if !marked {
+            if ctx.is_cancelled() {
+                let result = question_result(&params, &[], false, false);
+                let _ = self
+                    .generation_repo
+                    .finalize_question_generation(
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        GenerationStatus::Cancelled,
+                        &result,
+                        &[],
+                        now_ms(),
+                    )
+                    .await;
+            }
+            return Ok(JobOutcome::cancelled());
+        }
+        let _ = ctx
+            .log(
+                JobLogLevel::Info,
+                "开始生成题目",
+                Some(json!({"generation_id": generation_id})),
+            )
+            .await;
+        let _ = ctx.progress(5).await;
+
+        let bank_id = match generation.bank_id.as_deref() {
+            Some(bank_id)
+                if !bank_id.trim().is_empty() && bank_id.trim() == params.bank_id.as_str() =>
+            {
+                bank_id.trim().to_owned()
+            }
+            _ => {
+                let result = question_result(&params, &[], false, false);
+                return self
+                    .fail_question_generation(
+                        ctx,
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        &result,
+                        "生成记录缺少题库",
+                    )
+                    .await;
+            }
+        };
+        let connection = match self
+            .ai_service
+            .resolve_connection(
+                AiPurpose::QuestionGeneration,
+                generation.model_id.as_deref(),
+            )
+            .await
+        {
+            Ok(connection) => connection,
+            Err(error) => {
+                let result = question_result(&params, &[], false, false);
+                return self
+                    .fail_question_generation(
+                        ctx,
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        &result,
+                        &error.to_string(),
+                    )
+                    .await;
+            }
+        };
+        let requested_document_id = params
+            .document_id
+            .clone()
+            .or_else(|| generation.document_id.clone());
+        let mut auto_extracted = false;
+        let mut truncated_source = false;
+        let skipped: Vec<Value> = Vec::new();
+        let mut effective_points: Vec<KnowledgePoint> = Vec::new();
+        if !params.knowledge_point_ids.is_empty() {
+            for point_id in &params.knowledge_point_ids {
+                let point = match self.content.get_knowledge_point(point_id).await {
+                    Ok(point) => point,
+                    Err(ContentError::Repository(error)) => {
+                        return Err(storage_failure(error));
+                    }
+                    Err(ContentError::Internal(_)) | Err(ContentError::Unavailable) => {
+                        return Err(JobFailure::retryable(
+                            "storage_error",
+                            "读取知识点失败，请稍后重试",
+                        ));
+                    }
+                    Err(_) => {
+                        let result =
+                            question_result(&params, &skipped, auto_extracted, truncated_source);
+                        return self
+                            .fail_question_generation(
+                                ctx,
+                                &fence,
+                                &generation_id,
+                                &job.id,
+                                &result,
+                                "知识点不存在或已不可用",
+                            )
+                            .await;
+                    }
+                };
+                if point.bank_id != bank_id
+                    || point.status != KnowledgeStatus::Active
+                    || point.deleted_at.is_some()
+                {
+                    let result =
+                        question_result(&params, &skipped, auto_extracted, truncated_source);
+                    return self
+                        .fail_question_generation(
+                            ctx,
+                            &fence,
+                            &generation_id,
+                            &job.id,
+                            &result,
+                            "知识点已停用或不可用",
+                        )
+                        .await;
+                }
+                effective_points.push(point);
+            }
+        } else {
+            let Some(document_id) = requested_document_id.clone() else {
+                let result = question_result(&params, &skipped, auto_extracted, truncated_source);
+                return self
+                    .fail_question_generation(
+                        ctx,
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        &result,
+                        "生成记录缺少资料或知识点",
+                    )
+                    .await;
+            };
+            let document = match self.document_repo.get_document(&document_id, false).await {
+                Ok(Some(document)) => document,
+                Ok(None) => {
+                    let result =
+                        question_result(&params, &skipped, auto_extracted, truncated_source);
+                    return self
+                        .fail_question_generation(
+                            ctx,
+                            &fence,
+                            &generation_id,
+                            &job.id,
+                            &result,
+                            "资料不存在或已删除",
+                        )
+                        .await;
+                }
+                Err(error) => return Err(storage_failure(error)),
+            };
+            if document.deleted_at.is_some() {
+                let result = question_result(&params, &skipped, auto_extracted, truncated_source);
+                return self
+                    .fail_question_generation(
+                        ctx,
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        &result,
+                        "资料不存在或已删除",
+                    )
+                    .await;
+            }
+            if params.auto_extract_knowledge {
+                match self
+                    .auto_extract_question_points(
+                        ctx,
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        &bank_id,
+                        &document_id,
+                        &connection,
+                        &params,
+                        &skipped,
+                    )
+                    .await
+                {
+                    AutoExtractionOutcome::Points(points) => {
+                        auto_extracted = true;
+                        effective_points = points;
+                    }
+                    AutoExtractionOutcome::Fallback => {}
+                    AutoExtractionOutcome::Cancelled => return Ok(JobOutcome::cancelled()),
+                    AutoExtractionOutcome::Retry(failure) => return Err(failure),
+                }
+            }
+            if effective_points.is_empty() {
+                let (pages, source_text) = match self.load_document_source(&document_id).await {
+                    Ok(Some(source)) => source,
+                    Ok(None) => {
+                        let result =
+                            question_result(&params, &skipped, auto_extracted, truncated_source);
+                        return self
+                            .fail_question_generation(
+                                ctx,
+                                &fence,
+                                &generation_id,
+                                &job.id,
+                                &result,
+                                "资料没有可用的成功解析页",
+                            )
+                            .await;
+                    }
+                    Err(failure) => return Err(failure),
+                };
+                let (source_text, truncated) =
+                    limit_source(source_text, self.config.chunk_max_chars);
+                truncated_source = truncated;
+                let allowed_pages_set: BTreeSet<i64> = pages.iter().copied().collect();
+                let allowed_knowledge_point_ids_set: BTreeSet<String> = BTreeSet::new();
+                let prompt = GenerationPromptInput {
+                    count: params.requested,
+                    question_types: params
+                        .question_types
+                        .iter()
+                        .map(|kind| kind.as_str().to_owned())
+                        .collect(),
+                    difficulty: params.difficulty.as_str().to_owned(),
+                    instructions: params.instructions.clone(),
+                    allowed_pages: pages,
+                    allowed_knowledge_point_ids: Vec::new(),
+                    source_text,
+                    truncated,
+                };
+                return self
+                    .execute_question_prompt(
+                        ctx,
+                        &fence,
+                        &generation_id,
+                        &job.id,
+                        &bank_id,
+                        &connection,
+                        &params,
+                        &prompt,
+                        Some(document_id),
+                        &allowed_pages_set,
+                        &allowed_knowledge_point_ids_set,
+                        auto_extracted,
+                        truncated_source,
+                        skipped,
+                    )
+                    .await;
+            }
+        }
+        let shared_document = match self.shared_source_document(&effective_points).await {
+            Ok(document) => document,
+            Err(failure) => return Err(failure),
+        };
+        let (allowed_pages, source_text) = build_knowledge_source(&effective_points);
+        let (source_text, truncated_source) =
+            limit_source(source_text, self.config.chunk_max_chars);
+        let allowed_knowledge_point_ids: Vec<String> = effective_points
+            .iter()
+            .map(|point| point.id.clone())
+            .collect();
+        let allowed_pages_set: BTreeSet<i64> = allowed_pages.iter().copied().collect();
+        let allowed_knowledge_point_set: BTreeSet<String> =
+            allowed_knowledge_point_ids.iter().cloned().collect();
+        let prompt = GenerationPromptInput {
+            count: params.requested,
+            question_types: params
+                .question_types
+                .iter()
+                .map(|kind| kind.as_str().to_owned())
+                .collect(),
+            difficulty: params.difficulty.as_str().to_owned(),
+            instructions: params.instructions.clone(),
+            allowed_pages: allowed_pages.clone(),
+            allowed_knowledge_point_ids,
+            source_text,
+            truncated: truncated_source,
+        };
+        self.execute_question_prompt(
+            ctx,
+            &fence,
+            &generation_id,
+            &job.id,
+            &bank_id,
+            &connection,
+            &params,
+            &prompt,
+            shared_document,
+            &allowed_pages_set,
+            &allowed_knowledge_point_set,
+            auto_extracted,
+            truncated_source,
+            skipped,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn auto_extract_question_points(
+        &self,
+        ctx: &JobContext,
+        fence: &JobFence,
+        generation_id: &str,
+        job_id: &str,
+        bank_id: &str,
+        document_id: &str,
+        connection: &AiConnection,
+        params: &ParsedQuestionParams,
+        skipped: &[Value],
+    ) -> AutoExtractionOutcome {
+        let chunks = match self.document_repo.list_chunks(document_id).await {
+            Ok(chunks) => chunks,
+            Err(_) => {
+                return AutoExtractionOutcome::Retry(JobFailure::retryable(
+                    "storage_error",
+                    "读取资料分块失败",
+                ))
+            }
+        };
+        let eligible = eligible_chunks(&chunks, 1, i64::MAX, self.config.chunk_max_chars);
+        let total = eligible.len();
+        if total == 0 {
+            let _ = ctx
+                .log(
+                    JobLogLevel::Warning,
+                    "资料没有可用分块，跳过自动提取知识点",
+                    None,
+                )
+                .await;
+            return AutoExtractionOutcome::Fallback;
+        }
+        let mut valid_points = Vec::new();
+        let mut invalid_count = 0_usize;
+        for (position, chunk) in eligible.iter().enumerate() {
+            if ctx.is_cancelled() {
+                let result = question_result(params, skipped, false, false);
+                let _ = self
+                    .generation_repo
+                    .finalize_question_generation(
+                        fence,
+                        generation_id,
+                        job_id,
+                        GenerationStatus::Cancelled,
+                        &result,
+                        &[],
+                        now_ms(),
+                    )
+                    .await;
+                let _ = ctx.log(JobLogLevel::Warning, "题目生成已取消", None).await;
+                return AutoExtractionOutcome::Cancelled;
+            }
+            let prompt = KnowledgeExtractionPrompt {
+                chunk: KnowledgeChunk {
+                    chunk_index: chunk.chunk_index,
+                    page_numbers: chunk.page_numbers.clone(),
+                    text: chunk.text.clone(),
+                },
+                instructions: None,
+            };
+            let messages = self.prompt_builder.knowledge_extraction_messages(&prompt);
+            let request = AiChatRequest {
+                messages,
+                json_mode: true,
+                temperature: None,
+                max_tokens: None,
+            };
+            match self.ai_client.chat(connection, request).await {
+                Ok(result) => {
+                    if self
+                        .ai_service
+                        .persist_generation_usage(
+                            connection,
+                            generation_id,
+                            "knowledge_extraction",
+                            &result.usage,
+                        )
+                        .await
+                        .is_err()
+                    {
+                        let _ = ctx.log(JobLogLevel::Error, "记录 AI 用量失败", None).await;
+                        return AutoExtractionOutcome::Retry(JobFailure::retryable(
+                            "usage_persist_failed",
+                            "记录 AI 用量失败",
+                        ));
+                    }
+                    match self.prompt_builder.parse_json_object(&result.content) {
+                        Ok(value) => {
+                            let Some(items) =
+                                value.get("knowledge_points").and_then(Value::as_array)
+                            else {
+                                invalid_count += 1;
+                                let _ = ctx
+                                    .log(
+                                        JobLogLevel::Warning,
+                                        "自动提取响应缺少 knowledge_points 数组",
+                                        Some(json!({"chunk_index": chunk.chunk_index})),
+                                    )
+                                    .await;
+                                continue;
+                            };
+                            for (item_index, item) in items.iter().enumerate() {
+                                match validate_knowledge_point(item, &chunk.page_numbers) {
+                                    Ok(point) => valid_points.push(point),
+                                    Err(reason) => {
+                                        invalid_count += 1;
+                                        let _ = ctx
+                                            .log(
+                                                JobLogLevel::Warning,
+                                                &format!("自动提取知识点被跳过: {reason}"),
+                                                Some(json!({
+                                                    "chunk_index": chunk.chunk_index,
+                                                    "item_index": item_index
+                                                })),
+                                            )
+                                            .await;
+                                    }
+                                }
+                            }
+                        }
+                        Err(reason) => {
+                            invalid_count += 1;
+                            let _ = ctx
+                                .log(
+                                    JobLogLevel::Warning,
+                                    &format!("自动提取响应不是有效 JSON: {reason}"),
+                                    Some(json!({"chunk_index": chunk.chunk_index})),
+                                )
+                                .await;
+                        }
+                    }
+                }
+                Err(error) => {
+                    if self
+                        .ai_service
+                        .persist_generation_usage(
+                            connection,
+                            generation_id,
+                            "knowledge_extraction",
+                            &error.usage,
+                        )
+                        .await
+                        .is_err()
+                    {
+                        let _ = ctx.log(JobLogLevel::Error, "记录 AI 用量失败", None).await;
+                        return AutoExtractionOutcome::Retry(JobFailure::retryable(
+                            "usage_persist_failed",
+                            "记录 AI 用量失败",
+                        ));
+                    }
+                    invalid_count += 1;
+                    let _ = ctx
+                        .log(
+                            JobLogLevel::Warning,
+                            &format!("自动提取 AI 调用失败: {}", error.message),
+                            Some(json!({"chunk_index": chunk.chunk_index})),
+                        )
+                        .await;
+                }
+            }
+            let _ = ctx
+                .progress(10 + ((position as i64 + 1) * 30 / total as i64) as i32)
+                .await;
+        }
+        if ctx.is_cancelled() {
+            let result = question_result(params, skipped, false, false);
+            let _ = self
+                .generation_repo
+                .finalize_question_generation(
+                    fence,
+                    generation_id,
+                    job_id,
+                    GenerationStatus::Cancelled,
+                    &result,
+                    &[],
+                    now_ms(),
+                )
+                .await;
+            let _ = ctx.log(JobLogLevel::Warning, "题目生成已取消", None).await;
+            return AutoExtractionOutcome::Cancelled;
+        }
+        if invalid_count > 0 {
+            let _ = ctx
+                .log(
+                    JobLogLevel::Warning,
+                    &format!("自动提取有 {invalid_count} 条结果被跳过"),
+                    None,
+                )
+                .await;
+        }
+        let points = dedupe_points(valid_points);
+        if points.is_empty() {
+            let _ = ctx
+                .log(
+                    JobLogLevel::Warning,
+                    "自动提取未获得有效知识点，回退资料页",
+                    None,
+                )
+                .await;
+            return AutoExtractionOutcome::Fallback;
+        }
+        match self
+            .generation_repo
+            .upsert_auto_extraction_points(
+                fence,
+                generation_id,
+                bank_id,
+                document_id,
+                &points,
+                now_ms(),
+            )
+            .await
+        {
+            Ok(Some(summary)) => {
+                let mut loaded = Vec::with_capacity(summary.points.len());
+                for summary_point in &summary.points {
+                    match self.content.get_knowledge_point(&summary_point.id).await {
+                        Ok(point)
+                            if point.bank_id == bank_id
+                                && point.status == KnowledgeStatus::Active
+                                && point.deleted_at.is_none() =>
+                        {
+                            loaded.push(point);
+                        }
+                        Ok(_) | Err(_) => {
+                            let _ = ctx
+                                .log(JobLogLevel::Error, "读取自动提取知识点失败", None)
+                                .await;
+                            return AutoExtractionOutcome::Retry(JobFailure::retryable(
+                                "storage_error",
+                                "读取自动提取知识点失败",
+                            ));
+                        }
+                    }
+                }
+                if loaded.is_empty() {
+                    return AutoExtractionOutcome::Retry(JobFailure::retryable(
+                        "storage_error",
+                        "自动提取知识点为空",
+                    ));
+                }
+                AutoExtractionOutcome::Points(loaded)
+            }
+            Ok(None) => {
+                if ctx.is_cancelled() {
+                    let result = question_result(params, skipped, false, false);
+                    let _ = self
+                        .generation_repo
+                        .finalize_question_generation(
+                            fence,
+                            generation_id,
+                            job_id,
+                            GenerationStatus::Cancelled,
+                            &result,
+                            &[],
+                            now_ms(),
+                        )
+                        .await;
+                }
+                AutoExtractionOutcome::Cancelled
+            }
+            Err(_) => AutoExtractionOutcome::Retry(JobFailure::retryable(
+                "storage_error",
+                "保存自动提取知识点失败",
+            )),
+        }
+    }
+
+    async fn load_document_source(
+        &self,
+        document_id: &str,
+    ) -> Result<Option<(Vec<i64>, String)>, JobFailure> {
+        let pages = self
+            .document_repo
+            .list_all_pages(document_id)
+            .await
+            .map_err(storage_failure)?;
+        let succeeded: Vec<_> = pages
+            .iter()
+            .filter(|page| page.status == DocumentPageStatus::Succeeded)
+            .collect();
+        if succeeded.is_empty() {
+            return Ok(None);
+        }
+        let allowed_pages: Vec<i64> = succeeded.iter().map(|page| page.page_no).collect();
+        let allowed_set: BTreeSet<i64> = allowed_pages.iter().copied().collect();
+        let chunks = self
+            .document_repo
+            .list_chunks(document_id)
+            .await
+            .map_err(storage_failure)?;
+        let mut blocks = Vec::new();
+        for chunk in &chunks {
+            let chunk_pages: Vec<i64> = chunk
+                .page_numbers
+                .iter()
+                .copied()
+                .filter(|page| allowed_set.contains(page))
+                .collect();
+            let text = chunk.content_text.trim();
+            if chunk_pages.is_empty() || text.is_empty() {
+                continue;
+            }
+            let labels = chunk_pages
+                .iter()
+                .map(|page| page.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            blocks.push(format!("[pages {labels}]\n{text}"));
+        }
+        if blocks.is_empty() {
+            for page in &succeeded {
+                let Some(text) = page
+                    .content_text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                else {
+                    continue;
+                };
+                blocks.push(format!("[page {}]\n{text}", page.page_no));
+            }
+        }
+        if blocks.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((allowed_pages, blocks.join("\n\n"))))
+    }
+
+    async fn shared_source_document(
+        &self,
+        points: &[KnowledgePoint],
+    ) -> Result<Option<String>, JobFailure> {
+        let mut documents = BTreeSet::new();
+        for point in points {
+            let Some(document_id) = point.source_document_id.as_deref() else {
+                return Ok(None);
+            };
+            documents.insert(document_id.to_owned());
+        }
+        if documents.len() != 1 {
+            return Ok(None);
+        }
+        let Some(document_id) = documents.into_iter().next() else {
+            return Ok(None);
+        };
+        let document = self
+            .document_repo
+            .get_document(&document_id, false)
+            .await
+            .map_err(storage_failure)?;
+        Ok(document
+            .filter(|document| document.deleted_at.is_none())
+            .map(|_| document_id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_question_prompt(
+        &self,
+        ctx: &JobContext,
+        fence: &JobFence,
+        generation_id: &str,
+        job_id: &str,
+        bank_id: &str,
+        connection: &AiConnection,
+        params: &ParsedQuestionParams,
+        prompt: &GenerationPromptInput,
+        source_document_id: Option<String>,
+        allowed_pages: &BTreeSet<i64>,
+        allowed_knowledge_point_ids: &BTreeSet<String>,
+        auto_extracted: bool,
+        truncated_source: bool,
+        initial_skipped: Vec<Value>,
+    ) -> Result<JobOutcome, JobFailure> {
+        if ctx.is_cancelled() {
+            let result =
+                question_result(params, &initial_skipped, auto_extracted, truncated_source);
+            let _ = self
+                .generation_repo
+                .finalize_question_generation(
+                    fence,
+                    generation_id,
+                    job_id,
+                    GenerationStatus::Cancelled,
+                    &result,
+                    &[],
+                    now_ms(),
+                )
+                .await;
+            let _ = ctx.log(JobLogLevel::Warning, "题目生成已取消", None).await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let _ = ctx.progress(50).await;
+        let messages = self.prompt_builder.generation_messages(prompt);
+        let request = AiChatRequest {
+            messages,
+            json_mode: true,
+            temperature: None,
+            max_tokens: None,
+        };
+        let result = match self.ai_client.chat(connection, request).await {
+            Ok(result) => {
+                if self
+                    .ai_service
+                    .persist_generation_usage(
+                        connection,
+                        generation_id,
+                        "question_generation",
+                        &result.usage,
+                    )
+                    .await
+                    .is_err()
+                {
+                    let _ = ctx.log(JobLogLevel::Error, "记录 AI 用量失败", None).await;
+                    return Err(JobFailure::retryable(
+                        "usage_persist_failed",
+                        "记录 AI 用量失败",
+                    ));
+                }
+                result
+            }
+            Err(error) => {
+                if self
+                    .ai_service
+                    .persist_generation_usage(
+                        connection,
+                        generation_id,
+                        "question_generation",
+                        &error.usage,
+                    )
+                    .await
+                    .is_err()
+                {
+                    let _ = ctx.log(JobLogLevel::Error, "记录 AI 用量失败", None).await;
+                    return Err(JobFailure::retryable(
+                        "usage_persist_failed",
+                        "记录 AI 用量失败",
+                    ));
+                }
+                let failure_result =
+                    question_result(params, &initial_skipped, auto_extracted, truncated_source);
+                let message = format!("AI 调用失败: {}", error.message);
+                return self
+                    .fail_question_generation(
+                        ctx,
+                        fence,
+                        generation_id,
+                        job_id,
+                        &failure_result,
+                        &message,
+                    )
+                    .await;
+            }
+        };
+        let _ = ctx.progress(70).await;
+        let parsed = match self.prompt_builder.parse_json_object(&result.content) {
+            Ok(value) => value,
+            Err(reason) => {
+                let failure_result =
+                    question_result(params, &initial_skipped, auto_extracted, truncated_source);
+                let message = format!("AI 返回不是有效 JSON: {reason}");
+                return self
+                    .fail_question_generation(
+                        ctx,
+                        fence,
+                        generation_id,
+                        job_id,
+                        &failure_result,
+                        &message,
+                    )
+                    .await;
+            }
+        };
+        let Some(items) = parsed.get("questions").and_then(Value::as_array) else {
+            let failure_result =
+                question_result(params, &initial_skipped, auto_extracted, truncated_source);
+            return self
+                .fail_question_generation(
+                    ctx,
+                    fence,
+                    generation_id,
+                    job_id,
+                    &failure_result,
+                    "AI 响应缺少 questions 数组",
+                )
+                .await;
+        };
+        let mut skipped = initial_skipped;
+        let mut records: Vec<NewQuestionRecord> = Vec::new();
+        let mut seen_stems: BTreeSet<String> = BTreeSet::new();
+        let prepared_at = now_ms();
+        for (index, item) in items.iter().enumerate() {
+            if records.len() >= params.requested {
+                break;
+            }
+            if ctx.is_cancelled() {
+                let result = question_result(params, &skipped, auto_extracted, truncated_source);
+                let _ = self
+                    .generation_repo
+                    .finalize_question_generation(
+                        fence,
+                        generation_id,
+                        job_id,
+                        GenerationStatus::Cancelled,
+                        &result,
+                        &[],
+                        now_ms(),
+                    )
+                    .await;
+                let _ = ctx.log(JobLogLevel::Warning, "题目生成已取消", None).await;
+                return Ok(JobOutcome::cancelled());
+            }
+            match self
+                .prepare_question_candidate(
+                    item,
+                    bank_id,
+                    generation_id,
+                    params,
+                    allowed_pages,
+                    allowed_knowledge_point_ids,
+                    source_document_id.as_deref(),
+                    &mut seen_stems,
+                    prepared_at,
+                )
+                .await
+            {
+                Ok(record) => records.push(record),
+                Err(reason) => skipped.push(json!({"index": index, "reason": reason})),
+            }
+            let _ = ctx
+                .progress(
+                    70 + ((records.len().min(params.requested) * 20 / params.requested.max(1))
+                        as i32),
+                )
+                .await;
+        }
+        if ctx.is_cancelled() {
+            let result = question_result(params, &skipped, auto_extracted, truncated_source);
+            let _ = self
+                .generation_repo
+                .finalize_question_generation(
+                    fence,
+                    generation_id,
+                    job_id,
+                    GenerationStatus::Cancelled,
+                    &result,
+                    &[],
+                    now_ms(),
+                )
+                .await;
+            let _ = ctx.log(JobLogLevel::Warning, "题目生成已取消", None).await;
+            return Ok(JobOutcome::cancelled());
+        }
+        let generated = records.len();
+        let status = if generated >= params.requested {
+            GenerationStatus::Succeeded
+        } else if generated == 0 {
+            GenerationStatus::Failed
+        } else {
+            GenerationStatus::Partial
+        };
+        let result = question_result(params, &skipped, auto_extracted, truncated_source);
+        let finalized = match self
+            .generation_repo
+            .finalize_question_generation(
+                fence,
+                generation_id,
+                job_id,
+                status,
+                &result,
+                &records,
+                now_ms(),
+            )
+            .await
+        {
+            Ok(Some(generation)) => generation,
+            Ok(None) => return Ok(JobOutcome::cancelled()),
+            Err(_) => {
+                return Err(JobFailure::retryable(
+                    "storage_error",
+                    "保存题目生成结果失败",
+                ))
+            }
+        };
+        let result = finalized.result.clone().unwrap_or(result);
+        for entry in skipped.iter().take(20) {
+            if let Some(reason) = entry.get("reason").and_then(Value::as_str) {
+                let _ = ctx
+                    .log(
+                        JobLogLevel::Warning,
+                        reason,
+                        Some(json!({"index": entry.get("index")})),
+                    )
+                    .await;
+            }
+        }
+        match status {
+            GenerationStatus::Succeeded => {
+                let _ = ctx
+                    .log(JobLogLevel::Info, "题目生成完成", Some(result.clone()))
+                    .await;
+                Ok(JobOutcome::succeeded(Some(result)))
+            }
+            GenerationStatus::Partial => {
+                let _ = ctx
+                    .log(
+                        JobLogLevel::Warning,
+                        "题目生成部分成功",
+                        Some(result.clone()),
+                    )
+                    .await;
+                Ok(JobOutcome::partial(Some(result)))
+            }
+            _ => {
+                let message = if items.is_empty() {
+                    "AI 未返回任何题目候选"
+                } else {
+                    "没有生成有效的题目"
+                };
+                let _ = ctx.log(JobLogLevel::Error, message, Some(result)).await;
+                Err(JobFailure::permanent("generation_failed", message))
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_question_candidate(
+        &self,
+        item: &Value,
+        bank_id: &str,
+        generation_id: &str,
+        params: &ParsedQuestionParams,
+        allowed_pages: &BTreeSet<i64>,
+        allowed_knowledge_point_ids: &BTreeSet<String>,
+        source_document_id: Option<&str>,
+        seen_stems: &mut BTreeSet<String>,
+        now_ms: i64,
+    ) -> Result<NewQuestionRecord, String> {
+        if !item.is_object() {
+            return Err("候选题目必须是对象".to_owned());
+        }
+        let type_raw = item
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "缺少题型".to_owned())?;
+        let question_type = QuestionType::parse(type_raw.trim())
+            .ok_or_else(|| format!("未知题型: {}", type_raw.trim()))?;
+        if !params.question_types.contains(&question_type) {
+            return Err("题型不在请求范围内".to_owned());
+        }
+        let stem_raw = item
+            .get("stem")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "缺少题干".to_owned())?;
+        let stem = stem_raw.trim();
+        if stem.is_empty() {
+            return Err("题干不能为空".to_owned());
+        }
+        let stem_key = stem
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>()
+            .to_lowercase();
+        if !seen_stems.insert(stem_key) {
+            return Err("题干与批内其他候选重复".to_owned());
+        }
+        let mut knowledge_point_set = BTreeSet::new();
+        match item.get("knowledge_point_ids") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(values)) => {
+                for value in values {
+                    let raw = value
+                        .as_str()
+                        .ok_or_else(|| "知识点 ID 必须是字符串".to_owned())?;
+                    let point_id = raw.trim();
+                    if point_id.is_empty() {
+                        return Err("知识点 ID 不能为空".to_owned());
+                    }
+                    if !allowed_knowledge_point_ids.contains(point_id) {
+                        return Err(format!("知识点 ID 不在允许范围内: {point_id}"));
+                    }
+                    knowledge_point_set.insert(point_id.to_owned());
+                }
+            }
+            Some(_) => return Err("知识点 ID 必须是数组".to_owned()),
+        }
+        let knowledge_point_ids: Vec<String> = knowledge_point_set.into_iter().collect();
+        let page_value = item
+            .get("page_numbers")
+            .filter(|value| !value.is_null())
+            .or_else(|| {
+                item.get("source_page_numbers")
+                    .filter(|value| !value.is_null())
+            });
+        let page_numbers = match page_value {
+            None => Vec::new(),
+            Some(Value::Array(values)) => {
+                let mut pages = BTreeSet::new();
+                for value in values {
+                    let page = value
+                        .as_i64()
+                        .ok_or_else(|| "来源页码必须是整数".to_owned())?;
+                    if !allowed_pages.contains(&page) {
+                        return Err(format!("来源页码不在允许范围内: {page}"));
+                    }
+                    pages.insert(page);
+                }
+                pages.into_iter().collect()
+            }
+            Some(_) => return Err("来源页码必须是整数数组".to_owned()),
+        };
+        let options: Vec<QuestionOption> =
+            parse_candidate_optional(item, "options")?.unwrap_or_default();
+        let answer_json = match item.get("answer_json") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.clone()),
+        };
+        let reference_answer: Option<String> = parse_candidate_optional(item, "reference_answer")?;
+        let explanation: Option<String> = parse_candidate_optional(item, "explanation")?;
+        let difficulty: Option<Difficulty> = parse_candidate_optional(item, "difficulty")?;
+        let default_score_value: Option<f64> = parse_candidate_optional(item, "default_score")?;
+        let scoring_rubric: Vec<ScoringPoint> =
+            parse_candidate_optional(item, "scoring_rubric")?.unwrap_or_default();
+        let source_excerpt: Option<String> = parse_candidate_optional(item, "source_excerpt")?;
+        let primary_knowledge_point_id = knowledge_point_ids.first().cloned();
+        let draft = QuestionDraft {
+            question_type,
+            stem: stem.to_owned(),
+            options,
+            answer_json,
+            reference_answer,
+            explanation,
+            difficulty: difficulty.unwrap_or(params.difficulty),
+            default_score: default_score_value.unwrap_or(1.0),
+            scoring_rubric,
+            category_id: params.category_id.clone(),
+            knowledge_point_ids,
+            primary_knowledge_point_id,
+            tag_ids: Vec::new(),
+            source: QuestionSource {
+                document_id: source_document_id.map(str::to_owned),
+                page_numbers,
+                snapshot: None,
+                excerpt: source_excerpt,
+            },
+        };
+        self.content
+            .prepare_ai_question(bank_id, draft, generation_id, now_ms)
+            .await
+            .map_err(candidate_skip_reason)
+    }
+
+    async fn fail_question_generation(
+        &self,
+        ctx: &JobContext,
+        fence: &JobFence,
+        generation_id: &str,
+        job_id: &str,
+        result: &Value,
+        message: &str,
+    ) -> Result<JobOutcome, JobFailure> {
+        match self
+            .generation_repo
+            .finalize_question_generation(
+                fence,
+                generation_id,
+                job_id,
+                GenerationStatus::Failed,
+                result,
+                &[],
+                now_ms(),
+            )
+            .await
+        {
+            Ok(Some(_)) => {
+                let _ = ctx.log(JobLogLevel::Error, message, None).await;
+                Err(JobFailure::permanent("generation_failed", message))
+            }
+            Ok(None) => Ok(JobOutcome::cancelled()),
+            Err(_) => Err(JobFailure::retryable(
+                "storage_error",
+                "保存题目生成失败状态失败",
+            )),
+        }
+    }
+
     async fn finalize_cancelled(
         &self,
         ctx: &JobContext,
@@ -543,6 +1836,237 @@ struct EligibleChunk {
     chunk_index: i64,
     page_numbers: Vec<i64>,
     text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawQuestionGenerationParams {
+    bank_id: String,
+    #[serde(default)]
+    document_id: Option<String>,
+    #[serde(default)]
+    knowledge_point_ids: Vec<String>,
+    #[serde(default)]
+    category_id: Option<String>,
+    count: i64,
+    question_types: Vec<String>,
+    difficulty: String,
+    #[serde(default)]
+    instructions: Option<String>,
+    #[serde(default)]
+    auto_extract_knowledge: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedQuestionParams {
+    bank_id: String,
+    document_id: Option<String>,
+    knowledge_point_ids: Vec<String>,
+    category_id: Option<String>,
+    requested: usize,
+    question_types: Vec<QuestionType>,
+    difficulty: Difficulty,
+    instructions: Option<String>,
+    auto_extract_knowledge: bool,
+}
+
+enum AutoExtractionOutcome {
+    Points(Vec<KnowledgePoint>),
+    Fallback,
+    Cancelled,
+    Retry(JobFailure),
+}
+
+fn parse_question_generation_params(value: &Value) -> Result<ParsedQuestionParams, String> {
+    let raw: RawQuestionGenerationParams =
+        serde_json::from_value(value.clone()).map_err(|error| format!("生成参数无效: {error}"))?;
+    let bank_id = raw.bank_id.trim().to_owned();
+    if bank_id.is_empty() {
+        return Err("生成参数缺少题库".to_owned());
+    }
+    let document_id = raw.document_id.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    });
+    let mut point_set = BTreeSet::new();
+    for point_id in raw.knowledge_point_ids {
+        let trimmed = point_id.trim();
+        if trimmed.is_empty() {
+            return Err("生成参数包含空知识点 ID".to_owned());
+        }
+        point_set.insert(trimmed.to_owned());
+    }
+    let knowledge_point_ids: Vec<String> = point_set.into_iter().collect();
+    if document_id.is_none() && knowledge_point_ids.is_empty() {
+        return Err("生成参数缺少资料或知识点".to_owned());
+    }
+    let category_id = raw.category_id.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    });
+    if !(1..=50).contains(&raw.count) {
+        return Err("生成参数中的数量无效".to_owned());
+    }
+    let requested = raw.count as usize;
+    if raw.question_types.is_empty() {
+        return Err("生成参数缺少题型".to_owned());
+    }
+    let mut question_types = Vec::with_capacity(raw.question_types.len());
+    for name in &raw.question_types {
+        let question_type = QuestionType::parse(name.trim())
+            .ok_or_else(|| format!("生成参数包含未知题型: {name}"))?;
+        if !question_types.contains(&question_type) {
+            question_types.push(question_type);
+        }
+    }
+    let difficulty = Difficulty::parse(raw.difficulty.trim())
+        .ok_or_else(|| "生成参数包含未知难度".to_owned())?;
+    let instructions = raw.instructions.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    });
+    Ok(ParsedQuestionParams {
+        bank_id,
+        document_id,
+        knowledge_point_ids,
+        category_id,
+        requested,
+        question_types,
+        difficulty,
+        instructions,
+        auto_extract_knowledge: raw.auto_extract_knowledge.unwrap_or(true),
+    })
+}
+
+fn normalize_question_types(
+    raw: Option<Vec<QuestionType>>,
+    defaults: &[QuestionType],
+) -> Result<Vec<QuestionType>, GenerationError> {
+    let types = match raw {
+        Some(types) => types,
+        None => defaults.to_vec(),
+    };
+    if types.is_empty() {
+        return Err(GenerationError::Validation(
+            "至少需要选择一个题型".to_owned(),
+        ));
+    }
+    let mut normalized = Vec::with_capacity(types.len());
+    for question_type in types {
+        if !normalized.contains(&question_type) {
+            normalized.push(question_type);
+        }
+    }
+    Ok(normalized)
+}
+
+fn normalize_string_ids(values: Vec<String>, field: &str) -> Result<Vec<String>, GenerationError> {
+    let mut unique = BTreeSet::new();
+    for value in values {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Err(GenerationError::Validation(format!("{field}不能为空")));
+        }
+        unique.insert(trimmed.to_owned());
+    }
+    Ok(unique.into_iter().collect())
+}
+
+fn parse_candidate_optional<T: DeserializeOwned>(
+    item: &Value,
+    field: &str,
+) -> Result<Option<T>, String> {
+    match item.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|error| format!("{field} 无效: {error}")),
+    }
+}
+
+fn candidate_skip_reason(error: ContentError) -> String {
+    match error {
+        ContentError::Validation(message)
+        | ContentError::NotFound(message)
+        | ContentError::Conflict(message) => message,
+        ContentError::Unavailable => "题目服务暂时不可用".to_owned(),
+        ContentError::Repository(_) | ContentError::Internal(_) => "题目校验失败".to_owned(),
+    }
+}
+
+fn build_knowledge_source(points: &[KnowledgePoint]) -> (Vec<i64>, String) {
+    let mut pages = BTreeSet::new();
+    let mut text = String::new();
+    for point in points {
+        pages.extend(point.source_page_numbers.iter().copied());
+        text.push_str(&format!(
+            "knowledge_point id={} name={}",
+            point.id, point.name
+        ));
+        if !point.source_page_numbers.is_empty() {
+            let labels = point
+                .source_page_numbers
+                .iter()
+                .map(|page| page.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push_str(&format!(" pages=[{labels}]"));
+        }
+        text.push('\n');
+        if let Some(description) = point
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            text.push_str(&format!("description: {description}\n"));
+        }
+        if let Some(excerpt) = point
+            .source_excerpt
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            text.push_str(&format!("source_excerpt: {excerpt}\n"));
+        }
+        text.push('\n');
+    }
+    (pages.into_iter().collect(), text)
+}
+
+fn limit_source(text: String, max_chars: usize) -> (String, bool) {
+    let limit = max_chars.max(1);
+    if text.chars().count() > limit {
+        (text.chars().take(limit).collect(), true)
+    } else {
+        (text, false)
+    }
+}
+
+fn question_result(
+    params: &ParsedQuestionParams,
+    skipped: &[Value],
+    auto_extracted: bool,
+    truncated_source: bool,
+) -> Value {
+    json!({
+        "requested": params.requested as i64,
+        "generated": 0,
+        "skipped": skipped,
+        "auto_extracted": auto_extracted,
+        "truncated_source": truncated_source,
+    })
 }
 
 fn required_id(raw: &str, field: &str) -> Result<String, GenerationError> {
@@ -626,12 +2150,18 @@ fn terminal_generation_outcome(generation: Generation) -> Result<JobOutcome, Job
         GenerationStatus::Succeeded => Ok(JobOutcome::succeeded(generation.result)),
         GenerationStatus::Partial => Ok(JobOutcome::partial(generation.result)),
         GenerationStatus::Cancelled => Ok(JobOutcome::cancelled()),
-        GenerationStatus::Failed => Err(JobFailure::permanent(
-            "extraction_failed",
-            generation
-                .error_message
-                .unwrap_or_else(|| "知识点提取失败".to_owned()),
-        )),
+        GenerationStatus::Failed => {
+            let (code, default_message) = match generation.task_type {
+                GenerationTaskType::KnowledgeExtraction => ("extraction_failed", "知识点提取失败"),
+                GenerationTaskType::QuestionGeneration => ("generation_failed", "题目生成失败"),
+            };
+            Err(JobFailure::permanent(
+                code,
+                generation
+                    .error_message
+                    .unwrap_or_else(|| default_message.to_owned()),
+            ))
+        }
         _ => Err(JobFailure::retryable(
             "generation_state_invalid",
             "生成记录状态无效",

@@ -1,3 +1,4 @@
+use aqb_application::content::NewQuestionRecord;
 use aqb_application::content::Page;
 use aqb_application::generation::{
     CreateGenerationOutcome, GenerationCounts, GenerationFilter, GenerationRepository,
@@ -13,7 +14,7 @@ use serde_json::{json, Map, Value};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::content::upsert_ai_root_knowledge_points;
+use crate::content::{insert_question_record, upsert_ai_root_knowledge_points};
 use crate::database::Database;
 
 use super::super::repositories::database_error;
@@ -500,6 +501,172 @@ impl GenerationRepository for SqliteGenerationRepository {
         .bind(status.as_str())
         .bind(result_json)
         .bind(result_count)
+        .bind(error_code)
+        .bind(error_message)
+        .bind(now_ms)
+        .bind(now_ms)
+        .bind(now_ms)
+        .bind(generation_id)
+        .bind(job_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        self.get_generation(generation_id).await
+    }
+
+    async fn upsert_auto_extraction_points(
+        &self,
+        fence: &JobFence,
+        generation_id: &str,
+        bank_id: &str,
+        document_id: &str,
+        points: &[PreparedKnowledgePoint],
+        now_ms: i64,
+    ) -> Result<Option<KnowledgePointUpsertSummary>, RepositoryError> {
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let fence_ok: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ai_generation_jobs g \
+             JOIN jobs j ON j.id = g.job_id \
+             WHERE g.id = ? AND g.job_id = ? AND g.task_type = 'question_generation' \
+               AND g.status IN ('pending', 'running') \
+               AND j.id = ? AND j.status = 'running' AND j.worker_id = ? \
+               AND j.attempt = ? AND j.cancel_requested = 0",
+        )
+        .bind(generation_id)
+        .bind(&fence.job_id)
+        .bind(&fence.job_id)
+        .bind(&fence.worker_id)
+        .bind(fence.attempt)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if fence_ok == 0 {
+            tx.rollback().await.map_err(database_error)?;
+            return Ok(None);
+        }
+        let summary = upsert_ai_root_knowledge_points(
+            &mut tx,
+            bank_id,
+            generation_id,
+            document_id,
+            points,
+            now_ms,
+        )
+        .await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(Some(summary))
+    }
+
+    async fn finalize_question_generation(
+        &self,
+        fence: &JobFence,
+        generation_id: &str,
+        job_id: &str,
+        status: GenerationStatus,
+        result: &Value,
+        records: &[NewQuestionRecord],
+        now_ms: i64,
+    ) -> Result<Option<Generation>, RepositoryError> {
+        if !matches!(
+            status,
+            GenerationStatus::Succeeded
+                | GenerationStatus::Partial
+                | GenerationStatus::Failed
+                | GenerationStatus::Cancelled
+        ) {
+            return Err(RepositoryError::InvalidData(
+                "final generation status must be terminal".to_owned(),
+            ));
+        }
+        if fence.job_id != job_id {
+            return Ok(None);
+        }
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let expected_cancel = i64::from(status == GenerationStatus::Cancelled);
+        let fence_ok: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ai_generation_jobs g \
+             JOIN jobs j ON j.id = g.job_id \
+             WHERE g.id = ? AND g.job_id = ? AND g.task_type = 'question_generation' \
+               AND g.status NOT IN ('succeeded', 'partial', 'failed', 'cancelled') \
+               AND j.id = ? AND j.status = 'running' AND j.worker_id = ? \
+               AND j.attempt = ? AND j.cancel_requested = ?",
+        )
+        .bind(generation_id)
+        .bind(job_id)
+        .bind(job_id)
+        .bind(&fence.worker_id)
+        .bind(fence.attempt)
+        .bind(expected_cancel)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if fence_ok == 0 {
+            tx.rollback().await.map_err(database_error)?;
+            return Ok(None);
+        }
+        let generated = if matches!(
+            status,
+            GenerationStatus::Succeeded | GenerationStatus::Partial
+        ) {
+            records.len() as i64
+        } else {
+            0
+        };
+        if matches!(
+            status,
+            GenerationStatus::Succeeded | GenerationStatus::Partial
+        ) {
+            for (item_index, record) in records.iter().enumerate() {
+                let question_id = insert_question_record(&mut tx, record).await?;
+                let snapshot_json = serde_json::to_string(&record.snapshot)
+                    .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+                sqlx::query(
+                    "INSERT INTO ai_generation_items \
+                     (id, generation_id, item_index, question_id, question_snapshot_json, \
+                      review_status, validation_warnings_json, created_at, reviewed_at, \
+                      rejected_reason) \
+                     VALUES (?, ?, ?, ?, ?, 'pending_review', NULL, ?, NULL, NULL)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(generation_id)
+                .bind(item_index as i64)
+                .bind(&question_id)
+                .bind(snapshot_json)
+                .bind(now_ms)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            }
+        }
+        let mut result_object: Map<String, Value> = result.as_object().cloned().unwrap_or_default();
+        result_object.insert("generated".to_owned(), json!(generated));
+        result_object.insert(
+            "counts".to_owned(),
+            json!({
+                "total": generated,
+                "pending_review": generated,
+                "approved": 0,
+                "rejected": 0,
+            }),
+        );
+        let result_json = serde_json::to_string(&Value::Object(result_object))
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let (error_code, error_message) = match status {
+            GenerationStatus::Failed => (Some("generation_failed"), Some("题目生成失败")),
+            GenerationStatus::Cancelled => (Some("cancelled"), Some("job cancelled")),
+            _ => (None, None),
+        };
+        sqlx::query(
+            "UPDATE ai_generation_jobs \
+             SET status = ?, result_json = ?, result_count = ?, error_code = ?, \
+                 error_message = ?, started_at = COALESCE(started_at, ?), \
+                 finished_at = ?, updated_at = ? \
+             WHERE id = ? AND job_id = ?",
+        )
+        .bind(status.as_str())
+        .bind(result_json)
+        .bind(generated)
         .bind(error_code)
         .bind(error_message)
         .bind(now_ms)

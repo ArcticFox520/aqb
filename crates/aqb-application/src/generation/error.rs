@@ -3,6 +3,7 @@ use aqb_domain::content::ValidationError;
 use thiserror::Error;
 
 use crate::ai::AiError;
+use crate::content::ContentError;
 use crate::repositories::RepositoryError;
 
 #[derive(Debug, Error)]
@@ -50,6 +51,19 @@ impl From<AiError> for GenerationError {
             AiError::Unavailable(message) => Self::Unavailable(message),
             AiError::Internal(message) => Self::Internal(message),
             AiError::Repository(error) => Self::Internal(error.to_string()),
+        }
+    }
+}
+
+impl From<ContentError> for GenerationError {
+    fn from(error: ContentError) -> Self {
+        match error {
+            ContentError::Validation(message) => Self::Validation(message),
+            ContentError::NotFound(message) => Self::NotFound(message),
+            ContentError::Conflict(message) => Self::Conflict(message),
+            ContentError::Unavailable => Self::Unavailable("内容服务不可用".to_owned()),
+            ContentError::Repository(error) => Self::Internal(error.to_string()),
+            ContentError::Internal(message) => Self::Internal(message),
         }
     }
 }

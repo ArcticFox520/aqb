@@ -1,3 +1,6 @@
+// Job repository mutation methods mirror the explicit fence/outcome columns.
+#![allow(clippy::too_many_arguments)]
+
 use aqb_domain::{
     AppSetting, BackupRecord, BackupStatus, Job, JobLog, JobLogLevel, JobStatus, NewBackupRecord,
     NewJob,

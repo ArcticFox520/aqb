@@ -8,5 +8,6 @@ mod repository;
 mod taxonomy;
 
 pub use codec::SpreadsheetQuestionCodec;
+pub(crate) use questions::insert_question_record;
 pub use repository::SqliteContentRepository;
 pub(crate) use taxonomy::upsert_ai_root_knowledge_points;

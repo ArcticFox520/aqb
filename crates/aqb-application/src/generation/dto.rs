@@ -26,7 +26,7 @@ impl Default for GenerationConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CreateKnowledgeExtraction {
     pub bank_id: String,
@@ -38,15 +38,35 @@ pub struct CreateKnowledgeExtraction {
     pub idempotency_key: Option<String>,
 }
 
-impl Default for CreateKnowledgeExtraction {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateGeneration {
+    pub bank_id: String,
+    pub document_id: Option<String>,
+    pub knowledge_point_ids: Vec<String>,
+    pub category_id: Option<String>,
+    pub count: Option<i64>,
+    pub question_types: Option<Vec<QuestionType>>,
+    pub difficulty: Option<Difficulty>,
+    pub model_id: Option<String>,
+    pub instructions: Option<String>,
+    pub auto_extract_knowledge: bool,
+    pub idempotency_key: Option<String>,
+}
+
+impl Default for CreateGeneration {
     fn default() -> Self {
         Self {
             bank_id: String::new(),
-            document_id: String::new(),
-            page_from: None,
-            page_to: None,
+            document_id: None,
+            knowledge_point_ids: Vec::new(),
+            category_id: None,
+            count: None,
+            question_types: None,
+            difficulty: None,
             model_id: None,
             instructions: None,
+            auto_extract_knowledge: true,
             idempotency_key: None,
         }
     }

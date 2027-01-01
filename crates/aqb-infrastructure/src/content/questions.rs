@@ -500,86 +500,9 @@ impl QuestionRepository for SqliteContentRepository {
         &self,
         record: &NewQuestionRecord,
     ) -> Result<Question, RepositoryError> {
-        let options_json = serialize_json(&record.content.options)?;
-        let answer_json = record
-            .content
-            .answer_json
-            .as_ref()
-            .map(serialize_json)
-            .transpose()?;
-        let rubric_json = serialize_json(&record.content.scoring_rubric)?;
-        let pages_json = serialize_json(&record.content.source.page_numbers)?;
-        let source_snapshot_json = record
-            .content
-            .source
-            .snapshot
-            .as_ref()
-            .map(serialize_json)
-            .transpose()?;
-        let snapshot_json = serialize_json(&record.snapshot)?;
-        let question_id = Uuid::new_v4().to_string();
-        let change_type = match record.origin {
-            QuestionOrigin::Manual => ChangeType::Create,
-            QuestionOrigin::Import => ChangeType::Import,
-            QuestionOrigin::Ai => ChangeType::AiGenerate,
-        };
-
         let mut tx = self.database.pool().begin().await.map_err(database_error)?;
-        sqlx::query(
-            "INSERT INTO questions \
-             (id, bank_id, category_id, type, stem, options_json, answer_json, \
-              reference_answer, explanation, difficulty, default_score, scoring_rubric_json, \
-              review_status, status, created_via, ai_generated, ai_generation_job_id, \
-              source_document_id, source_page_numbers_json, source_snapshot_json, \
-              source_excerpt, current_version_no, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-        )
-        .bind(&question_id)
-        .bind(&record.bank_id)
-        .bind(record.content.category_id.as_deref())
-        .bind(record.content.question_type.as_str())
-        .bind(&record.content.stem)
-        .bind(options_json)
-        .bind(answer_json)
-        .bind(record.content.reference_answer.as_deref())
-        .bind(record.content.explanation.as_deref())
-        .bind(record.content.difficulty.as_str())
-        .bind(record.content.default_score)
-        .bind(rubric_json)
-        .bind(record.review_status.as_str())
-        .bind(record.origin.as_str())
-        .bind(i64::from(record.origin == QuestionOrigin::Ai))
-        .bind(record.ai_generation_job_id.as_deref())
-        .bind(record.content.source.document_id.as_deref())
-        .bind(pages_json)
-        .bind(source_snapshot_json)
-        .bind(record.content.source.excerpt.as_deref())
-        .bind(record.now_ms)
-        .bind(record.now_ms)
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| content_db_error(error, "题目数据冲突", "题目数据无效"))?;
-
-        sqlx::query(
-            "INSERT INTO question_versions \
-             (id, question_id, version_no, snapshot_json, snapshot_version, change_type, \
-              change_note, created_at) \
-             VALUES (?, ?, 1, ?, ?, ?, ?, ?)",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(&question_id)
-        .bind(snapshot_json)
-        .bind(record.snapshot.snapshot_version)
-        .bind(change_type.as_str())
-        .bind(record.change_note.as_deref())
-        .bind(record.now_ms)
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| content_db_error(error, "版本数据冲突", "版本数据无效"))?;
-
-        insert_relations(&mut tx, &question_id, &record.content, record.now_ms).await?;
+        let question_id = insert_question_record(&mut tx, record).await?;
         tx.commit().await.map_err(database_error)?;
-
         self.get_question(&question_id)
             .await?
             .ok_or_else(|| RepositoryError::Backend("question disappeared after create".to_owned()))
@@ -995,6 +918,87 @@ impl SqliteContentRepository {
         }
         Ok((points, tags))
     }
+}
+
+pub(crate) async fn insert_question_record(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    record: &NewQuestionRecord,
+) -> Result<String, RepositoryError> {
+    let options_json = serialize_json(&record.content.options)?;
+    let answer_json = record
+        .content
+        .answer_json
+        .as_ref()
+        .map(serialize_json)
+        .transpose()?;
+    let rubric_json = serialize_json(&record.content.scoring_rubric)?;
+    let pages_json = serialize_json(&record.content.source.page_numbers)?;
+    let source_snapshot_json = record
+        .content
+        .source
+        .snapshot
+        .as_ref()
+        .map(serialize_json)
+        .transpose()?;
+    let snapshot_json = serialize_json(&record.snapshot)?;
+    let question_id = Uuid::new_v4().to_string();
+    let change_type = match record.origin {
+        QuestionOrigin::Manual => ChangeType::Create,
+        QuestionOrigin::Import => ChangeType::Import,
+        QuestionOrigin::Ai => ChangeType::AiGenerate,
+    };
+    sqlx::query(
+        "INSERT INTO questions \
+         (id, bank_id, category_id, type, stem, options_json, answer_json, \
+          reference_answer, explanation, difficulty, default_score, scoring_rubric_json, \
+          review_status, status, created_via, ai_generated, ai_generation_job_id, \
+          source_document_id, source_page_numbers_json, source_snapshot_json, \
+          source_excerpt, current_version_no, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+    )
+    .bind(&question_id)
+    .bind(&record.bank_id)
+    .bind(record.content.category_id.as_deref())
+    .bind(record.content.question_type.as_str())
+    .bind(&record.content.stem)
+    .bind(options_json)
+    .bind(answer_json)
+    .bind(record.content.reference_answer.as_deref())
+    .bind(record.content.explanation.as_deref())
+    .bind(record.content.difficulty.as_str())
+    .bind(record.content.default_score)
+    .bind(rubric_json)
+    .bind(record.review_status.as_str())
+    .bind(record.origin.as_str())
+    .bind(i64::from(record.origin == QuestionOrigin::Ai))
+    .bind(record.ai_generation_job_id.as_deref())
+    .bind(record.content.source.document_id.as_deref())
+    .bind(pages_json)
+    .bind(source_snapshot_json)
+    .bind(record.content.source.excerpt.as_deref())
+    .bind(record.now_ms)
+    .bind(record.now_ms)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| content_db_error(error, "题目数据冲突", "题目数据无效"))?;
+    sqlx::query(
+        "INSERT INTO question_versions \
+         (id, question_id, version_no, snapshot_json, snapshot_version, change_type, \
+          change_note, created_at) \
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&question_id)
+    .bind(snapshot_json)
+    .bind(record.snapshot.snapshot_version)
+    .bind(change_type.as_str())
+    .bind(record.change_note.as_deref())
+    .bind(record.now_ms)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| content_db_error(error, "版本数据冲突", "版本数据无效"))?;
+    insert_relations(tx, &question_id, &record.content, record.now_ms).await?;
+    Ok(question_id)
 }
 
 async fn insert_relations(
