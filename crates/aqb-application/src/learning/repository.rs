@@ -10,9 +10,11 @@ use crate::jobs::JobFence;
 use crate::repositories::RepositoryError;
 
 use super::dto::{
-    CompressOptions, CropRect, GradingActionResult, GradingDetail, GradingFilter, GradingListItem,
-    PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary, RecognitionConfirmResult,
-    RegradeGradingResult, SubmitPracticeResult, TriggerRecognitionResult,
+    CompressOptions, CropRect, FavoriteFilter, FavoriteItem, GradingActionResult, GradingDetail,
+    GradingFilter, GradingListItem, MistakeFilter, MistakeItem, PracticeSessionDetail,
+    PracticeSessionFilter, PracticeSessionSummary, RecognitionConfirmResult, RegradeGradingResult,
+    ReviewEventView, ReviewFilter, ReviewItem, ReviewSummary, SubmitPracticeResult,
+    TriggerRecognitionResult,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +114,7 @@ pub struct PracticeContext {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreatePracticePlan {
+    pub session_type: String,
     pub title: Option<String>,
     pub mode: String,
     pub bank_id: Option<String>,
@@ -272,6 +275,31 @@ pub struct RecognitionProposal {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum ReviewAction {
+    Pause,
+    Resume,
+    Master,
+    Reopen,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewActionPlan {
+    pub schedule_id: String,
+    pub action: ReviewAction,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewEventQuery {
+    pub schedules: Vec<String>,
+    pub question_id: Option<String>,
+    pub from_ms: Option<i64>,
+    pub to_ms: Option<i64>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct GradingActionPlan {
     pub grading_id: String,
     pub action: GradingAction,
@@ -420,4 +448,56 @@ pub trait LearningRepository: Send + Sync {
         &self,
         proposal: RecognitionProposal,
     ) -> Result<(), RepositoryError>;
+    async fn get_setting_json(&self, key: &str) -> Result<Option<Value>, RepositoryError>;
+    async fn list_mistakes(
+        &self,
+        filter: &MistakeFilter,
+    ) -> Result<Page<MistakeItem>, RepositoryError>;
+    async fn update_mistake(
+        &self,
+        mistake_id: &str,
+        mastered: Option<bool>,
+        note: Option<String>,
+        now: i64,
+    ) -> Result<MistakeItem, RepositoryError>;
+    async fn list_favorites(
+        &self,
+        filter: &FavoriteFilter,
+    ) -> Result<Page<FavoriteItem>, RepositoryError>;
+    async fn create_favorite(
+        &self,
+        question_id: &str,
+        note: Option<String>,
+        now: i64,
+    ) -> Result<FavoriteItem, RepositoryError>;
+    async fn update_favorite(
+        &self,
+        favorite_id: &str,
+        note: Option<String>,
+        now: i64,
+    ) -> Result<FavoriteItem, RepositoryError>;
+    async fn delete_favorite(&self, favorite_id: &str) -> Result<bool, RepositoryError>;
+    async fn list_reviews(
+        &self,
+        filter: &ReviewFilter,
+    ) -> Result<Page<ReviewItem>, RepositoryError>;
+    async fn review_summary(&self, now: i64) -> Result<ReviewSummary, RepositoryError>;
+    async fn get_review(&self, schedule_id: &str) -> Result<Option<ReviewItem>, RepositoryError>;
+    async fn list_review_events(
+        &self,
+        query: &ReviewEventQuery,
+    ) -> Result<Page<ReviewEventView>, RepositoryError>;
+    async fn apply_review_action(
+        &self,
+        plan: ReviewActionPlan,
+    ) -> Result<ReviewItem, RepositoryError>;
+    async fn select_review_question_ids(
+        &self,
+        question_ids: &[String],
+        knowledge_point_ids: &[String],
+        due_before: Option<i64>,
+        due_after: Option<i64>,
+        exclude_paused: bool,
+        limit: i64,
+    ) -> Result<Vec<String>, RepositoryError>;
 }

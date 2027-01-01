@@ -7,6 +7,7 @@ pub mod images;
 pub mod jobs;
 pub mod repository;
 pub mod service;
+pub mod time;
 
 pub use clock::*;
 pub use dto::*;

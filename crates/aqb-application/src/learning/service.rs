@@ -25,13 +25,16 @@ use super::clock::Clock;
 use super::dto::{
     AdjustGradingRequest, AnswerAttachmentsResult, AttachmentContent, AttachmentView,
     BatchConfirmFailure, BatchConfirmRequest, BatchConfirmResult, ConfirmRecognitionRequest,
-    CreatePracticeRequest, CreatePracticeResult, FinishPracticeRequest, GradingActionResult,
-    GradingDetail, GradingFilter, GradingListItem, PracticePreview, PracticePreviewQuestion,
-    PracticeSelectionRequest, PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary,
-    ProcessAttachmentRequest, RecognitionCapabilities, RecognitionConfirmResult,
-    RegradeGradingResult, RejectGradingRequest, ReorderAttachmentsRequest, SaveAnswerRequest,
-    SubmitPracticeRequest, SubmitPracticeResult, TriggerRecognitionRequest,
-    TriggerRecognitionResult, UploadAttachmentsRequest,
+    CreateFavoriteRequest, CreatePracticeRequest, CreatePracticeResult, CreateReviewSessionRequest,
+    FavoriteFilter, FavoriteItem, FinishPracticeRequest, GradingActionResult, GradingDetail,
+    GradingFilter, GradingListItem, MistakeFilter, MistakeItem, PracticePreview,
+    PracticePreviewQuestion, PracticeSelectionRequest, PracticeSessionDetail,
+    PracticeSessionFilter, PracticeSessionSummary, ProcessAttachmentRequest,
+    RecognitionCapabilities, RecognitionConfirmResult, RegradeGradingResult, RejectGradingRequest,
+    ReorderAttachmentsRequest, ReviewDetail, ReviewEventFilter, ReviewEventView, ReviewFilter,
+    ReviewItem, ReviewSessionResult, ReviewSummary, SaveAnswerRequest, SubmitPracticeRequest,
+    SubmitPracticeResult, TriggerRecognitionRequest, TriggerRecognitionResult,
+    UpdateFavoriteRequest, UpdateMistakeRequest, UploadAttachmentsRequest,
 };
 use super::error::LearningError;
 use super::images::{AnswerFileStore, AnswerImageProcessor, ImageOcr, ProcessImageSpec};
@@ -40,8 +43,8 @@ use super::repository::{
     AttachmentRecognitionOutcome, AttachmentRecord, ConfirmRecognitionPlan, CreatePracticePlan,
     FinishPracticePlan, GradingAction, GradingActionPlan, GradingOutcome, IdempotencyRequest,
     LearningRepository, NewAttachment, PracticeAnswerRecord, PracticeContext, RecognitionProposal,
-    RecognitionTriggerPlan, RegradeGradingPlan, SaveAnswerPlan, SubmitPracticePlan,
-    UpdateAttachmentProcessingPlan,
+    RecognitionTriggerPlan, RegradeGradingPlan, ReviewAction, ReviewActionPlan, ReviewEventQuery,
+    SaveAnswerPlan, SubmitPracticePlan, UpdateAttachmentProcessingPlan,
 };
 
 #[derive(Clone)]
@@ -156,6 +159,7 @@ impl LearningService {
             "random_seed": loaded.random_seed,
         });
         let plan = CreatePracticePlan {
+            session_type: "practice".to_owned(),
             title,
             mode: loaded.mode.as_str().to_owned(),
             bank_id: request.selection.bank_id,
@@ -1654,6 +1658,264 @@ impl LearningService {
         Ok(JobOutcome::succeeded(Some(
             json!({"recognition_status": "settled"}),
         )))
+    }
+
+    pub async fn list_mistakes(
+        &self,
+        filter: MistakeFilter,
+    ) -> Result<Page<MistakeItem>, LearningError> {
+        Ok(self.repo.list_mistakes(&filter).await?)
+    }
+
+    pub async fn update_mistake(
+        &self,
+        mistake_id: &str,
+        request: UpdateMistakeRequest,
+    ) -> Result<MistakeItem, LearningError> {
+        Ok(self
+            .repo
+            .update_mistake(
+                mistake_id,
+                request.mastered,
+                request.note,
+                self.clock.now_ms(),
+            )
+            .await?)
+    }
+
+    pub async fn list_favorites(
+        &self,
+        filter: FavoriteFilter,
+    ) -> Result<Page<FavoriteItem>, LearningError> {
+        Ok(self.repo.list_favorites(&filter).await?)
+    }
+
+    pub async fn create_favorite(
+        &self,
+        request: CreateFavoriteRequest,
+    ) -> Result<FavoriteItem, LearningError> {
+        Ok(self
+            .repo
+            .create_favorite(&request.question_id, request.note, self.clock.now_ms())
+            .await?)
+    }
+
+    pub async fn update_favorite(
+        &self,
+        favorite_id: &str,
+        request: UpdateFavoriteRequest,
+    ) -> Result<FavoriteItem, LearningError> {
+        Ok(self
+            .repo
+            .update_favorite(favorite_id, request.note, self.clock.now_ms())
+            .await?)
+    }
+
+    pub async fn delete_favorite(&self, favorite_id: &str) -> Result<(), LearningError> {
+        let deleted = self.repo.delete_favorite(favorite_id).await?;
+        if !deleted {
+            return Err(LearningError::not_found("收藏不存在"));
+        }
+        Ok(())
+    }
+
+    pub async fn list_reviews(
+        &self,
+        filter: ReviewFilter,
+    ) -> Result<Page<ReviewItem>, LearningError> {
+        Ok(self.repo.list_reviews(&filter).await?)
+    }
+
+    pub async fn review_summary(&self) -> Result<ReviewSummary, LearningError> {
+        Ok(self.repo.review_summary(self.clock.now_ms()).await?)
+    }
+
+    pub async fn get_review(&self, schedule_id: &str) -> Result<ReviewDetail, LearningError> {
+        let review = self
+            .repo
+            .get_review(schedule_id)
+            .await?
+            .ok_or_else(|| LearningError::not_found("复习记录不存在"))?;
+        let events = self
+            .repo
+            .list_review_events(&ReviewEventQuery {
+                schedules: vec![schedule_id.to_owned()],
+                question_id: None,
+                from_ms: None,
+                to_ms: None,
+                page: 1,
+                page_size: 100,
+            })
+            .await?
+            .items;
+        Ok(ReviewDetail { review, events })
+    }
+
+    pub async fn list_review_events(
+        &self,
+        filter: ReviewEventFilter,
+    ) -> Result<Page<ReviewEventView>, LearningError> {
+        let timezone = self.timezone().await?;
+        let offset = super::time::timezone_offset_minutes(&timezone);
+        let from_ms = match filter.from_date.as_deref() {
+            Some(date) => Some(
+                super::time::parse_local_date_start_ms(date, offset)
+                    .ok_or_else(|| LearningError::validation("from_date 必须为 YYYY-MM-DD"))?,
+            ),
+            None => None,
+        };
+        let to_ms = match filter.to_date.as_deref() {
+            Some(date) => Some(
+                super::time::parse_local_date_start_ms(date, offset)
+                    .ok_or_else(|| LearningError::validation("to_date 必须为 YYYY-MM-DD"))?
+                    + 86_400_000,
+            ),
+            None => None,
+        };
+        Ok(self
+            .repo
+            .list_review_events(&ReviewEventQuery {
+                schedules: filter.schedules,
+                question_id: filter.question_id,
+                from_ms,
+                to_ms,
+                page: filter.page.max(1),
+                page_size: filter.page_size.clamp(1, 100),
+            })
+            .await?)
+    }
+
+    pub async fn pause_review(&self, schedule_id: &str) -> Result<ReviewItem, LearningError> {
+        self.apply_review_action(schedule_id, ReviewAction::Pause)
+            .await
+    }
+
+    pub async fn resume_review(&self, schedule_id: &str) -> Result<ReviewItem, LearningError> {
+        self.apply_review_action(schedule_id, ReviewAction::Resume)
+            .await
+    }
+
+    pub async fn master_review(&self, schedule_id: &str) -> Result<ReviewItem, LearningError> {
+        self.apply_review_action(schedule_id, ReviewAction::Master)
+            .await
+    }
+
+    pub async fn reopen_review(&self, schedule_id: &str) -> Result<ReviewItem, LearningError> {
+        self.apply_review_action(schedule_id, ReviewAction::Reopen)
+            .await
+    }
+
+    async fn apply_review_action(
+        &self,
+        schedule_id: &str,
+        action: ReviewAction,
+    ) -> Result<ReviewItem, LearningError> {
+        Ok(self
+            .repo
+            .apply_review_action(ReviewActionPlan {
+                schedule_id: schedule_id.to_owned(),
+                action,
+                now: self.clock.now_ms(),
+            })
+            .await?)
+    }
+
+    async fn timezone(&self) -> Result<String, LearningError> {
+        let value = self
+            .repo
+            .get_setting_json("stats.timezone")
+            .await?
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| super::time::DEFAULT_TIMEZONE.to_owned());
+        Ok(value)
+    }
+
+    pub async fn create_review_session(
+        &self,
+        request: CreateReviewSessionRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<ReviewSessionResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&request)?;
+        if let Some(key) = key.as_deref() {
+            if let Some(session) = self
+                .find_replay::<PracticeSessionDetail>("review.session.create", key, &hash)
+                .await?
+            {
+                return Ok(ReviewSessionResult {
+                    session,
+                    created: false,
+                });
+            }
+        }
+        if !matches!(request.mode.as_str(), "due" | "manual") {
+            return Err(LearningError::validation("mode 必须为 due 或 manual"));
+        }
+        if !(1..=100).contains(&request.limit) {
+            return Err(LearningError::validation("limit 必须在 1 到 100 之间"));
+        }
+        if request.mode == "manual"
+            && request.question_ids.is_empty()
+            && request.knowledge_point_ids.is_empty()
+        {
+            return Err(LearningError::validation(
+                "手动复习必须提供 question_ids 或 knowledge_point_ids",
+            ));
+        }
+        let now = self.clock.now_ms();
+        let timezone = self.timezone().await?;
+        let offset = super::time::timezone_offset_minutes(&timezone);
+        let due_before = Some(now);
+        let due_after = if request.mode == "due" && !request.include_overdue {
+            Some(super::time::local_day_start_ms(now, offset))
+        } else {
+            None
+        };
+        let question_ids = self
+            .repo
+            .select_review_question_ids(
+                &request.question_ids,
+                &request.knowledge_point_ids,
+                due_before,
+                due_after,
+                true,
+                request.limit,
+            )
+            .await?;
+        if question_ids.is_empty() {
+            return Err(LearningError::conflict("没有可复习的题目"));
+        }
+        let title = if request.mode == "due" {
+            "间隔复习"
+        } else {
+            "手动复习"
+        };
+        let config = json!({
+            "mode": request.mode,
+            "question_ids": request.question_ids,
+            "knowledge_point_ids": request.knowledge_point_ids,
+            "limit": request.limit,
+            "include_overdue": request.include_overdue,
+        });
+        let plan = CreatePracticePlan {
+            session_type: "review".to_owned(),
+            title: Some(title.to_owned()),
+            mode: request.mode.clone(),
+            bank_id: None,
+            config,
+            question_ids,
+            now,
+            idempotency: key.map(|key| IdempotencyRequest {
+                scope: "review.session.create".to_owned(),
+                key,
+                request_hash: hash,
+            }),
+        };
+        let outcome = self.repo.create_practice_session(plan).await?;
+        Ok(ReviewSessionResult {
+            session: outcome.session,
+            created: outcome.created,
+        })
     }
 
     pub async fn list_gradings(

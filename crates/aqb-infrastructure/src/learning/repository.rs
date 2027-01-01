@@ -4,15 +4,17 @@ use aqb_application::content::Page;
 use aqb_application::learning::{
     AddAttachmentsPlan, AiGradingProposal, AnswerGradingContext, AnswerSubmissionPlan,
     AttachmentActionContext, AttachmentRecord, AttachmentView, CompressOptions,
-    ConfirmRecognitionPlan, CreatePracticeOutcome, CreatePracticePlan, CropRect,
-    FinishPracticePlan, GradingAction, GradingActionPlan, GradingActionResult,
+    ConfirmRecognitionPlan, CreatePracticeOutcome, CreatePracticePlan, CropRect, FavoriteFilter,
+    FavoriteItem, FinishPracticePlan, GradingAction, GradingActionPlan, GradingActionResult,
     GradingAdjustmentView, GradingAttachmentView, GradingDetail, GradingFilter, GradingListItem,
-    GradingOutcome, IdempotencyRecord, LearningRepository, NewAttachment, PracticeAnswerRecord,
-    PracticeContext, PracticeSessionDetail, PracticeSessionFilter, PracticeSessionQuestion,
-    PracticeSessionSummary, PracticeSummary, QuestionReveal, RecognitionConfirmResult,
-    RecognitionProposal, RecognitionTriggerPlan, RegradeGradingPlan, RegradeGradingResult,
-    SaveAnswerPlan, SubmitPracticeOutcome, SubmitPracticePlan, SubmitPracticeResult,
-    SubmittedAnswerView, TriggerRecognitionResult, UpdateAttachmentProcessingPlan,
+    GradingOutcome, IdempotencyRecord, LearningRepository, MistakeFilter, MistakeItem,
+    NewAttachment, PracticeAnswerRecord, PracticeContext, PracticeSessionDetail,
+    PracticeSessionFilter, PracticeSessionQuestion, PracticeSessionSummary, PracticeSummary,
+    QuestionReveal, RecognitionConfirmResult, RecognitionProposal, RecognitionTriggerPlan,
+    RegradeGradingPlan, RegradeGradingResult, ReviewAction, ReviewActionPlan, ReviewEventQuery,
+    ReviewEventView, ReviewFilter, ReviewItem, ReviewSummary, SaveAnswerPlan, Sm2Policy,
+    SubmitPracticeOutcome, SubmitPracticePlan, SubmitPracticeResult, SubmittedAnswerView,
+    TriggerRecognitionResult, UpdateAttachmentProcessingPlan,
 };
 use aqb_application::repositories::RepositoryError;
 use aqb_domain::content::QuestionVersionSnapshot;
@@ -219,6 +221,112 @@ struct GradingAttachmentRow {
     rotation_degrees: i64,
     recognition_status: String,
     sort_order: i64,
+}
+
+#[derive(FromRow)]
+struct MistakeRow {
+    id: String,
+    question_id: String,
+    question_version_id: Option<String>,
+    stem: String,
+    question_type: String,
+    difficulty: String,
+    bank_id: String,
+    wrong_count: i64,
+    first_wrong_at: i64,
+    last_wrong_at: i64,
+    last_answer_id: Option<String>,
+    last_grading_id: Option<String>,
+    last_session_id: Option<String>,
+    user_note: Option<String>,
+    mastered: i64,
+    mastered_at: Option<i64>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(FromRow)]
+struct FavoriteRow {
+    id: String,
+    question_id: String,
+    question_version_id: String,
+    stem: String,
+    question_type: String,
+    difficulty: String,
+    bank_id: String,
+    note: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(FromRow)]
+struct ReviewRow {
+    id: String,
+    question_id: String,
+    question_version_id: Option<String>,
+    stem: String,
+    question_type: String,
+    difficulty: String,
+    bank_id: String,
+    due_at: i64,
+    interval_days: f64,
+    ease_factor: f64,
+    repetitions: i64,
+    lapses: i64,
+    mastery_level: i64,
+    last_reviewed_at: Option<i64>,
+    last_quality: Option<i64>,
+    last_answer_id: Option<String>,
+    last_grading_id: Option<String>,
+    status: String,
+    manual_mastered: i64,
+    manual_mastered_at: Option<i64>,
+    created_at: i64,
+    updated_at: i64,
+    snapshot_json: Option<String>,
+}
+
+#[derive(FromRow)]
+struct ReviewEventRow {
+    id: String,
+    schedule_id: String,
+    question_id: String,
+    question_version_id: Option<String>,
+    answer_id: Option<String>,
+    grading_id: Option<String>,
+    event_kind: String,
+    event_key: String,
+    quality: Option<i64>,
+    interval_before: Option<f64>,
+    ease_before: Option<f64>,
+    repetitions_before: Option<i64>,
+    lapses_before: Option<i64>,
+    mastery_before: Option<i64>,
+    status_before: Option<String>,
+    interval_after: f64,
+    ease_after: f64,
+    repetitions_after: i64,
+    lapses_after: i64,
+    mastery_after: i64,
+    status_after: String,
+    due_after: i64,
+    created_at: i64,
+}
+
+#[derive(FromRow)]
+struct ReviewScheduleStateRow {
+    id: String,
+    question_id: String,
+    question_version_id: Option<String>,
+    due_at: i64,
+    interval_days: f64,
+    ease_factor: f64,
+    repetitions: i64,
+    lapses: i64,
+    mastery_level: i64,
+    status: String,
+    manual_mastered: i64,
+    manual_mastered_at: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -1283,10 +1391,11 @@ impl LearningRepository for SqliteLearningRepository {
               question_refs_json, question_count, current_index, started_at, last_activity_at, \
               paused_at, finished_at, active_duration_ms, active_since, summary_json, \
               created_at, updated_at) \
-             VALUES (?, 'practice', ?, ?, ?, NULL, 'in_progress', ?, ?, ?, 0, ?, ?, NULL, NULL, \
+             VALUES (?, ?, ?, ?, ?, NULL, 'in_progress', ?, ?, ?, 0, ?, ?, NULL, NULL, \
                      0, ?, NULL, ?, ?)",
         )
         .bind(&session_id)
+        .bind(&plan.session_type)
         .bind(&plan.mode)
         .bind(&plan.title)
         .bind(&plan.bank_id)
@@ -3143,6 +3252,901 @@ impl LearningRepository for SqliteLearningRepository {
         tx.commit().await.map_err(database_error)?;
         Ok(())
     }
+
+    async fn get_setting_json(&self, key: &str) -> Result<Option<Value>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let raw: Option<(String,)> =
+            sqlx::query_as("SELECT value_json FROM app_settings WHERE key = ?")
+                .bind(key)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+        raw.map(|(raw,)| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))
+    }
+
+    async fn list_mistakes(
+        &self,
+        filter: &MistakeFilter,
+    ) -> Result<Page<MistakeItem>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, MistakeRow>(
+            "SELECT m.id, m.question_id, m.question_version_id, q.stem, q.type AS question_type, \
+                    q.difficulty, q.bank_id, m.wrong_count, m.first_wrong_at, m.last_wrong_at, \
+                    m.last_answer_id, m.last_grading_id, m.last_session_id, m.user_note, \
+                    m.mastered, m.mastered_at, m.created_at, m.updated_at \
+             FROM mistakes m JOIN questions q ON q.id = m.question_id \
+             WHERE q.deleted_at IS NULL \
+               AND (?1 IS NULL OR m.mastered = ?1) \
+               AND (?2 IS NULL OR q.bank_id = ?2) \
+               AND (?3 IS NULL OR q.type = ?3) \
+             ORDER BY m.last_wrong_at DESC, m.id DESC",
+        )
+        .bind(
+            filter
+                .mastered
+                .map(|value| if value { 1_i64 } else { 0_i64 }),
+        )
+        .bind(filter.bank_id.as_deref())
+        .bind(filter.question_type.as_deref())
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let items = rows
+            .into_iter()
+            .map(|row| MistakeItem {
+                id: row.id,
+                question_id: row.question_id,
+                question_version_id: row.question_version_id,
+                stem: row.stem,
+                question_type: row.question_type,
+                difficulty: row.difficulty,
+                bank_id: row.bank_id,
+                wrong_count: row.wrong_count,
+                first_wrong_at: row.first_wrong_at,
+                last_wrong_at: row.last_wrong_at,
+                last_answer_id: row.last_answer_id,
+                last_grading_id: row.last_grading_id,
+                last_session_id: row.last_session_id,
+                user_note: row.user_note,
+                mastered: row.mastered != 0,
+                mastered_at: row.mastered_at,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            })
+            .collect::<Vec<_>>();
+        Ok(paginate(items, filter.page, filter.page_size))
+    }
+
+    async fn update_mistake(
+        &self,
+        mistake_id: &str,
+        mastered: Option<bool>,
+        note: Option<String>,
+        now: i64,
+    ) -> Result<MistakeItem, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let exists: Option<(String, i64)> =
+            sqlx::query_as("SELECT question_id, mastered FROM mistakes WHERE id = ?")
+                .bind(mistake_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        let Some((_, current_mastered)) = exists else {
+            return Err(RepositoryError::NotFound("错题不存在".to_owned()));
+        };
+        let note_update = note.map(|note| {
+            let trimmed = note.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        });
+        if let Some(note) = note_update.as_ref().and_then(|value| value.as_ref()) {
+            if note.chars().count() > 1_000 {
+                return Err(RepositoryError::InvalidData("错题备注过长".to_owned()));
+            }
+        }
+        if let Some(mastered) = mastered {
+            let mastered_at = if mastered { Some(now) } else { None };
+            sqlx::query(
+                "UPDATE mistakes SET mastered = ?, mastered_at = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(if mastered { 1_i64 } else { 0_i64 })
+            .bind(mastered_at)
+            .bind(now)
+            .bind(mistake_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        }
+        if let Some(note) = note_update {
+            sqlx::query("UPDATE mistakes SET user_note = ?, updated_at = ? WHERE id = ?")
+                .bind(note)
+                .bind(now)
+                .bind(mistake_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        }
+        let _ = current_mastered;
+        let item = mistake_by_id(&mut *tx, mistake_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(item)
+    }
+
+    async fn list_favorites(
+        &self,
+        filter: &FavoriteFilter,
+    ) -> Result<Page<FavoriteItem>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, FavoriteRow>(
+            "SELECT f.id, f.question_id, v.id AS question_version_id, q.stem, \
+                    q.type AS question_type, q.difficulty, q.bank_id, f.note, f.created_at, \
+                    f.updated_at \
+             FROM favorites f JOIN questions q ON q.id = f.question_id \
+             JOIN question_versions v ON v.question_id = q.id \
+               AND v.version_no = q.current_version_no \
+             WHERE q.deleted_at IS NULL AND q.review_status = 'approved' AND q.status = 'active' \
+               AND (?1 IS NULL OR q.bank_id = ?1) \
+               AND (?2 IS NULL OR q.type = ?2) \
+               AND (?3 IS NULL OR f.question_id = ?3) \
+             ORDER BY f.created_at DESC, f.id DESC",
+        )
+        .bind(filter.bank_id.as_deref())
+        .bind(filter.question_type.as_deref())
+        .bind(filter.question_id.as_deref())
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let items = rows
+            .into_iter()
+            .map(|row| FavoriteItem {
+                id: row.id,
+                question_id: row.question_id,
+                question_version_id: row.question_version_id,
+                stem: row.stem,
+                question_type: row.question_type,
+                difficulty: row.difficulty,
+                bank_id: row.bank_id,
+                note: row.note,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            })
+            .collect::<Vec<_>>();
+        Ok(paginate(items, filter.page, filter.page_size))
+    }
+
+    async fn create_favorite(
+        &self,
+        question_id: &str,
+        note: Option<String>,
+        now: i64,
+    ) -> Result<FavoriteItem, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let visible: Option<(String,)> = sqlx::query_as(
+            "SELECT id FROM questions WHERE id = ? AND review_status = 'approved' \
+             AND status = 'active' AND deleted_at IS NULL",
+        )
+        .bind(question_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if visible.is_none() {
+            return Err(RepositoryError::NotFound("题目不可见".to_owned()));
+        }
+        let existing: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM favorites WHERE question_id = ?")
+                .bind(question_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if existing.is_some() {
+            return Err(RepositoryError::Conflict("题目已收藏".to_owned()));
+        }
+        let note = note
+            .map(|note| note.trim().to_owned())
+            .filter(|note| !note.is_empty());
+        if let Some(note) = &note {
+            if note.chars().count() > 1_000 {
+                return Err(RepositoryError::InvalidData("收藏备注过长".to_owned()));
+            }
+        }
+        let id = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO favorites (id, question_id, note, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(question_id)
+        .bind(&note)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let item = favorite_by_id(&mut *tx, &id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(item)
+    }
+
+    async fn update_favorite(
+        &self,
+        favorite_id: &str,
+        note: Option<String>,
+        now: i64,
+    ) -> Result<FavoriteItem, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM favorites WHERE id = ?")
+            .bind(favorite_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        if exists.is_none() {
+            return Err(RepositoryError::NotFound("收藏不存在".to_owned()));
+        }
+        if let Some(note) = note {
+            let note = {
+                let trimmed = note.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            };
+            if let Some(note) = &note {
+                if note.chars().count() > 1_000 {
+                    return Err(RepositoryError::InvalidData("收藏备注过长".to_owned()));
+                }
+            }
+            sqlx::query("UPDATE favorites SET note = ?, updated_at = ? WHERE id = ?")
+                .bind(&note)
+                .bind(now)
+                .bind(favorite_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        }
+        let item = favorite_by_id(&mut *tx, favorite_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(item)
+    }
+
+    async fn delete_favorite(&self, favorite_id: &str) -> Result<bool, RepositoryError> {
+        let deleted = sqlx::query("DELETE FROM favorites WHERE id = ?")
+            .bind(favorite_id)
+            .execute(self.database.pool())
+            .await
+            .map_err(database_error)?;
+        Ok(deleted.rows_affected() == 1)
+    }
+
+    async fn list_reviews(
+        &self,
+        filter: &ReviewFilter,
+    ) -> Result<Page<ReviewItem>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let due_cutoff = filter.due_before.unwrap_or_else(aqb_common::now_ms);
+        let rows = sqlx::query_as::<_, ReviewRow>(
+            "SELECT s.id, s.question_id, s.question_version_id, q.stem, q.type AS question_type, \
+                    q.difficulty, q.bank_id, s.due_at, s.interval_days, s.ease_factor, \
+                    s.repetitions, s.lapses, s.mastery_level, s.last_reviewed_at, \
+                    s.last_quality, s.last_answer_id, s.last_grading_id, s.status, \
+                    s.manual_mastered, s.manual_mastered_at, s.created_at, s.updated_at, \
+                    v.snapshot_json \
+             FROM review_schedules s JOIN questions q ON q.id = s.question_id \
+             LEFT JOIN question_versions v ON v.id = s.question_version_id \
+             WHERE q.deleted_at IS NULL \
+               AND (?1 IS NULL OR s.status = ?1) \
+               AND (?2 IS NULL OR s.due_at >= ?2) \
+               AND (?3 IS NULL OR s.due_at <= ?3) \
+               AND (?4 = 0 OR (s.status <> 'paused' AND s.due_at <= ?5)) \
+               AND (?6 = 0 OR s.status <> 'paused') \
+               AND (?7 IS NULL OR s.mastery_level = ?7) \
+               AND (?8 IS NULL OR s.question_id = ?8) \
+               AND (?9 IS NULL OR q.bank_id = ?9) \
+             ORDER BY s.due_at ASC, s.id ASC",
+        )
+        .bind(filter.status.as_deref())
+        .bind(filter.due_after)
+        .bind(filter.due_before)
+        .bind(if filter.due_only == Some(true) {
+            1_i64
+        } else {
+            0_i64
+        })
+        .bind(due_cutoff)
+        .bind(if filter.exclude_paused == Some(true) {
+            1_i64
+        } else {
+            0_i64
+        })
+        .bind(filter.mastery_level)
+        .bind(filter.question_id.as_deref())
+        .bind(filter.bank_id.as_deref())
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let mut items = Vec::new();
+        for row in rows {
+            if let Some(knowledge_point) = filter.knowledge_point_id.as_deref() {
+                if !review_row_matches_knowledge_point(&row, knowledge_point)? {
+                    continue;
+                }
+            }
+            items.push(review_item_from_row(row));
+        }
+        Ok(paginate(items, filter.page, filter.page_size))
+    }
+
+    async fn review_summary(&self, now: i64) -> Result<ReviewSummary, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let timezone = setting_string(&mut *conn, "stats.timezone", "Asia/Shanghai").await?;
+        let include_exams = setting_bool(&mut *conn, "review.include_exams", false).await?;
+        let rows = sqlx::query_as::<_, ReviewRow>(
+            "SELECT s.id, s.question_id, s.question_version_id, q.stem, q.type AS question_type, \
+                    q.difficulty, q.bank_id, s.due_at, s.interval_days, s.ease_factor, \
+                    s.repetitions, s.lapses, s.mastery_level, s.last_reviewed_at, \
+                    s.last_quality, s.last_answer_id, s.last_grading_id, s.status, \
+                    s.manual_mastered, s.manual_mastered_at, s.created_at, s.updated_at, \
+                    v.snapshot_json \
+             FROM review_schedules s JOIN questions q ON q.id = s.question_id \
+             LEFT JOIN question_versions v ON v.id = s.question_version_id \
+             WHERE q.deleted_at IS NULL",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let offset = aqb_application::learning::time::timezone_offset_minutes(&timezone);
+        let day_start = aqb_application::learning::time::local_day_start_ms(now, offset);
+        let day_end = aqb_application::learning::time::local_day_end_ms(now, offset);
+        let mut summary = ReviewSummary {
+            due_now: 0,
+            due_today: 0,
+            overdue: 0,
+            next_due_at: None,
+            active_count: 0,
+            paused_count: 0,
+            mastered_count: 0,
+            policy: Sm2Policy {
+                initial_interval_days: 1.0,
+                ease_default: 2.5,
+                min_ease: 1.3,
+                mastered_interval_days: 21.0,
+            },
+            include_exams,
+            timezone,
+        };
+        for row in rows {
+            match row.status.as_str() {
+                "paused" => summary.paused_count += 1,
+                "mastered" => summary.mastered_count += 1,
+                _ => summary.active_count += 1,
+            }
+            if row.status == "paused" {
+                continue;
+            }
+            if row.due_at <= now {
+                summary.due_now += 1;
+            }
+            if row.due_at >= day_start && row.due_at < day_end {
+                summary.due_today += 1;
+            }
+            if row.due_at < day_start {
+                summary.overdue += 1;
+            }
+            if row.due_at > now {
+                summary.next_due_at = Some(match summary.next_due_at {
+                    Some(current) => current.min(row.due_at),
+                    None => row.due_at,
+                });
+            }
+        }
+        Ok(summary)
+    }
+
+    async fn get_review(&self, schedule_id: &str) -> Result<Option<ReviewItem>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let row = sqlx::query_as::<_, ReviewRow>(
+            "SELECT s.id, s.question_id, s.question_version_id, q.stem, q.type AS question_type, \
+                    q.difficulty, q.bank_id, s.due_at, s.interval_days, s.ease_factor, \
+                    s.repetitions, s.lapses, s.mastery_level, s.last_reviewed_at, \
+                    s.last_quality, s.last_answer_id, s.last_grading_id, s.status, \
+                    s.manual_mastered, s.manual_mastered_at, s.created_at, s.updated_at, \
+                    v.snapshot_json \
+             FROM review_schedules s JOIN questions q ON q.id = s.question_id \
+             LEFT JOIN question_versions v ON v.id = s.question_version_id \
+             WHERE s.id = ? AND q.deleted_at IS NULL",
+        )
+        .bind(schedule_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        Ok(row.map(review_item_from_row))
+    }
+
+    async fn list_review_events(
+        &self,
+        query: &ReviewEventQuery,
+    ) -> Result<Page<ReviewEventView>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, ReviewEventRow>(
+            "SELECT id, schedule_id, question_id, question_version_id, answer_id, grading_id, \
+                    event_kind, event_key, quality, interval_before, ease_before, \
+                    repetitions_before, lapses_before, mastery_before, status_before, \
+                    interval_after, ease_after, repetitions_after, lapses_after, mastery_after, \
+                    status_after, due_after, created_at \
+             FROM review_events \
+             WHERE (?1 IS NULL OR question_id = ?1) \
+               AND (?2 IS NULL OR created_at >= ?2) \
+               AND (?3 IS NULL OR created_at < ?3) \
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(query.question_id.as_deref())
+        .bind(query.from_ms)
+        .bind(query.to_ms)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let items = rows
+            .into_iter()
+            .filter(|row| {
+                query.schedules.is_empty()
+                    || query.schedules.iter().any(|id| id == &row.schedule_id)
+            })
+            .map(review_event_view)
+            .collect::<Vec<_>>();
+        Ok(paginate(items, query.page, query.page_size))
+    }
+
+    async fn apply_review_action(
+        &self,
+        plan: ReviewActionPlan,
+    ) -> Result<ReviewItem, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        let state = sqlx::query_as::<_, ReviewScheduleStateRow>(
+            "SELECT s.id, s.question_id, s.question_version_id, s.due_at, s.interval_days, \
+                    s.ease_factor, s.repetitions, s.lapses, s.mastery_level, \
+                    s.status, s.manual_mastered, s.manual_mastered_at \
+             FROM review_schedules s JOIN questions q ON q.id = s.question_id \
+             WHERE s.id = ? AND q.deleted_at IS NULL",
+        )
+        .bind(&plan.schedule_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some(state) = state else {
+            return Err(RepositoryError::NotFound("复习记录不存在".to_owned()));
+        };
+        let mut status = state.status.clone();
+        let mut manual_mastered = state.manual_mastered != 0;
+        let mut manual_mastered_at = state.manual_mastered_at;
+        let mut due_at = state.due_at;
+        match plan.action {
+            ReviewAction::Pause => {
+                if status == "paused" {
+                    return Err(RepositoryError::Conflict("复习已处于暂停状态".to_owned()));
+                }
+                status = "paused".to_owned();
+            }
+            ReviewAction::Resume => {
+                if status != "paused" {
+                    return Err(RepositoryError::Conflict("复习未暂停".to_owned()));
+                }
+                status = if manual_mastered || state.interval_days >= 21.0 {
+                    "mastered".to_owned()
+                } else {
+                    "active".to_owned()
+                };
+            }
+            ReviewAction::Master => {
+                if !matches!(status.as_str(), "active" | "mastered") {
+                    return Err(RepositoryError::Conflict(
+                        "当前复习状态不能标记掌握".to_owned(),
+                    ));
+                }
+                manual_mastered = true;
+                manual_mastered_at = Some(plan.now);
+                status = "mastered".to_owned();
+            }
+            ReviewAction::Reopen => {
+                if status != "mastered" {
+                    return Err(RepositoryError::Conflict(
+                        "只有已掌握记录可以重新学习".to_owned(),
+                    ));
+                }
+                manual_mastered = false;
+                manual_mastered_at = None;
+                status = "active".to_owned();
+                due_at = plan.now;
+            }
+        }
+        sqlx::query(
+            "UPDATE review_schedules SET status = ?, manual_mastered = ?, manual_mastered_at = ?, \
+                    due_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&status)
+        .bind(if manual_mastered { 1_i64 } else { 0_i64 })
+        .bind(manual_mastered_at)
+        .bind(due_at)
+        .bind(plan.now)
+        .bind(&plan.schedule_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let event_key = format!("manual:{}", Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO review_events \
+             (id, schedule_id, question_id, question_version_id, event_kind, event_key, quality, \
+              interval_before, ease_before, repetitions_before, lapses_before, mastery_before, \
+              status_before, interval_after, ease_after, repetitions_after, lapses_after, \
+              mastery_after, status_after, due_after, created_at) \
+             VALUES (?, ?, ?, ?, 'manual', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&state.id)
+        .bind(&state.question_id)
+        .bind(&state.question_version_id)
+        .bind(&event_key)
+        .bind(state.interval_days)
+        .bind(state.ease_factor)
+        .bind(state.repetitions)
+        .bind(state.lapses)
+        .bind(state.mastery_level)
+        .bind(&state.status)
+        .bind(state.interval_days)
+        .bind(state.ease_factor)
+        .bind(state.repetitions)
+        .bind(state.lapses)
+        .bind(state.mastery_level)
+        .bind(&status)
+        .bind(due_at)
+        .bind(plan.now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let item = get_review_item_conn(&mut *tx, &plan.schedule_id).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(item)
+    }
+
+    async fn select_review_question_ids(
+        &self,
+        question_ids: &[String],
+        knowledge_point_ids: &[String],
+        due_before: Option<i64>,
+        due_after: Option<i64>,
+        exclude_paused: bool,
+        limit: i64,
+    ) -> Result<Vec<String>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, ReviewRow>(
+            "SELECT s.id, s.question_id, s.question_version_id, q.stem, q.type AS question_type, \
+                    q.difficulty, q.bank_id, s.due_at, s.interval_days, s.ease_factor, \
+                    s.repetitions, s.lapses, s.mastery_level, s.last_reviewed_at, \
+                    s.last_quality, s.last_answer_id, s.last_grading_id, s.status, \
+                    s.manual_mastered, s.manual_mastered_at, s.created_at, s.updated_at, \
+                    v.snapshot_json \
+             FROM review_schedules s JOIN questions q ON q.id = s.question_id \
+             LEFT JOIN question_versions v ON v.id = s.question_version_id \
+             WHERE q.deleted_at IS NULL AND q.review_status = 'approved' \
+               AND q.status = 'active' \
+               AND (?1 IS NULL OR s.due_at <= ?1) \
+               AND (?2 IS NULL OR s.due_at >= ?2) \
+               AND (?3 = 0 OR s.status <> 'paused') \
+             ORDER BY s.due_at ASC, s.id ASC",
+        )
+        .bind(due_before)
+        .bind(due_after)
+        .bind(if exclude_paused { 1_i64 } else { 0_i64 })
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let mut selected = Vec::new();
+        for row in rows {
+            if !question_ids.is_empty() && !question_ids.iter().any(|id| id == &row.question_id) {
+                continue;
+            }
+            if !knowledge_point_ids.is_empty()
+                && !knowledge_point_ids
+                    .iter()
+                    .any(|id| review_row_matches_knowledge_point(&row, id).unwrap_or(false))
+            {
+                continue;
+            }
+            selected.push(row.question_id);
+            if selected.len() as i64 >= limit {
+                break;
+            }
+        }
+        Ok(selected)
+    }
+}
+
+fn paginate<T>(items: Vec<T>, page: i64, page_size: i64) -> Page<T> {
+    let total = items.len() as i64;
+    let page = page.max(1);
+    let page_size = page_size.clamp(1, 100);
+    let start = ((page - 1) * page_size) as usize;
+    Page {
+        items: items
+            .into_iter()
+            .skip(start)
+            .take(page_size as usize)
+            .collect(),
+        total,
+        page,
+        page_size,
+    }
+}
+
+fn review_item_from_row(row: ReviewRow) -> ReviewItem {
+    ReviewItem {
+        id: row.id,
+        question_id: row.question_id,
+        question_version_id: row.question_version_id,
+        stem: row.stem,
+        question_type: row.question_type,
+        difficulty: row.difficulty,
+        bank_id: row.bank_id,
+        due_at: row.due_at,
+        interval_days: row.interval_days,
+        ease_factor: row.ease_factor,
+        repetitions: row.repetitions,
+        lapses: row.lapses,
+        mastery_level: row.mastery_level,
+        last_reviewed_at: row.last_reviewed_at,
+        last_quality: row.last_quality,
+        last_answer_id: row.last_answer_id,
+        last_grading_id: row.last_grading_id,
+        status: row.status,
+        manual_mastered: row.manual_mastered != 0,
+        manual_mastered_at: row.manual_mastered_at,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }
+}
+
+fn review_event_view(row: ReviewEventRow) -> ReviewEventView {
+    ReviewEventView {
+        id: row.id,
+        schedule_id: row.schedule_id,
+        question_id: row.question_id,
+        question_version_id: row.question_version_id,
+        answer_id: row.answer_id,
+        grading_id: row.grading_id,
+        event_kind: row.event_kind,
+        event_key: row.event_key,
+        quality: row.quality,
+        interval_before: row.interval_before,
+        ease_before: row.ease_before,
+        repetitions_before: row.repetitions_before,
+        lapses_before: row.lapses_before,
+        mastery_before: row.mastery_before,
+        status_before: row.status_before,
+        interval_after: row.interval_after,
+        ease_after: row.ease_after,
+        repetitions_after: row.repetitions_after,
+        lapses_after: row.lapses_after,
+        mastery_after: row.mastery_after,
+        status_after: row.status_after,
+        due_after: row.due_after,
+        created_at: row.created_at,
+    }
+}
+
+fn review_row_matches_knowledge_point(
+    row: &ReviewRow,
+    knowledge_point_id: &str,
+) -> Result<bool, RepositoryError> {
+    let Some(raw) = row.snapshot_json.as_deref() else {
+        return Ok(false);
+    };
+    let snapshot: QuestionVersionSnapshot = serde_json::from_str(raw)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    Ok(snapshot
+        .knowledge_points
+        .iter()
+        .any(|point| point.id == knowledge_point_id))
+}
+
+async fn mistake_by_id(
+    conn: &mut SqliteConnection,
+    mistake_id: &str,
+) -> Result<MistakeItem, RepositoryError> {
+    let row = sqlx::query_as::<_, MistakeRow>(
+        "SELECT m.id, m.question_id, m.question_version_id, q.stem, q.type AS question_type, \
+                q.difficulty, q.bank_id, m.wrong_count, m.first_wrong_at, m.last_wrong_at, \
+                m.last_answer_id, m.last_grading_id, m.last_session_id, m.user_note, \
+                m.mastered, m.mastered_at, m.created_at, m.updated_at \
+         FROM mistakes m JOIN questions q ON q.id = m.question_id WHERE m.id = ?",
+    )
+    .bind(mistake_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let Some(row) = row else {
+        return Err(RepositoryError::NotFound("错题不存在".to_owned()));
+    };
+    Ok(MistakeItem {
+        id: row.id,
+        question_id: row.question_id,
+        question_version_id: row.question_version_id,
+        stem: row.stem,
+        question_type: row.question_type,
+        difficulty: row.difficulty,
+        bank_id: row.bank_id,
+        wrong_count: row.wrong_count,
+        first_wrong_at: row.first_wrong_at,
+        last_wrong_at: row.last_wrong_at,
+        last_answer_id: row.last_answer_id,
+        last_grading_id: row.last_grading_id,
+        last_session_id: row.last_session_id,
+        user_note: row.user_note,
+        mastered: row.mastered != 0,
+        mastered_at: row.mastered_at,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    })
+}
+
+async fn favorite_by_id(
+    conn: &mut SqliteConnection,
+    favorite_id: &str,
+) -> Result<FavoriteItem, RepositoryError> {
+    let row = sqlx::query_as::<_, FavoriteRow>(
+        "SELECT f.id, f.question_id, v.id AS question_version_id, q.stem, \
+                q.type AS question_type, q.difficulty, q.bank_id, f.note, f.created_at, \
+                f.updated_at \
+         FROM favorites f JOIN questions q ON q.id = f.question_id \
+         JOIN question_versions v ON v.question_id = q.id \
+           AND v.version_no = q.current_version_no \
+         WHERE f.id = ?",
+    )
+    .bind(favorite_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let Some(row) = row else {
+        return Err(RepositoryError::NotFound("收藏不存在".to_owned()));
+    };
+    Ok(FavoriteItem {
+        id: row.id,
+        question_id: row.question_id,
+        question_version_id: row.question_version_id,
+        stem: row.stem,
+        question_type: row.question_type,
+        difficulty: row.difficulty,
+        bank_id: row.bank_id,
+        note: row.note,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    })
+}
+
+async fn get_review_item_conn(
+    conn: &mut SqliteConnection,
+    schedule_id: &str,
+) -> Result<ReviewItem, RepositoryError> {
+    let row = sqlx::query_as::<_, ReviewRow>(
+        "SELECT s.id, s.question_id, s.question_version_id, q.stem, q.type AS question_type, \
+                q.difficulty, q.bank_id, s.due_at, s.interval_days, s.ease_factor, \
+                s.repetitions, s.lapses, s.mastery_level, s.last_reviewed_at, \
+                s.last_quality, s.last_answer_id, s.last_grading_id, s.status, \
+                s.manual_mastered, s.manual_mastered_at, s.created_at, s.updated_at, \
+                v.snapshot_json \
+         FROM review_schedules s JOIN questions q ON q.id = s.question_id \
+         LEFT JOIN question_versions v ON v.id = s.question_version_id \
+         WHERE s.id = ?",
+    )
+    .bind(schedule_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let Some(row) = row else {
+        return Err(RepositoryError::NotFound("复习记录不存在".to_owned()));
+    };
+    Ok(review_item_from_row(row))
+}
+
+async fn setting_string(
+    conn: &mut SqliteConnection,
+    key: &str,
+    default: &str,
+) -> Result<String, RepositoryError> {
+    let raw: Option<(String,)> =
+        sqlx::query_as("SELECT value_json FROM app_settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let Some((raw,)) = raw else {
+        return Ok(default.to_owned());
+    };
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    Ok(value.as_str().unwrap_or(default).to_owned())
+}
+
+async fn setting_bool(
+    conn: &mut SqliteConnection,
+    key: &str,
+    default: bool,
+) -> Result<bool, RepositoryError> {
+    let raw: Option<(String,)> =
+        sqlx::query_as("SELECT value_json FROM app_settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let Some((raw,)) = raw else {
+        return Ok(default);
+    };
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    Ok(value.as_bool().unwrap_or(default))
 }
 
 async fn recompute_mistakes(

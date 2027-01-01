@@ -494,3 +494,261 @@ pub struct AnswerAttachmentsResult {
     pub answer_id: String,
     pub attachments: Vec<AttachmentView>,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MistakeFilter {
+    pub mastered: Option<bool>,
+    pub bank_id: Option<String>,
+    pub question_type: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for MistakeFilter {
+    fn default() -> Self {
+        Self {
+            mastered: None,
+            bank_id: None,
+            question_type: None,
+            page: 1,
+            page_size: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MistakeItem {
+    pub id: String,
+    pub question_id: String,
+    pub question_version_id: Option<String>,
+    pub stem: String,
+    pub question_type: String,
+    pub difficulty: String,
+    pub bank_id: String,
+    pub wrong_count: i64,
+    pub first_wrong_at: i64,
+    pub last_wrong_at: i64,
+    pub last_answer_id: Option<String>,
+    pub last_grading_id: Option<String>,
+    pub last_session_id: Option<String>,
+    pub user_note: Option<String>,
+    pub mastered: bool,
+    pub mastered_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UpdateMistakeRequest {
+    pub mastered: Option<bool>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FavoriteFilter {
+    pub bank_id: Option<String>,
+    pub question_type: Option<String>,
+    pub question_id: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for FavoriteFilter {
+    fn default() -> Self {
+        Self {
+            bank_id: None,
+            question_type: None,
+            question_id: None,
+            page: 1,
+            page_size: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FavoriteItem {
+    pub id: String,
+    pub question_id: String,
+    pub question_version_id: String,
+    pub stem: String,
+    pub question_type: String,
+    pub difficulty: String,
+    pub bank_id: String,
+    pub note: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateFavoriteRequest {
+    pub question_id: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UpdateFavoriteRequest {
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewFilter {
+    pub status: Option<String>,
+    pub due_before: Option<i64>,
+    pub due_after: Option<i64>,
+    pub due_only: Option<bool>,
+    pub exclude_paused: Option<bool>,
+    pub mastery_level: Option<i64>,
+    pub knowledge_point_id: Option<String>,
+    pub question_id: Option<String>,
+    pub bank_id: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for ReviewFilter {
+    fn default() -> Self {
+        Self {
+            status: None,
+            due_before: None,
+            due_after: None,
+            due_only: None,
+            exclude_paused: None,
+            mastery_level: None,
+            knowledge_point_id: None,
+            question_id: None,
+            bank_id: None,
+            page: 1,
+            page_size: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewItem {
+    pub id: String,
+    pub question_id: String,
+    pub question_version_id: Option<String>,
+    pub stem: String,
+    pub question_type: String,
+    pub difficulty: String,
+    pub bank_id: String,
+    pub due_at: i64,
+    pub interval_days: f64,
+    pub ease_factor: f64,
+    pub repetitions: i64,
+    pub lapses: i64,
+    pub mastery_level: i64,
+    pub last_reviewed_at: Option<i64>,
+    pub last_quality: Option<i64>,
+    pub last_answer_id: Option<String>,
+    pub last_grading_id: Option<String>,
+    pub status: String,
+    pub manual_mastered: bool,
+    pub manual_mastered_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sm2Policy {
+    pub initial_interval_days: f64,
+    pub ease_default: f64,
+    pub min_ease: f64,
+    pub mastered_interval_days: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewSummary {
+    pub due_now: i64,
+    pub due_today: i64,
+    pub overdue: i64,
+    pub next_due_at: Option<i64>,
+    pub active_count: i64,
+    pub paused_count: i64,
+    pub mastered_count: i64,
+    pub policy: Sm2Policy,
+    pub include_exams: bool,
+    pub timezone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewEventView {
+    pub id: String,
+    pub schedule_id: String,
+    pub question_id: String,
+    pub question_version_id: Option<String>,
+    pub answer_id: Option<String>,
+    pub grading_id: Option<String>,
+    pub event_kind: String,
+    pub event_key: String,
+    pub quality: Option<i64>,
+    pub interval_before: Option<f64>,
+    pub ease_before: Option<f64>,
+    pub repetitions_before: Option<i64>,
+    pub lapses_before: Option<i64>,
+    pub mastery_before: Option<i64>,
+    pub status_before: Option<String>,
+    pub interval_after: f64,
+    pub ease_after: f64,
+    pub repetitions_after: i64,
+    pub lapses_after: i64,
+    pub mastery_after: i64,
+    pub status_after: String,
+    pub due_after: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReviewEventFilter {
+    pub schedules: Vec<String>,
+    pub question_id: Option<String>,
+    pub from_date: Option<String>,
+    pub to_date: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewDetail {
+    pub review: ReviewItem,
+    pub events: Vec<ReviewEventView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateReviewSessionRequest {
+    pub mode: String,
+    #[serde(default)]
+    pub question_ids: Vec<String>,
+    #[serde(default)]
+    pub knowledge_point_ids: Vec<String>,
+    #[serde(default = "default_review_limit")]
+    pub limit: i64,
+    #[serde(default = "default_include_overdue")]
+    pub include_overdue: bool,
+}
+
+fn default_review_limit() -> i64 {
+    20
+}
+
+fn default_include_overdue() -> bool {
+    true
+}
+
+impl Default for CreateReviewSessionRequest {
+    fn default() -> Self {
+        Self {
+            mode: "due".to_owned(),
+            question_ids: Vec::new(),
+            knowledge_point_ids: Vec::new(),
+            limit: default_review_limit(),
+            include_overdue: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewSessionResult {
+    pub session: PracticeSessionDetail,
+    pub created: bool,
+}
