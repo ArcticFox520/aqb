@@ -24,9 +24,11 @@ publish = false
 aqb-api = { path = "crates/aqb-api" }
 aqb-application = { path = "crates/aqb-application" }
 aqb-common = { path = "crates/aqb-common" }
+aqb-domain = { path = "crates/aqb-domain" }
 aqb-infrastructure = { path = "crates/aqb-infrastructure" }
 aqb-security = { path = "crates/aqb-security" }
 anyhow = "1.0"
+async-trait = "0.1.96"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
 directories = "6.0.0"

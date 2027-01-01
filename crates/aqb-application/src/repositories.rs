@@ -1,0 +1,85 @@
+use aqb_domain::{AppSetting, BackupRecord, BackupStatus, Job, JobStatus, NewBackupRecord, NewJob};
+use async_trait::async_trait;
+use serde_json::Value;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum RepositoryError {
+    #[error("repository backend error: {0}")]
+    Backend(String),
+    #[error("invalid persisted value: {0}")]
+    InvalidData(String),
+    #[error("repository conflict: {0}")]
+    Conflict(String),
+}
+
+#[async_trait]
+pub trait SettingsRepository: Send + Sync {
+    async fn get(&self, key: &str) -> Result<Option<AppSetting>, RepositoryError>;
+    async fn list(&self) -> Result<Vec<AppSetting>, RepositoryError>;
+    async fn upsert(
+        &self,
+        key: &str,
+        value: &Value,
+        category: &str,
+        description: Option<&str>,
+    ) -> Result<AppSetting, RepositoryError>;
+    async fn delete(&self, key: &str) -> Result<bool, RepositoryError>;
+}
+
+#[async_trait]
+pub trait JobRepository: Send + Sync {
+    async fn enqueue(&self, job: &NewJob) -> Result<Job, RepositoryError>;
+    async fn get(&self, id: &str) -> Result<Option<Job>, RepositoryError>;
+    async fn list_recent(&self, limit: i64) -> Result<Vec<Job>, RepositoryError>;
+    async fn claim_next(
+        &self,
+        worker_id: &str,
+        lease_expires_at: i64,
+        now_ms: i64,
+    ) -> Result<Option<Job>, RepositoryError>;
+    async fn complete(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        status: JobStatus,
+        result: Option<&Value>,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError>;
+    async fn fail(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        error_code: &str,
+        error_message: &str,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError>;
+    async fn cancel(&self, id: &str, now_ms: i64) -> Result<Option<Job>, RepositoryError>;
+}
+
+#[async_trait]
+pub trait BackupRepository: Send + Sync {
+    async fn create(&self, record: &NewBackupRecord) -> Result<BackupRecord, RepositoryError>;
+    async fn get(&self, id: &str) -> Result<Option<BackupRecord>, RepositoryError>;
+    async fn list(
+        &self,
+        limit: i64,
+        include_deleted: bool,
+    ) -> Result<Vec<BackupRecord>, RepositoryError>;
+    async fn update_status(
+        &self,
+        id: &str,
+        status: BackupStatus,
+        size_bytes: Option<i64>,
+        sha256: Option<&str>,
+        error_message: Option<&str>,
+        completed_at: Option<i64>,
+    ) -> Result<Option<BackupRecord>, RepositoryError>;
+    async fn mark_deleted(
+        &self,
+        id: &str,
+        now_ms: i64,
+    ) -> Result<Option<BackupRecord>, RepositoryError>;
+}

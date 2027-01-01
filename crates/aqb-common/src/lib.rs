@@ -2,8 +2,17 @@
 
 use thiserror::Error;
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 /// Stable product name exposed by the server and the desktop shell.
 pub const APP_NAME: &str = "AQB Next";
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 /// Stable API/application error codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

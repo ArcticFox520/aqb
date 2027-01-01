@@ -2,6 +2,8 @@
 
 use aqb_common::{AppInfo, HealthReport, HealthStatus};
 
+pub mod repositories;
+
 /// Shared application context created by both the Axum server and Tauri desktop.
 #[derive(Debug, Clone)]
 pub struct Application {

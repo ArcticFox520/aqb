@@ -124,6 +124,10 @@ name = "aqb-application"
 version = "0.1.0"
 dependencies = [
  "aqb-common",
+ "aqb-domain",
+ "async-trait",
+ "serde_json",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -151,17 +155,27 @@ version = "0.1.0"
 [[package]]
 name = "aqb-domain"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "aqb-infrastructure"
 version = "0.1.0"
 dependencies = [
+ "aqb-application",
+ "aqb-common",
+ "aqb-domain",
  "aqb-security",
+ "async-trait",
  "directories",
+ "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.30",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -200,6 +214,17 @@ dependencies = [
  "event-listener-strategy",
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "async-trait"
+version = "0.1.96"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6491e096401d419d2abba99a285e935e36e791093ff7cb9ce1fc2f45ee595ae6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.15",
 ]
 
 [[package]]

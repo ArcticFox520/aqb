@@ -9,6 +9,7 @@ use thiserror::Error;
 
 pub mod database;
 pub mod paths;
+pub mod repositories;
 
 pub use database::{Database, StorageError};
 pub use paths::DataPaths;
