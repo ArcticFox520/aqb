@@ -1,6 +1,6 @@
 # AQB Next Phase 4 设计：资料与 AI
 
-- 状态：待用户批准（批准后进入 `docs/PHASE_4_PLAN.md`）
+- 状态：**已完成**（2027-01-01；实现、门禁、真实 HTTP/Tauri 运行取证与独立审查见 [PHASE_4_REPORT.md](PHASE_4_REPORT.md)）
 - 日期：2027-01-01
 - 分支：`phase-4-documents-ai`（基于 `main` `9e16791`）
 - 依据：`AGENT_EXECUTION.md` 第 5/8/10/11/12/13/14/18 节；`docs/MIGRATION_PLAN.md` Phase 4；`docs/DOMAIN_SPECIFICATION.md` 2.2/2.3/3.3/3.4/5.8/5.9/5.13；`docs/FEATURE_MATRIX.md` B/C 类；`docs/PHASE_3_REPORT.md` 延期项

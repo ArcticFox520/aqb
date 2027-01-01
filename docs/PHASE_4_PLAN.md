@@ -1,5 +1,7 @@
 # AQB Next Phase 4 实施计划：资料和 AI
 
+> 状态：**已完成**（2027-01-01）。实现、全量门禁、真实 HTTP/Tauri 运行取证与独立整分支审查见 [PHASE_4_REPORT.md](PHASE_4_REPORT.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. 本计划采用会话内 native 执行 + 结束前独立整分支审查。
 
 **Goal:** 交付本地优先的资料解析/OCR、持久化任务 worker、AI Provider/Model/绑定/探测/用量、知识点提取、题目生成、人工审核、来源选择，以及对应的 HTTP/Tauri/Web 页面。
@@ -618,14 +620,14 @@ assert!(validate_upload_format("x.pdf", b"\x89PNG\r\n\x1a\n").is_err());
 - Possibly fixtures under `crates/aqb-document/tests/fixtures/` or scripts in `/tmp` only（不提交临时证据）
 
 **Steps:**
-- [ ] 安装并记录 Poppler/Tesseract/语言包（Debian 包名/版本/许可证/离线安装）；用真实 fixture 执行 PDF/DOCX/PPTX/XLSX/图片解析/OCR，运行可选真实引擎测试并记录。
-- [ ] 启动隔离数据根 server（最终代码），用本地假 OpenAI-compatible 服务完成 provider/绑定/资料解析/OCR/知识点提取/题目生成/审核/任务取消/重启恢复/同步 API 全流程，核对数据库（迁移 5、文档/页/chunks/生成/审核/usage/jobs）与日志脱敏；保存摘要。
-- [ ] Tauri debug no-bundle 构建并在 Xvfb + openbox + D-Bus 下用隔离 app-data 启动；验证/截图 `/documents`、`/documents/:id`、`/generate`、`/generations/:id`、`/ai/providers`、`/jobs` 等真实页面；不使用 Wayland。
-- [ ] 检查无 legacy 路径 diff、无 TODO/FIXME（排除 node_modules/dist/target）、`git diff --check`；`AGENT_EXECUTION.md` 未动。
-- [ ] 独立整分支审查（fresh subagent）针对 `main..phase-4-documents-ai`，只报 Critical/Important；修复并加入回归测试；rerun 全量。
-- [ ] 全量门禁：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`pnpm install --frozen-lockfile`、Web lint/typecheck/test/build、Tauri debug no-bundle；记录精确测试数量/日志。
-- [ ] 报告按 AGENT §18 十节写入：阶段目标/完成/新增文件/修改/架构/测试/结果/未完成/已知问题/下一阶段；记录引擎版本/许可证/离线、审查结果、延期项（Office 内嵌 OCR/公式、子集解析、FTS、SSE、异步导入导出、OpenAPI、真实 AI 凭据、Settings 完整配置、物理删除）。
-- [ ] 更新 README/计划/设计状态；提交 `docs: add phase 4 report and verification`；收尾执行 `executing-plans` ledger/task-done，最后等待用户确认后合并（不自动 push/merge）。
+- [x] 安装并记录 Poppler/Tesseract/语言包（Debian 包名/版本/许可证/离线安装）；用真实 fixture 执行 PDF/DOCX/PPTX/XLSX/图片解析/OCR，运行可选真实引擎测试并记录。
+- [x] 启动隔离数据根 server（最终代码），用本地假 OpenAI-compatible 服务完成 provider/绑定/资料解析/OCR/知识点提取/题目生成/审核/任务取消/重启恢复/同步 API 全流程，核对数据库（迁移 5、文档/页/chunks/生成/审核/usage/jobs）与日志脱敏；保存摘要。
+- [x] Tauri debug no-bundle 构建并在 Xvfb + openbox + D-Bus 下用隔离 app-data 启动；验证/截图 `/documents`、`/documents/:id`、`/generate`、`/generations/:id`、`/ai/providers`、`/jobs` 等真实页面；不使用 Wayland。
+- [x] 检查无 legacy 路径 diff、无 TODO/FIXME（排除 node_modules/dist/target）、`git diff --check`；`AGENT_EXECUTION.md` 未动。
+- [x] 独立整分支审查（fresh subagent）针对 `main..phase-4-documents-ai`，只报 Critical/Important；修复并加入回归测试；rerun 全量。
+- [x] 全量门禁：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`pnpm install --frozen-lockfile`、Web lint/typecheck/test/build、Tauri debug no-bundle；记录精确测试数量/日志。
+- [x] 报告按 AGENT §18 十节写入：阶段目标/完成/新增文件/修改/架构/测试/结果/未完成/已知问题/下一阶段；记录引擎版本/许可证/离线、审查结果、延期项（Office 内嵌 OCR/公式、子集解析、FTS、SSE、异步导入导出、OpenAPI、真实 AI 凭据、Settings 完整配置、物理删除）。
+- [x] 更新 README/计划/设计状态；提交 `docs: add phase 4 report and verification`；收尾执行 `executing-plans` ledger/task-done，最后等待用户确认后合并（不自动 push/merge）。
 
 **Verification:**
 - 每个任务完成后在 ledger 记录决策；最终用 `rg`/git diff/测试输出核对，不照抄未验证数字。
