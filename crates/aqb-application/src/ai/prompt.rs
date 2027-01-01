@@ -1,6 +1,7 @@
+use aqb_domain::content::QuestionVersionSnapshot;
 use serde_json::Value;
 
-use super::client::AiMessage;
+use super::client::{AiImagePart, AiMessage};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnowledgeChunk {
@@ -27,8 +28,31 @@ pub struct GenerationPromptInput {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextGradingPrompt {
+    pub question: QuestionVersionSnapshot,
+    pub answer_text: String,
+    pub max_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageGradingPrompt {
+    pub question: QuestionVersionSnapshot,
+    pub answer_text: String,
+    pub max_score: f64,
+    pub images: Vec<AiImagePart>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageRecognitionPrompt {
+    pub images: Vec<AiImagePart>,
+}
+
 pub trait AiPromptBuilder: Send + Sync {
     fn knowledge_extraction_messages(&self, prompt: &KnowledgeExtractionPrompt) -> Vec<AiMessage>;
     fn generation_messages(&self, input: &GenerationPromptInput) -> Vec<AiMessage>;
+    fn text_grading_messages(&self, prompt: &TextGradingPrompt) -> Vec<AiMessage>;
+    fn image_grading_messages(&self, prompt: &ImageGradingPrompt) -> Vec<AiMessage>;
+    fn image_recognition_messages(&self, prompt: &ImageRecognitionPrompt) -> Vec<AiMessage>;
     fn parse_json_object(&self, raw: &str) -> Result<Value, String>;
 }

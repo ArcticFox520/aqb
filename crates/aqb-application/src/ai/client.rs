@@ -22,9 +22,17 @@ pub struct AiConnection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiImagePart {
+    pub media_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiMessage {
     pub role: String,
     pub content: String,
+    #[serde(default)]
+    pub images: Vec<AiImagePart>,
 }
 
 impl AiMessage {
@@ -32,6 +40,7 @@ impl AiMessage {
         Self {
             role: "system".to_owned(),
             content: content.into(),
+            images: Vec::new(),
         }
     }
 
@@ -39,6 +48,15 @@ impl AiMessage {
         Self {
             role: "user".to_owned(),
             content: content.into(),
+            images: Vec::new(),
+        }
+    }
+
+    pub fn user_with_images(content: impl Into<String>, images: Vec<AiImagePart>) -> Self {
+        Self {
+            role: "user".to_owned(),
+            content: content.into(),
+            images,
         }
     }
 }

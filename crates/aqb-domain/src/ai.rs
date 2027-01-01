@@ -8,6 +8,9 @@ use serde_json::Value;
 pub enum AiPurpose {
     KnowledgeExtraction,
     QuestionGeneration,
+    TextGrading,
+    ImageRecognition,
+    ImageGrading,
 }
 
 impl AiPurpose {
@@ -15,6 +18,9 @@ impl AiPurpose {
         match self {
             Self::KnowledgeExtraction => "knowledge_extraction",
             Self::QuestionGeneration => "question_generation",
+            Self::TextGrading => "text_grading",
+            Self::ImageRecognition => "image_recognition",
+            Self::ImageGrading => "image_grading",
         }
     }
 
@@ -22,6 +28,9 @@ impl AiPurpose {
         match value {
             "knowledge_extraction" => Some(Self::KnowledgeExtraction),
             "question_generation" => Some(Self::QuestionGeneration),
+            "text_grading" => Some(Self::TextGrading),
+            "image_recognition" => Some(Self::ImageRecognition),
+            "image_grading" => Some(Self::ImageGrading),
             _ => None,
         }
     }

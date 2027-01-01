@@ -617,9 +617,29 @@ impl AiClient for OpenAiCompatibleClient {
             .messages
             .into_iter()
             .map(|message| {
+                let content = if message.images.is_empty() {
+                    json!(message.content)
+                } else {
+                    let mut parts = vec![json!({
+                        "type": "text",
+                        "text": message.content,
+                    })];
+                    for image in message.images {
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!(
+                                    "data:{};base64,{}",
+                                    image.media_type, image.data_base64
+                                )
+                            }
+                        }));
+                    }
+                    Value::Array(parts)
+                };
                 json!({
                     "role": message.role,
-                    "content": message.content,
+                    "content": content,
                 })
             })
             .collect();

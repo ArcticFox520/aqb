@@ -479,9 +479,48 @@ impl AiService {
         request_type: &str,
         attempts: &[AiAttemptUsage],
     ) -> Result<(), AiError> {
+        self.persist_usage(
+            connection,
+            request_type,
+            Some(generation_id),
+            "generation",
+            generation_id,
+            attempts,
+        )
+        .await
+    }
+
+    pub async fn record_usage_for_entity(
+        &self,
+        connection: &AiConnection,
+        request_type: &str,
+        related_entity_type: &str,
+        related_entity_id: &str,
+        attempts: &[AiAttemptUsage],
+    ) -> Result<(), AiError> {
+        self.persist_usage(
+            connection,
+            request_type,
+            None,
+            related_entity_type,
+            related_entity_id,
+            attempts,
+        )
+        .await
+    }
+
+    async fn persist_usage(
+        &self,
+        connection: &AiConnection,
+        request_type: &str,
+        generation_job_id: Option<&str>,
+        related_entity_type: &str,
+        related_entity_id: &str,
+        attempts: &[AiAttemptUsage],
+    ) -> Result<(), AiError> {
         for attempt in attempts {
             let record = AiUsageRecord {
-                generation_job_id: Some(generation_id.to_owned()),
+                generation_job_id: generation_job_id.map(str::to_owned),
                 provider_id: connection.provider_id.clone(),
                 model_id: connection.model_id.clone(),
                 provider_name: connection.provider_name.clone(),
@@ -498,8 +537,8 @@ impl AiService {
                 error_code: attempt.error_code.clone(),
                 error_message: attempt.error_message.clone(),
                 upstream_request_id: attempt.upstream_request_id.clone(),
-                related_entity_type: Some("generation".to_owned()),
-                related_entity_id: Some(generation_id.to_owned()),
+                related_entity_type: Some(related_entity_type.to_owned()),
+                related_entity_id: Some(related_entity_id.to_owned()),
                 metadata: attempt.metadata.clone(),
             };
             self.repository.insert_usage(&record, now_ms()).await?;
@@ -791,6 +830,9 @@ fn known_bindings(object: &Map<String, Value>) -> BTreeMap<String, Option<String
     for purpose in [
         AiPurpose::KnowledgeExtraction,
         AiPurpose::QuestionGeneration,
+        AiPurpose::TextGrading,
+        AiPurpose::ImageRecognition,
+        AiPurpose::ImageGrading,
     ] {
         bindings.insert(
             purpose.as_str().to_owned(),

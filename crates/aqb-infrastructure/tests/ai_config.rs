@@ -10,8 +10,8 @@ use aqb_application::ai::{
 };
 use aqb_application::repositories::SettingsRepository;
 use aqb_domain::{
-    AiCapability, AiCapabilityKind, AiCapabilitySource, AiProbeStatus, AiTestStatus, AiUsageRecord,
-    AiUsageStatus,
+    AiCapability, AiCapabilityKind, AiCapabilitySource, AiProbeStatus, AiPurpose, AiTestStatus,
+    AiUsageRecord, AiUsageStatus,
 };
 use aqb_infrastructure::ai::{SecretApiKeyStore, SqliteAiRepository};
 use aqb_infrastructure::repositories::SqliteSettingsRepository;
@@ -548,6 +548,9 @@ async fn bindings_validate_enabled_models_and_force_delete() {
     assert_eq!(default.models.len(), 3);
     assert_eq!(default.bindings.get("knowledge_extraction"), Some(&None));
     assert_eq!(default.bindings.get("question_generation"), Some(&None));
+    assert_eq!(default.bindings.get("text_grading"), Some(&None));
+    assert_eq!(default.bindings.get("image_recognition"), Some(&None));
+    assert_eq!(default.bindings.get("image_grading"), Some(&None));
     assert!(!default.bindings.contains_key("future_purpose"));
 
     harness
@@ -698,6 +701,47 @@ async fn bindings_validate_enabled_models_and_force_delete() {
     assert_eq!(stored.value["future_purpose"], json!("model-1"));
     let after = harness.service.get_bindings().await.expect("bindings");
     assert!(after.models.is_empty());
+}
+
+#[tokio::test]
+async fn learning_usage_records_the_related_answer() {
+    let harness = setup().await;
+    let provider = create_provider(&harness, "Usage Provider").await;
+    let model = create_model(&harness, &provider.id, "usage-model").await;
+    let connection = harness
+        .service
+        .resolve_connection(AiPurpose::TextGrading, Some(&model.id))
+        .await
+        .expect("resolve connection");
+
+    harness
+        .service
+        .record_usage_for_entity(
+            &connection,
+            "text_grading",
+            "practice_answer",
+            "answer-1",
+            &[attempt(
+                "text_grading",
+                AiUsageStatus::Success,
+                Some(200),
+                None,
+            )],
+        )
+        .await
+        .expect("record usage");
+
+    let page = harness
+        .service
+        .usage(AiUsageFilter::default())
+        .await
+        .expect("usage page");
+    assert_eq!(page.total, 1);
+    let item = &page.items[0];
+    assert_eq!(item.request_type, "text_grading");
+    assert_eq!(item.related_entity_type.as_deref(), Some("practice_answer"));
+    assert_eq!(item.related_entity_id.as_deref(), Some("answer-1"));
+    assert!(item.generation_job_id.is_none());
 }
 
 #[tokio::test]

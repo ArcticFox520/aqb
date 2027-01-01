@@ -119,21 +119,19 @@ fn document_and_generation_status_roundtrip() {
 }
 
 #[test]
-fn ai_purpose_only_exposes_phase4_purposes() {
-    assert_eq!(
-        AiPurpose::parse("knowledge_extraction"),
-        Some(AiPurpose::KnowledgeExtraction)
-    );
-    assert_eq!(
-        AiPurpose::parse("question_generation"),
-        Some(AiPurpose::QuestionGeneration)
-    );
+fn ai_purpose_exposes_content_and_learning_purposes() {
+    for (raw, purpose) in [
+        ("knowledge_extraction", AiPurpose::KnowledgeExtraction),
+        ("question_generation", AiPurpose::QuestionGeneration),
+        ("text_grading", AiPurpose::TextGrading),
+        ("image_recognition", AiPurpose::ImageRecognition),
+        ("image_grading", AiPurpose::ImageGrading),
+    ] {
+        assert_eq!(AiPurpose::parse(raw), Some(purpose));
+        assert_eq!(purpose.as_str(), raw);
+    }
     assert_eq!(AiPurpose::parse("document_analysis"), None);
-    assert_eq!(AiPurpose::parse("text_grading"), None);
-    assert_eq!(
-        AiPurpose::KnowledgeExtraction.as_str(),
-        "knowledge_extraction"
-    );
+    assert_eq!(AiPurpose::parse("future_purpose"), None);
 }
 
 #[test]

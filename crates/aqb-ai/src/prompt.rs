@@ -1,6 +1,8 @@
 use aqb_application::ai::{
-    AiMessage, AiPromptBuilder, GenerationPromptInput, KnowledgeExtractionPrompt,
+    AiMessage, AiPromptBuilder, GenerationPromptInput, ImageGradingPrompt, ImageRecognitionPrompt,
+    KnowledgeExtractionPrompt, TextGradingPrompt,
 };
+use aqb_domain::content::QuestionVersionSnapshot;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Default)]
@@ -64,9 +66,70 @@ impl AiPromptBuilder for DefaultPromptBuilder {
         ]
     }
 
+    fn text_grading_messages(&self, prompt: &TextGradingPrompt) -> Vec<AiMessage> {
+        let question = grading_question(&prompt.question);
+        vec![
+            AiMessage::system(
+                "你是一名严谨的阅卷助手。只输出一个 JSON 对象，不要输出解释或 Markdown。\
+                 格式为 {\"score\":0,\"reason\":\"...\",\"scoring_points\":[{\"point\":\"...\",\"score\":0,\"reason\":\"...\"}],\
+                 \"loss_reason\":\"...\",\"suggestions\":\"...\",\"confidence\":0.0}。\
+                 score 必须在 0 到 max_score 之间；必须基于题目、标准答案、评分标准和学生答案评分；\
+                 无法确定时降低 confidence，不要编造内容。",
+            ),
+            AiMessage::user(format!(
+                "max_score: {}\nquestion: {}\nstudent_answer:\n{}",
+                prompt.max_score, question, prompt.answer_text
+            )),
+        ]
+    }
+
+    fn image_grading_messages(&self, prompt: &ImageGradingPrompt) -> Vec<AiMessage> {
+        let question = grading_question(&prompt.question);
+        vec![
+            AiMessage::system(
+                "你是一名严谨的阅卷助手。只输出一个 JSON 对象，不要输出解释或 Markdown。\
+                 格式为 {\"score\":0,\"reason\":\"...\",\"scoring_points\":[{\"point\":\"...\",\"score\":0,\"reason\":\"...\"}],\
+                 \"loss_reason\":\"...\",\"suggestions\":\"...\",\"confidence\":0.0}。\
+                 score 必须在 0 到 max_score 之间；必须结合题目、标准答案、评分标准、学生文本和图片内容评分；\
+                 图片无法辨认时降低 confidence，不要编造内容。",
+            ),
+            AiMessage::user_with_images(
+                format!(
+                    "max_score: {}\nquestion: {}\nstudent_answer:\n{}",
+                    prompt.max_score, question, prompt.answer_text
+                ),
+                prompt.images.clone(),
+            ),
+        ]
+    }
+
+    fn image_recognition_messages(&self, prompt: &ImageRecognitionPrompt) -> Vec<AiMessage> {
+        vec![
+            AiMessage::system(
+                "你是一名 OCR 转写助手。只转写图片中可见文字，不解答题目，不补充图片中没有的内容。\
+                 只输出一个 JSON 对象，格式为 {\"text\":\"...\"}；没有可辨认文字时输出 {\"text\":\"\"}。",
+            ),
+            AiMessage::user_with_images(
+                "请转写这些图片中的全部文字：",
+                prompt.images.clone(),
+            ),
+        ]
+    }
+
     fn parse_json_object(&self, raw: &str) -> Result<Value, String> {
         parse_json_object_text(raw)
     }
+}
+
+fn grading_question(question: &QuestionVersionSnapshot) -> Value {
+    serde_json::json!({
+        "type": question.question_type.as_str(),
+        "stem": &question.stem,
+        "options": &question.options,
+        "answer_json": &question.answer_json,
+        "reference_answer": &question.reference_answer,
+        "scoring_rubric": &question.scoring_rubric,
+    })
 }
 
 pub(crate) fn parse_json_object_text(raw: &str) -> Result<Value, String> {

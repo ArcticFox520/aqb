@@ -105,6 +105,27 @@ impl AiPromptBuilder for FakePromptBuilder {
         vec![AiMessage::user("question generation prompt")]
     }
 
+    fn text_grading_messages(
+        &self,
+        _prompt: &aqb_application::ai::TextGradingPrompt,
+    ) -> Vec<AiMessage> {
+        Vec::new()
+    }
+
+    fn image_grading_messages(
+        &self,
+        _prompt: &aqb_application::ai::ImageGradingPrompt,
+    ) -> Vec<AiMessage> {
+        Vec::new()
+    }
+
+    fn image_recognition_messages(
+        &self,
+        _prompt: &aqb_application::ai::ImageRecognitionPrompt,
+    ) -> Vec<AiMessage> {
+        Vec::new()
+    }
+
     fn parse_json_object(&self, raw: &str) -> Result<Value, String> {
         serde_json::from_str(raw).map_err(|error| error.to_string())
     }

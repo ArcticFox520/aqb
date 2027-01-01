@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use aqb_ai::{DefaultPromptBuilder, OpenAiCompatibleClient};
 use aqb_application::ai::{
-    AiChatRequest, AiClient, AiClientError, AiClientErrorKind, AiConnection, AiMessage,
-    AiProbeCheck, AiPromptBuilder, GenerationPromptInput, KnowledgeChunk,
-    KnowledgeExtractionPrompt,
+    AiChatRequest, AiClient, AiClientError, AiClientErrorKind, AiConnection, AiImagePart,
+    AiMessage, AiProbeCheck, AiPromptBuilder, GenerationPromptInput, ImageGradingPrompt,
+    ImageRecognitionPrompt, KnowledgeChunk, KnowledgeExtractionPrompt, TextGradingPrompt,
 };
+use aqb_domain::content::{Difficulty, QuestionSource, QuestionType, QuestionVersionSnapshot};
 use aqb_domain::{
     AiCapabilityKind, AiCapabilitySource, AiProbeStatus, AiTestStatus, AiUsageStatus,
 };
@@ -589,4 +590,121 @@ async fn missing_server_is_retryable_network_error() {
         .all(|usage| usage.status == AiUsageStatus::Error
             && usage.error_code.as_deref() == Some("network")));
     assert!(!error.message.contains("sk-key"));
+}
+
+#[tokio::test]
+async fn chat_serializes_image_messages_as_content_parts() {
+    let state = Arc::new(ChatState::new("hello"));
+    let server = start_chat_server(state.clone()).await;
+    let connection = make_connection(&server, Some("test-model"), Some("sk-test"), 0);
+    let result = OpenAiCompatibleClient::new()
+        .chat(
+            &connection,
+            AiChatRequest {
+                messages: vec![
+                    AiMessage::system("sys"),
+                    AiMessage::user_with_images(
+                        "look",
+                        vec![AiImagePart {
+                            media_type: "image/png".to_owned(),
+                            data_base64: "QUJD".to_owned(),
+                        }],
+                    ),
+                ],
+                json_mode: false,
+                temperature: None,
+                max_tokens: None,
+            },
+        )
+        .await
+        .expect("chat");
+    assert_eq!(result.content, "hello");
+
+    let requests = state.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body["messages"][0]["content"], json!("sys"));
+    let parts = requests[0].body["messages"][1]["content"]
+        .as_array()
+        .expect("content parts");
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["type"], json!("text"));
+    assert_eq!(parts[0]["text"], json!("look"));
+    assert_eq!(parts[1]["type"], json!("image_url"));
+    assert_eq!(
+        parts[1]["image_url"]["url"],
+        json!("data:image/png;base64,QUJD")
+    );
+}
+
+fn prompt_snapshot() -> QuestionVersionSnapshot {
+    QuestionVersionSnapshot {
+        snapshot_version: 1,
+        bank_id: "bank-1".to_owned(),
+        category_id: None,
+        question_type: QuestionType::ShortAnswer,
+        stem: "Explain the answer".to_owned(),
+        options: Vec::new(),
+        answer_json: Some(json!("42")),
+        reference_answer: Some("forty-two".to_owned()),
+        explanation: None,
+        difficulty: Difficulty::Medium,
+        default_score: 5.0,
+        scoring_rubric: Vec::new(),
+        knowledge_points: Vec::new(),
+        tags: Vec::new(),
+        source: QuestionSource {
+            document_id: Some("doc-secret".to_owned()),
+            page_numbers: vec![3],
+            snapshot: None,
+            excerpt: None,
+        },
+    }
+}
+
+#[test]
+fn prompt_builder_builds_grading_and_recognition_messages() {
+    let builder = DefaultPromptBuilder;
+    let text = builder.text_grading_messages(&TextGradingPrompt {
+        question: prompt_snapshot(),
+        answer_text: "student answer".to_owned(),
+        max_score: 5.0,
+    });
+    let combined = text
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(combined.contains("Explain the answer"));
+    assert!(combined.contains("student answer"));
+    assert!(combined.contains("max_score"));
+    assert!(combined.contains("\"score\""));
+    assert!(!combined.contains("doc-secret"));
+
+    let images = vec![AiImagePart {
+        media_type: "image/png".to_owned(),
+        data_base64: "QUJD".to_owned(),
+    }];
+    let image_messages = builder.image_grading_messages(&ImageGradingPrompt {
+        question: prompt_snapshot(),
+        answer_text: "student answer".to_owned(),
+        max_score: 5.0,
+        images: images.clone(),
+    });
+    assert!(
+        image_messages
+            .iter()
+            .any(|message| message.images == images),
+        "image grading prompt must attach the images"
+    );
+
+    let recognition = builder.image_recognition_messages(&ImageRecognitionPrompt {
+        images: images.clone(),
+    });
+    assert!(recognition.iter().any(|message| message.images == images));
+    let recognition_text = recognition
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(recognition_text.contains("\"text\""));
 }
