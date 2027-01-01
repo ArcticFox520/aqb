@@ -2,6 +2,9 @@
 #![allow(clippy::too_many_arguments)]
 
 use aqb_application::content::{CategoryFilter, KnowledgePointFilter, TaxonomyRepository};
+use aqb_application::generation::{
+    KnowledgePointSummary, KnowledgePointUpsertSummary, PreparedKnowledgePoint,
+};
 use aqb_application::repositories::RepositoryError;
 use aqb_domain::content::{
     BankStatus, Category, KnowledgeOrigin, KnowledgePoint, KnowledgeStatus, QuestionBank,
@@ -201,6 +204,198 @@ async fn ensure_bank(
         return Err(RepositoryError::InvalidData("题库不存在".to_owned()));
     }
     Ok(())
+}
+
+pub(crate) async fn upsert_ai_root_knowledge_points(
+    connection: &mut sqlx::SqliteConnection,
+    bank_id: &str,
+    generation_id: &str,
+    document_id: &str,
+    points: &[PreparedKnowledgePoint],
+    now_ms: i64,
+) -> Result<KnowledgePointUpsertSummary, RepositoryError> {
+    let mut summary = KnowledgePointUpsertSummary {
+        created: 0,
+        existing: 0,
+        points: Vec::with_capacity(points.len()),
+    };
+    for point in points {
+        let existing = find_active_root_point(connection, bank_id, &point.name).await?;
+        if let Some(existing) = existing {
+            let summary_point = merge_existing_point(
+                connection,
+                existing,
+                point,
+                generation_id,
+                document_id,
+                now_ms,
+            )
+            .await?;
+            summary.existing += 1;
+            summary.points.push(summary_point);
+            continue;
+        }
+        let id = Uuid::new_v4().to_string();
+        let pages_json = optional_pages_json(&point.page_numbers)?;
+        let inserted = sqlx::query(
+            "INSERT INTO knowledge_points \
+             (id, bank_id, parent_id, name, description, origin, source_ai_job_id, \
+              source_document_id, source_page_numbers_json, source_excerpt, status, \
+              sort_order, revision, created_at, updated_at) \
+             VALUES (?, ?, NULL, ?, ?, 'ai', ?, ?, ?, ?, 'active', 0, 1, ?, ?) \
+             ON CONFLICT(bank_id, name) \
+             WHERE parent_id IS NULL AND deleted_at IS NULL AND status = 'active' \
+             DO NOTHING",
+        )
+        .bind(&id)
+        .bind(bank_id)
+        .bind(&point.name)
+        .bind(point.description.as_deref())
+        .bind(generation_id)
+        .bind(document_id)
+        .bind(pages_json)
+        .bind(point.source_excerpt.as_deref())
+        .bind(now_ms)
+        .bind(now_ms)
+        .execute(&mut *connection)
+        .await
+        .map_err(database_error)?;
+        if inserted.rows_affected() == 1 {
+            summary.created += 1;
+            summary.points.push(KnowledgePointSummary {
+                id,
+                name: point.name.clone(),
+                created: true,
+            });
+        } else {
+            let existing = find_active_root_point(connection, bank_id, &point.name)
+                .await?
+                .ok_or_else(|| RepositoryError::Conflict("知识点名称冲突".to_owned()))?;
+            let summary_point = merge_existing_point(
+                connection,
+                existing,
+                point,
+                generation_id,
+                document_id,
+                now_ms,
+            )
+            .await?;
+            summary.existing += 1;
+            summary.points.push(summary_point);
+        }
+    }
+    Ok(summary)
+}
+
+async fn find_active_root_point(
+    connection: &mut sqlx::SqliteConnection,
+    bank_id: &str,
+    name: &str,
+) -> Result<Option<KnowledgePointRow>, RepositoryError> {
+    sqlx::query_as::<_, KnowledgePointRow>(
+        "SELECT * FROM knowledge_points \
+         WHERE bank_id = ? AND parent_id IS NULL AND name = ? \
+           AND status = 'active' AND deleted_at IS NULL",
+    )
+    .bind(bank_id)
+    .bind(name)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database_error)
+}
+
+async fn merge_existing_point(
+    connection: &mut sqlx::SqliteConnection,
+    existing: KnowledgePointRow,
+    point: &PreparedKnowledgePoint,
+    generation_id: &str,
+    document_id: &str,
+    now_ms: i64,
+) -> Result<KnowledgePointSummary, RepositoryError> {
+    let mut description = existing.description.clone();
+    let mut source_ai_job_id = existing.source_ai_job_id.clone();
+    let mut source_document_id = existing.source_document_id.clone();
+    let mut source_page_numbers: Vec<i64> = existing
+        .source_page_numbers_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?
+        .unwrap_or_default();
+    let mut source_excerpt = existing.source_excerpt.clone();
+    let mut changed = false;
+
+    if is_blank(description.as_deref()) {
+        if let Some(value) = point
+            .description
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            description = Some(value.to_owned());
+            changed = true;
+        }
+    }
+    if source_ai_job_id.is_none() {
+        source_ai_job_id = Some(generation_id.to_owned());
+        changed = true;
+    }
+    if source_document_id.is_none() {
+        source_document_id = Some(document_id.to_owned());
+        changed = true;
+    }
+    if source_page_numbers.is_empty() && !point.page_numbers.is_empty() {
+        source_page_numbers = point.page_numbers.clone();
+        changed = true;
+    }
+    if is_blank(source_excerpt.as_deref()) {
+        if let Some(value) = point
+            .source_excerpt
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            source_excerpt = Some(value.to_owned());
+            changed = true;
+        }
+    }
+    if changed {
+        let pages_json = optional_pages_json(&source_page_numbers)?;
+        sqlx::query(
+            "UPDATE knowledge_points \
+             SET description = ?, source_ai_job_id = ?, source_document_id = ?, \
+                 source_page_numbers_json = ?, source_excerpt = ?, \
+                 revision = revision + 1, updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(description)
+        .bind(source_ai_job_id)
+        .bind(source_document_id)
+        .bind(pages_json)
+        .bind(source_excerpt)
+        .bind(now_ms)
+        .bind(&existing.id)
+        .execute(&mut *connection)
+        .await
+        .map_err(database_error)?;
+    }
+    Ok(KnowledgePointSummary {
+        id: existing.id,
+        name: existing.name,
+        created: false,
+    })
+}
+
+fn is_blank(value: Option<&str>) -> bool {
+    value.map(str::trim).unwrap_or("").is_empty()
+}
+
+fn optional_pages_json(pages: &[i64]) -> Result<Option<String>, RepositoryError> {
+    if pages.is_empty() {
+        Ok(None)
+    } else {
+        serde_json::to_string(pages)
+            .map(Some)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))
+    }
 }
 
 async fn ensure_category_parent(

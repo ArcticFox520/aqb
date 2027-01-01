@@ -9,3 +9,4 @@ mod taxonomy;
 
 pub use codec::SpreadsheetQuestionCodec;
 pub use repository::SqliteContentRepository;
+pub(crate) use taxonomy::upsert_ai_root_knowledge_points;

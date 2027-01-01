@@ -9,6 +9,7 @@ use async_trait::async_trait;
 pub mod ai;
 pub mod content;
 pub mod document;
+pub mod generation;
 pub mod jobs;
 pub mod repositories;
 

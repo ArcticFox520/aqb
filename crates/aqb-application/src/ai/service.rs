@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::content::Page;
 use crate::repositories::SettingsRepository;
 
-use super::client::{AiClient, AiConnection, AiProbeCheck, AiProbeReport};
+use super::client::{AiAttemptUsage, AiClient, AiConnection, AiProbeCheck, AiProbeReport};
 use super::dto::{
     manual_capabilities, AiBindingsView, AiModelView, AiProbeRequest, AiProbeResult,
     AiProviderView, AiUsageFilter, AiUsageView, CreateModel, CreateProvider, UpdateModel,
@@ -470,6 +470,41 @@ impl AiService {
             page: page.page,
             page_size: page.page_size,
         })
+    }
+
+    pub async fn persist_generation_usage(
+        &self,
+        connection: &AiConnection,
+        generation_id: &str,
+        request_type: &str,
+        attempts: &[AiAttemptUsage],
+    ) -> Result<(), AiError> {
+        for attempt in attempts {
+            let record = AiUsageRecord {
+                generation_job_id: Some(generation_id.to_owned()),
+                provider_id: connection.provider_id.clone(),
+                model_id: connection.model_id.clone(),
+                provider_name: connection.provider_name.clone(),
+                model_name: connection.model_name.clone(),
+                request_type: request_type.to_owned(),
+                status: attempt.status,
+                request_at: attempt.request_at,
+                response_at: attempt.response_at,
+                latency_ms: attempt.latency_ms,
+                http_status: attempt.http_status,
+                prompt_tokens: attempt.prompt_tokens,
+                completion_tokens: attempt.completion_tokens,
+                total_tokens: attempt.total_tokens,
+                error_code: attempt.error_code.clone(),
+                error_message: attempt.error_message.clone(),
+                upstream_request_id: attempt.upstream_request_id.clone(),
+                related_entity_type: Some("generation".to_owned()),
+                related_entity_id: Some(generation_id.to_owned()),
+                metadata: attempt.metadata.clone(),
+            };
+            self.repository.insert_usage(&record, now_ms()).await?;
+        }
+        Ok(())
     }
 
     pub async fn resolve_connection(

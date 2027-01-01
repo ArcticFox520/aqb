@@ -13,6 +13,7 @@ pub mod content;
 pub mod database;
 pub mod document;
 pub mod files;
+pub mod generation;
 pub mod paths;
 pub mod repositories;
 pub mod secrets;
@@ -22,6 +23,7 @@ pub use backup::{BackupError, BackupFileEntry, BackupManifest, BackupOptions, Ba
 pub use database::{Database, StorageError};
 pub use document::{FileDocumentFileStore, SqliteDocumentRepository};
 pub use files::{FileStorage, FileStorageError, StorageArea, StoredFile};
+pub use generation::SqliteGenerationRepository;
 pub use paths::DataPaths;
 pub use secrets::{SecretError, SecretStore};
 
