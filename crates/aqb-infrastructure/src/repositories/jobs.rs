@@ -1,6 +1,8 @@
+use aqb_application::content::Page;
+use aqb_application::jobs::{JobFailureOutcome, JobFilter};
 use aqb_application::repositories::{JobRepository, RepositoryError};
 use aqb_common::now_ms;
-use aqb_domain::{Job, JobKind, JobStatus, NewJob};
+use aqb_domain::{Job, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::FromRow;
@@ -46,6 +48,38 @@ struct JobRow {
     updated_at: i64,
     started_at: Option<i64>,
     finished_at: Option<i64>,
+}
+
+#[derive(FromRow)]
+struct JobLogRow {
+    id: String,
+    job_id: String,
+    level: String,
+    message: String,
+    details_json: Option<String>,
+    created_at: i64,
+}
+
+impl JobLogRow {
+    fn into_domain(self) -> Result<JobLog, RepositoryError> {
+        let level = JobLogLevel::parse(&self.level).ok_or_else(|| {
+            RepositoryError::InvalidData(format!("unknown job log level {}", self.level))
+        })?;
+        let details = self
+            .details_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        Ok(JobLog {
+            id: self.id,
+            job_id: self.job_id,
+            level,
+            message: self.message,
+            details,
+            created_at: self.created_at,
+        })
+    }
 }
 
 impl JobRow {
@@ -151,6 +185,234 @@ impl JobRepository for SqliteJobRepository {
         rows.into_iter().map(JobRow::into_domain).collect()
     }
 
+    async fn list(&self, filter: &JobFilter) -> Result<Page<Job>, RepositoryError> {
+        let page = filter.page.max(1);
+        let page_size = filter.page_size.clamp(1, 200);
+        let offset = (page - 1) * page_size;
+        let kind = filter.kind.map(JobKind::as_str);
+        let status = filter.status.map(JobStatus::as_str);
+        let related_type = filter.related_entity_type.as_deref();
+        let related_id = filter.related_entity_id.as_deref();
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM jobs \
+             WHERE (? IS NULL OR kind = ?) \
+               AND (? IS NULL OR status = ?) \
+               AND (? IS NULL OR related_entity_type = ?) \
+               AND (? IS NULL OR related_entity_id = ?)",
+        )
+        .bind(kind)
+        .bind(kind)
+        .bind(status)
+        .bind(status)
+        .bind(related_type)
+        .bind(related_type)
+        .bind(related_id)
+        .bind(related_id)
+        .fetch_one(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, JobRow>(
+            "SELECT * FROM jobs \
+             WHERE (? IS NULL OR kind = ?) \
+               AND (? IS NULL OR status = ?) \
+               AND (? IS NULL OR related_entity_type = ?) \
+               AND (? IS NULL OR related_entity_id = ?) \
+             ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+        )
+        .bind(kind)
+        .bind(kind)
+        .bind(status)
+        .bind(status)
+        .bind(related_type)
+        .bind(related_type)
+        .bind(related_id)
+        .bind(related_id)
+        .bind(page_size)
+        .bind(offset)
+        .fetch_all(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        Ok(Page {
+            items: rows
+                .into_iter()
+                .map(JobRow::into_domain)
+                .collect::<Result<_, _>>()?,
+            total,
+            page,
+            page_size,
+        })
+    }
+
+    async fn list_logs(
+        &self,
+        job_id: &str,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Page<JobLog>, RepositoryError> {
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page - 1) * page_size;
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM job_logs WHERE job_id = ?")
+            .bind(job_id)
+            .fetch_one(self.database.pool())
+            .await
+            .map_err(database_error)?;
+        let rows = sqlx::query_as::<_, JobLogRow>(
+            "SELECT id, job_id, level, message, details_json, created_at \
+             FROM job_logs WHERE job_id = ? \
+             ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?",
+        )
+        .bind(job_id)
+        .bind(page_size)
+        .bind(offset)
+        .fetch_all(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        Ok(Page {
+            items: rows
+                .into_iter()
+                .map(JobLogRow::into_domain)
+                .collect::<Result<_, _>>()?,
+            total,
+            page,
+            page_size,
+        })
+    }
+
+    async fn append_log(
+        &self,
+        job_id: &str,
+        level: JobLogLevel,
+        message: &str,
+        details: Option<&Value>,
+        now_ms: i64,
+    ) -> Result<JobLog, RepositoryError> {
+        let id = Uuid::new_v4().to_string();
+        let details_json = details
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query(
+            "INSERT INTO job_logs (id, job_id, level, message, details_json, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(job_id)
+        .bind(level.as_str())
+        .bind(message)
+        .bind(details_json)
+        .bind(now_ms)
+        .execute(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        Ok(JobLog {
+            id,
+            job_id: job_id.to_owned(),
+            level,
+            message: message.to_owned(),
+            details: details.cloned(),
+            created_at: now_ms,
+        })
+    }
+
+    async fn update_progress(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        progress: i32,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError> {
+        let progress = progress.clamp(0, 100);
+        let updated = sqlx::query(
+            "UPDATE jobs SET progress = ?, updated_at = ? \
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
+        )
+        .bind(progress)
+        .bind(now_ms)
+        .bind(id)
+        .bind(worker_id)
+        .bind(attempt)
+        .execute(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn retry_or_fail(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        retryable: bool,
+        error_code: &str,
+        error_message: &str,
+        now_ms: i64,
+    ) -> Result<Option<JobFailureOutcome>, RepositoryError> {
+        if retryable {
+            let updated = sqlx::query(
+                "UPDATE jobs SET status = 'pending', attempt = attempt + 1, \
+                 worker_id = NULL, lease_expires_at = NULL, heartbeat_at = NULL, \
+                 progress = 0, result_json = NULL, error_code = NULL, error_message = NULL, \
+                 finished_at = NULL, updated_at = ? \
+                 WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
+                   AND cancel_requested = 0 AND attempt < max_attempts",
+            )
+            .bind(now_ms)
+            .bind(id)
+            .bind(worker_id)
+            .bind(attempt)
+            .execute(self.database.pool())
+            .await
+            .map_err(database_error)?;
+            if updated.rows_affected() == 1 {
+                return Ok(Some(JobFailureOutcome::Retried));
+            }
+        }
+        let failed = sqlx::query(
+            "UPDATE jobs SET status = 'failed', error_code = ?, error_message = ?, \
+             finished_at = ?, updated_at = ?, lease_expires_at = NULL, heartbeat_at = NULL \
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
+               AND cancel_requested = 0",
+        )
+        .bind(error_code)
+        .bind(error_message)
+        .bind(now_ms)
+        .bind(now_ms)
+        .bind(id)
+        .bind(worker_id)
+        .bind(attempt)
+        .execute(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        Ok((failed.rows_affected() == 1).then_some(JobFailureOutcome::Failed))
+    }
+
+    async fn finish_cancelled(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError> {
+        let updated = sqlx::query(
+            "UPDATE jobs SET status = 'cancelled', finished_at = ?, \
+             error_code = 'cancelled', error_message = 'job cancelled', updated_at = ?, \
+             lease_expires_at = NULL, heartbeat_at = NULL \
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
+               AND cancel_requested = 1",
+        )
+        .bind(now_ms)
+        .bind(now_ms)
+        .bind(id)
+        .bind(worker_id)
+        .bind(attempt)
+        .execute(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        Ok(updated.rows_affected() == 1)
+    }
+
     async fn claim_next(
         &self,
         worker_id: &str,
@@ -201,8 +463,7 @@ impl JobRepository for SqliteJobRepository {
              SET status = ?, result_json = ?, progress = 100, error_code = NULL, \
                  error_message = NULL, finished_at = ?, updated_at = ?, \
                  lease_expires_at = NULL, heartbeat_at = NULL \
-             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ? \
-               AND cancel_requested = 0",
+             WHERE id = ? AND status = 'running' AND worker_id = ? AND attempt = ?",
         )
         .bind(status.as_str())
         .bind(result_json)
@@ -327,9 +588,18 @@ impl JobRepository for SqliteJobRepository {
                  error_code = 'cancelled', \
                  error_message = 'job cancelled', updated_at = ?, \
                  lease_expires_at = NULL, heartbeat_at = NULL \
-             WHERE id = ? AND status IN ('pending', 'running')",
+             WHERE id = ? AND status = 'pending'",
         )
         .bind(now_ms)
+        .bind(now_ms)
+        .bind(id)
+        .execute(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE jobs SET cancel_requested = 1, updated_at = ? \
+             WHERE id = ? AND status = 'running'",
+        )
         .bind(now_ms)
         .bind(id)
         .execute(self.database.pool())

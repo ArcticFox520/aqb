@@ -1,7 +1,13 @@
-use aqb_domain::{AppSetting, BackupRecord, BackupStatus, Job, JobStatus, NewBackupRecord, NewJob};
+use aqb_domain::{
+    AppSetting, BackupRecord, BackupStatus, Job, JobLog, JobLogLevel, JobStatus, NewBackupRecord,
+    NewJob,
+};
 use async_trait::async_trait;
 use serde_json::Value;
 use thiserror::Error;
+
+use crate::content::Page;
+use crate::jobs::{JobFailureOutcome, JobFilter};
 
 #[derive(Debug, Error)]
 pub enum RepositoryError {
@@ -34,6 +40,46 @@ pub trait JobRepository: Send + Sync {
     async fn enqueue(&self, job: &NewJob) -> Result<Job, RepositoryError>;
     async fn get(&self, id: &str) -> Result<Option<Job>, RepositoryError>;
     async fn list_recent(&self, limit: i64) -> Result<Vec<Job>, RepositoryError>;
+    async fn list(&self, filter: &JobFilter) -> Result<Page<Job>, RepositoryError>;
+    async fn list_logs(
+        &self,
+        job_id: &str,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Page<JobLog>, RepositoryError>;
+    async fn append_log(
+        &self,
+        job_id: &str,
+        level: JobLogLevel,
+        message: &str,
+        details: Option<&Value>,
+        now_ms: i64,
+    ) -> Result<JobLog, RepositoryError>;
+    async fn update_progress(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        progress: i32,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError>;
+    async fn retry_or_fail(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        retryable: bool,
+        error_code: &str,
+        error_message: &str,
+        now_ms: i64,
+    ) -> Result<Option<JobFailureOutcome>, RepositoryError>;
+    async fn finish_cancelled(
+        &self,
+        id: &str,
+        worker_id: &str,
+        attempt: i32,
+        now_ms: i64,
+    ) -> Result<bool, RepositoryError>;
     async fn claim_next(
         &self,
         worker_id: &str,
