@@ -14,9 +14,11 @@ use async_trait::async_trait;
 use image::{ImageBuffer, Rgb};
 use tempfile::tempdir;
 
+type Responder = Box<dyn Fn(&str, &[String]) -> Result<CommandOutput, CommandError> + Send + Sync>;
+
 struct FakeRunner {
     calls: Arc<AtomicUsize>,
-    responder: Box<dyn Fn(&str, &[String]) -> Result<CommandOutput, CommandError> + Send + Sync>,
+    responder: Responder,
 }
 
 impl FakeRunner {
@@ -401,4 +403,47 @@ async fn cancelled_parse_stops_before_work() {
         .expect_err("cancelled parse must fail");
     assert!(error.message.contains("取消"), "{error:?}");
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn ocr_engine_stderr_redacts_unrelated_absolute_paths() {
+    let temp = tempdir().expect("tempdir");
+    let workspace = temp.path().join("work");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let source = temp.path().join("doc.pdf");
+    std::fs::write(&source, b"%PDF-1.7").unwrap();
+    let runner = FakeRunner::new(Arc::new(AtomicUsize::new(0)), {
+        let workspace = workspace.clone();
+        move |program, args| match base(program) {
+            "pdfinfo" => ok("Pages: 1\nEncrypted: no\n"),
+            "pdftotext" => ok("\u{000c}"),
+            "pdftoppm" => {
+                let prefix = PathBuf::from(args.last().unwrap());
+                write_png(
+                    &workspace.join(format!(
+                        "{}-1.png",
+                        prefix.file_name().unwrap().to_string_lossy()
+                    )),
+                    10,
+                    10,
+                );
+                ok("")
+            }
+            "tesseract" => {
+                failed("Error opening data file /home/alice/.local/share/tessdata/eng.traineddata")
+            }
+            other => Err(CommandError::not_found(other)),
+        }
+    });
+    let parsed = parser(runner, DocumentLimits::default())
+        .parse(request(&source, "doc.pdf", &workspace, false))
+        .await
+        .expect("parse pdf");
+    let message = parsed.pages[0]
+        .error_message
+        .as_deref()
+        .expect("OCR error message");
+    assert!(message.contains("OCR"), "{message}");
+    assert!(message.contains("<路径>"), "{message}");
+    assert!(!message.contains("/home/alice"), "{message}");
 }

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use aqb_common::now_ms;
+use aqb_common::{now_ms, redact_absolute_paths};
 use aqb_domain::content::normalize_optional_text;
 use aqb_domain::document::{validate_original_filename, validate_upload_format};
 use aqb_domain::{
@@ -456,6 +456,7 @@ impl DocumentService {
         let parsed = match self.parser.parse(request).await {
             Ok(parsed) => parsed,
             Err(error) => {
+                let safe_message = redact_absolute_paths(&error.message);
                 if ctx.is_cancelled() || error.message.contains("取消") {
                     let _ = self
                         .repository
@@ -467,7 +468,7 @@ impl DocumentService {
                 let preserve = old_pages
                     .iter()
                     .any(|page| page.status == DocumentPageStatus::Succeeded);
-                let message = with_preservation(&error.message, preserve);
+                let message = with_preservation(&safe_message, preserve);
                 let _ = self
                     .repository
                     .mark_document_failed(&fence, document_id, &message, now_ms())
@@ -475,14 +476,14 @@ impl DocumentService {
                 let _ = ctx
                     .log(
                         JobLogLevel::Error,
-                        &format!("解析失败: {}", error.message),
+                        &format!("解析失败: {safe_message}"),
                         Some(json!({"retryable": error.retryable})),
                     )
                     .await;
                 return Err(if error.retryable {
-                    JobFailure::retryable("parse_failed", error.message)
+                    JobFailure::retryable("parse_failed", safe_message)
                 } else {
-                    JobFailure::permanent("parse_failed", error.message)
+                    JobFailure::permanent("parse_failed", safe_message)
                 });
             }
         };
@@ -497,6 +498,14 @@ impl DocumentService {
 
         let now = now_ms();
         let mut parsed_pages = parsed.pages;
+        for page in &mut parsed_pages {
+            if let Some(message) = page.error_message.take() {
+                page.error_message = Some(redact_absolute_paths(&message));
+            }
+            if let Some(warning) = page.warning.take() {
+                page.warning = Some(redact_absolute_paths(&warning));
+            }
+        }
         parsed_pages.sort_by_key(|page| page.page_no);
         let parsed_total = parsed_pages.len() as i64;
         let new_succeeded = parsed_pages
@@ -895,7 +904,10 @@ impl DocumentService {
                     }
                     retryable_any |= error.retryable;
                     new_failed += 1;
-                    warnings.push(format!("第 {page_no} 页 OCR 识别失败：{}", error.message));
+                    warnings.push(format!(
+                        "第 {page_no} 页 OCR 识别失败：{}",
+                        redact_absolute_paths(&error.message)
+                    ));
                 }
             }
             let _ = ctx
@@ -1021,7 +1033,9 @@ impl DocumentService {
 
     async fn log_warnings(&self, ctx: &JobContext, warnings: &[String]) {
         for warning in warnings.iter().take(50) {
-            let _ = ctx.log(JobLogLevel::Warning, warning, None).await;
+            let _ = ctx
+                .log(JobLogLevel::Warning, &redact_absolute_paths(warning), None)
+                .await;
         }
         if warnings.len() > 50 {
             let _ = ctx

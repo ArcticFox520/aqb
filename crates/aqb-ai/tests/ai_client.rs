@@ -503,18 +503,19 @@ async fn probe_reports_connectivity_structured_and_vision() {
     );
     assert_eq!(report.usage[1].status, AiUsageStatus::Error);
     assert_eq!(report.usage[1].http_status, Some(400));
-    let requests = state.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
-    assert!(requests
-        .iter()
-        .any(|request| { request.body["response_format"]["type"] == json!("json_schema") }));
-    assert!(requests
-        .iter()
-        .any(|request| { request.body["response_format"]["type"] == json!("json_object") }));
-    assert!(requests
-        .iter()
-        .any(|request| captured_body_has_image(&request.body)));
-    drop(requests);
+    {
+        let requests = state.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(requests
+            .iter()
+            .any(|request| { request.body["response_format"]["type"] == json!("json_schema") }));
+        assert!(requests
+            .iter()
+            .any(|request| { request.body["response_format"]["type"] == json!("json_object") }));
+        assert!(requests
+            .iter()
+            .any(|request| captured_body_has_image(&request.body)));
+    }
 
     state.schema_success.store(true, Ordering::SeqCst);
     let structured = OpenAiCompatibleClient::new()

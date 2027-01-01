@@ -51,6 +51,10 @@ pub trait GenerationRepository: Send + Sync {
         now_ms: i64,
     ) -> Result<CreateGenerationOutcome, RepositoryError>;
     async fn get_generation(&self, id: &str) -> Result<Option<Generation>, RepositoryError>;
+    async fn get_generation_by_idempotency(
+        &self,
+        key: &str,
+    ) -> Result<Option<Generation>, RepositoryError>;
     async fn list_generations(
         &self,
         filter: &GenerationFilter,

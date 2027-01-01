@@ -206,12 +206,13 @@ fn serialize_job_payload(job: &NewJob) -> Result<String, RepositoryError> {
 #[async_trait]
 impl DocumentRepository for SqliteDocumentRepository {
     async fn bank_exists(&self, bank_id: &str) -> Result<bool, RepositoryError> {
-        let exists: i64 =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM question_banks WHERE id = ?)")
-                .bind(bank_id)
-                .fetch_one(self.database.pool())
-                .await
-                .map_err(database_error)?;
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM question_banks WHERE id = ? AND deleted_at IS NULL)",
+        )
+        .bind(bank_id)
+        .fetch_one(self.database.pool())
+        .await
+        .map_err(database_error)?;
         Ok(exists != 0)
     }
 

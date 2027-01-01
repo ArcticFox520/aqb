@@ -4,6 +4,9 @@ use thiserror::Error;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub mod redaction;
+pub use redaction::redact_absolute_paths;
+
 /// Stable product name exposed by the server and the desktop shell.
 pub const APP_NAME: &str = "AQB Next";
 

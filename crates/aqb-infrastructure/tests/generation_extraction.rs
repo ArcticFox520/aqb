@@ -9,11 +9,12 @@ use aqb_application::ai::{
 };
 use aqb_application::content::{ContentService, CreateKnowledgePoint, KnowledgePointFilter};
 use aqb_application::generation::{
-    CreateGenerationResult, CreateKnowledgeExtraction, GenerationConfig, GenerationError,
-    GenerationRepository, GenerationService, KnowledgeExtractionHandler, PreparedKnowledgePoint,
+    CreateGeneration, CreateGenerationResult, CreateKnowledgeExtraction, GenerationConfig,
+    GenerationError, GenerationRepository, GenerationService, KnowledgeExtractionHandler,
+    PreparedKnowledgePoint,
 };
 use aqb_application::jobs::{
-    JobContext, JobFailure, JobFence, JobHandler, JobOutcome, JobOutcomeStatus,
+    JobContext, JobFailure, JobFailureOutcome, JobFence, JobHandler, JobOutcome, JobOutcomeStatus,
 };
 use aqb_application::repositories::JobRepository;
 use aqb_common::now_ms;
@@ -965,7 +966,7 @@ async fn generation_job_fence_rejects_old_worker() {
             &old_job.id,
             GenerationStatus::Succeeded,
             &result,
-            &[point.clone()],
+            std::slice::from_ref(&point),
             now_ms(),
         )
         .await
@@ -995,7 +996,7 @@ async fn generation_job_fence_rejects_old_worker() {
             &old_job.id,
             GenerationStatus::Succeeded,
             &result,
-            &[point.clone()],
+            std::slice::from_ref(&point),
             now_ms(),
         )
         .await
@@ -1049,4 +1050,252 @@ async fn generation_job_fence_rejects_old_worker() {
             .await
             .expect("usage count");
     assert_eq!(usage_count, 0);
+}
+
+#[tokio::test]
+async fn pending_generation_cancel_syncs_generation_status() {
+    let harness = setup().await;
+    create_provider_and_binding(&harness).await;
+    create_bank(&harness, "bank-1").await;
+    insert_document(&harness, "doc-1", Some("bank-1"), 1, 1, "parsed").await;
+    insert_chunk(&harness, "doc-1", 0, &[1], "chunk one").await;
+    let created = create_extraction(&harness, extraction_request("bank-1", "doc-1")).await;
+    let job = harness
+        .jobs
+        .get(&created.job_id)
+        .await
+        .expect("job")
+        .expect("job row");
+    let cancelled = harness
+        .jobs
+        .cancel(&job.id, now_ms())
+        .await
+        .expect("cancel pending generation")
+        .expect("job");
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    let generation = harness
+        .generation_repo
+        .get_generation(&created.generation_id)
+        .await
+        .expect("generation")
+        .expect("row");
+    assert_eq!(generation.status, GenerationStatus::Cancelled);
+    assert_eq!(generation.error_code.as_deref(), Some("cancelled"));
+}
+
+#[tokio::test]
+async fn exhausted_generation_retries_and_handler_missing_mark_generation_failed() {
+    let harness = setup().await;
+    create_provider_and_binding(&harness).await;
+    create_bank(&harness, "bank-1").await;
+    insert_document(&harness, "doc-1", Some("bank-1"), 1, 1, "parsed").await;
+    insert_chunk(&harness, "doc-1", 0, &[1], "chunk one").await;
+    let created = create_extraction(&harness, extraction_request("bank-1", "doc-1")).await;
+    for attempt in 1..=3 {
+        let job = claim(&harness, "worker-1").await;
+        let fence = JobFence {
+            job_id: job.id.clone(),
+            worker_id: "worker-1".to_owned(),
+            attempt: job.attempt,
+        };
+        assert!(harness
+            .generation_repo
+            .mark_generation_running(&fence, &created.generation_id, now_ms())
+            .await
+            .expect("mark running"));
+        let outcome = harness
+            .jobs
+            .retry_or_fail(
+                &job.id,
+                "worker-1",
+                job.attempt,
+                true,
+                "temporary_failure",
+                "temporary failure",
+                now_ms(),
+            )
+            .await
+            .expect("retry")
+            .expect("outcome");
+        if attempt < 3 {
+            assert_eq!(outcome, JobFailureOutcome::Retried);
+        } else {
+            assert_eq!(outcome, JobFailureOutcome::Failed);
+        }
+    }
+    let failed = harness
+        .generation_repo
+        .get_generation(&created.generation_id)
+        .await
+        .expect("generation")
+        .expect("row");
+    assert_eq!(failed.status, GenerationStatus::Failed);
+    assert_eq!(failed.error_code.as_deref(), Some("temporary_failure"));
+    assert_eq!(failed.error_message.as_deref(), Some("temporary failure"));
+
+    let second = create_extraction(&harness, extraction_request("bank-1", "doc-1")).await;
+    let job = claim(&harness, "worker-1").await;
+    let fence = JobFence {
+        job_id: job.id.clone(),
+        worker_id: "worker-1".to_owned(),
+        attempt: job.attempt,
+    };
+    assert!(harness
+        .generation_repo
+        .mark_generation_running(&fence, &second.generation_id, now_ms())
+        .await
+        .expect("mark running"));
+    let outcome = harness
+        .jobs
+        .retry_or_fail(
+            &job.id,
+            "worker-1",
+            job.attempt,
+            false,
+            "handler_missing",
+            "未注册任务处理器",
+            now_ms(),
+        )
+        .await
+        .expect("fail")
+        .expect("outcome");
+    assert_eq!(outcome, JobFailureOutcome::Failed);
+    let missing = harness
+        .generation_repo
+        .get_generation(&second.generation_id)
+        .await
+        .expect("generation")
+        .expect("row");
+    assert_eq!(missing.status, GenerationStatus::Failed);
+    assert_eq!(missing.error_code.as_deref(), Some("handler_missing"));
+}
+
+#[tokio::test]
+async fn reclaimed_terminal_generation_attempt_marks_generation_failed() {
+    let harness = setup().await;
+    create_provider_and_binding(&harness).await;
+    create_bank(&harness, "bank-1").await;
+    insert_document(&harness, "doc-1", Some("bank-1"), 1, 1, "parsed").await;
+    insert_chunk(&harness, "doc-1", 0, &[1], "chunk one").await;
+    let created = create_extraction(&harness, extraction_request("bank-1", "doc-1")).await;
+    let job = claim(&harness, "worker-1").await;
+    let fence = JobFence {
+        job_id: job.id.clone(),
+        worker_id: "worker-1".to_owned(),
+        attempt: job.attempt,
+    };
+    assert!(harness
+        .generation_repo
+        .mark_generation_running(&fence, &created.generation_id, now_ms())
+        .await
+        .expect("mark running"));
+    sqlx::query(
+        "UPDATE jobs SET attempt = max_attempts, lease_expires_at = 1, heartbeat_at = 1 \
+         WHERE id = ?",
+    )
+    .bind(&job.id)
+    .execute(harness.database.pool())
+    .await
+    .expect("expire lease");
+    let reclaimed = harness
+        .jobs
+        .reclaim_expired(now_ms())
+        .await
+        .expect("reclaim");
+    assert_eq!(reclaimed.len(), 1);
+    assert_eq!(reclaimed[0].status, JobStatus::Failed);
+    let generation = harness
+        .generation_repo
+        .get_generation(&created.generation_id)
+        .await
+        .expect("generation")
+        .expect("row");
+    assert_eq!(generation.status, GenerationStatus::Failed);
+    assert_eq!(generation.error_code.as_deref(), Some("lease_expired"));
+}
+
+#[tokio::test]
+async fn soft_deleted_bank_is_rejected_for_extraction_and_generation() {
+    let harness = setup().await;
+    create_provider_and_binding(&harness).await;
+    create_bank(&harness, "bank-deleted").await;
+    insert_document(
+        &harness,
+        "doc-deleted",
+        Some("bank-deleted"),
+        1,
+        1,
+        "parsed",
+    )
+    .await;
+    insert_chunk(&harness, "doc-deleted", 0, &[1], "chunk one").await;
+    sqlx::query("UPDATE question_banks SET deleted_at = 1, status = 'archived' WHERE id = ?")
+        .bind("bank-deleted")
+        .execute(harness.database.pool())
+        .await
+        .expect("soft delete bank");
+    let extraction = harness
+        .service
+        .create_knowledge_extraction(extraction_request("bank-deleted", "doc-deleted"))
+        .await
+        .expect_err("deleted bank extraction must fail");
+    assert!(matches!(extraction, GenerationError::NotFound(_)));
+    assert!(extraction.to_string().contains("题库不存在"));
+    let generation = harness
+        .service
+        .create_generation(CreateGeneration {
+            bank_id: "bank-deleted".to_owned(),
+            knowledge_point_ids: vec!["kp-any".to_owned()],
+            ..CreateGeneration::default()
+        })
+        .await
+        .expect_err("deleted bank generation must fail");
+    assert!(matches!(generation, GenerationError::NotFound(_)));
+    assert!(generation.to_string().contains("题库不存在"));
+    assert_eq!(count_generations(&harness).await, 0);
+    assert_eq!(count_generation_jobs(&harness).await, 0);
+}
+
+#[tokio::test]
+async fn extraction_idempotency_replays_before_mutable_checks() {
+    let harness = setup().await;
+    create_provider_and_binding(&harness).await;
+    create_bank(&harness, "bank-1").await;
+    insert_document(&harness, "doc-1", Some("bank-1"), 2, 2, "parsed").await;
+    insert_chunk(&harness, "doc-1", 0, &[1], "chunk one").await;
+    let mut request = extraction_request("bank-1", "doc-1");
+    request.idempotency_key = Some("replay-key".to_owned());
+    request.instructions = Some("focus".to_owned());
+    let first = create_extraction(&harness, request.clone()).await;
+    sqlx::query("UPDATE documents SET deleted_at = 1, status = 'cancelled' WHERE id = ?")
+        .bind("doc-1")
+        .execute(harness.database.pool())
+        .await
+        .expect("soft delete document");
+    harness
+        .ai_service
+        .set_bindings(BTreeMap::from([("knowledge_extraction".to_owned(), None)]))
+        .await
+        .expect("unbind extraction model");
+    let replay = harness
+        .service
+        .create_knowledge_extraction(request.clone())
+        .await
+        .expect("replay after source/binding change");
+    assert!(!replay.created);
+    assert_eq!(replay.generation_id, first.generation_id);
+    assert_eq!(replay.job_id, first.job_id);
+    let mut different = request;
+    different.page_from = Some(0);
+    let conflict = harness
+        .service
+        .create_knowledge_extraction(different)
+        .await
+        .expect_err("same key with different invalid params must conflict");
+    assert!(
+        matches!(conflict, GenerationError::Conflict(_)),
+        "{conflict:?}"
+    );
+    assert_eq!(count_generations(&harness).await, 1);
+    assert_eq!(count_generation_jobs(&harness).await, 1);
 }

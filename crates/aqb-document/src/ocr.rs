@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aqb_application::document::{OcrResult, ParseError};
+use aqb_common::redact_absolute_paths;
 
 use crate::runner::{CommandError, CommandErrorKind, CommandOutput, CommandRunner};
 
@@ -143,6 +144,7 @@ pub(crate) fn sanitize_ocr_text(message: &str, image_path: &Path) -> String {
             sanitized = sanitized.replace(parent.as_ref(), "<临时目录>");
         }
     }
+    sanitized = redact_absolute_paths(&sanitized);
     truncate(&sanitized, 500)
 }
 

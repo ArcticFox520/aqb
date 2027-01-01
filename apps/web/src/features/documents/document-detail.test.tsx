@@ -332,4 +332,76 @@ describe('DocumentDetailPage', () => {
     await new Promise((resolve) => setTimeout(resolve, 2_300))
     expect(jobsGet).toHaveBeenCalledTimes(2)
   }, 10_000)
+
+  it('refreshes document and pages when the watched job reaches a terminal state', async () => {
+    const jobsGet = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockJob({ id: 'job-1', status: 'running', progress: 50 }),
+      )
+      .mockResolvedValueOnce(
+        mockJob({ id: 'job-1', status: 'succeeded', progress: 100 }),
+      )
+    const documentsGet = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockDocument({
+          id: 'document-1',
+          status: 'queued',
+          page_count: 0,
+          parsed_page_count: 0,
+          latest_job_id: 'job-1',
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockDocument({
+          id: 'document-1',
+          status: 'parsed',
+          page_count: 1,
+          parsed_page_count: 1,
+          latest_job_id: 'job-1',
+        }),
+      )
+    const listPages = vi
+      .fn()
+      .mockResolvedValueOnce({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })
+      .mockResolvedValueOnce({
+        items: [mockDocumentPage({ page_no: 1 })],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      })
+    renderDetail(
+      makeMockClient({
+        documents: {
+          get: documentsGet,
+          listPages,
+          getPage: vi.fn(async () => mockDocumentPageDetail()),
+        },
+        jobs: { get: jobsGet },
+      }),
+      '/documents/document-1',
+    )
+
+    expect(await screen.findByText(/进度 50%/)).toBeInTheDocument()
+    expect(await screen.findByText('暂无页面')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/进度 100%/, {}, { timeout: 5_000 }),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(documentsGet.mock.calls.length).toBeGreaterThanOrEqual(2),
+    )
+    await waitFor(() =>
+      expect(listPages.mock.calls.length).toBeGreaterThanOrEqual(2),
+    )
+    expect(await screen.findByText('已解析')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: '查看第 1 页' }),
+    ).toBeInTheDocument()
+  }, 10_000)
 })

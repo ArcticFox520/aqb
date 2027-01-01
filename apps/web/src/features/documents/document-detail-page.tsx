@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -16,13 +17,17 @@ import {
   contentErrorMessage,
   useQuestionBanks,
 } from '@/features/content/content-hooks'
-import { useJob } from '@/features/jobs/content-hooks'
+import {
+  isJobActive,
+  useJob,
+} from '@/features/jobs/content-hooks'
 import { JOB_KIND_LABELS, JOB_STATUS_LABELS } from '@/features/jobs/labels'
 import type {
   DocumentParseRequest,
   DocumentStatus,
 } from '@/lib/contracts/documents'
 import type { JobStatus } from '@/lib/contracts/jobs'
+import { queryKeys } from '@/lib/query-keys'
 import {
   useDeleteDocument,
   useDocument,
@@ -80,6 +85,7 @@ export function DocumentDetailPage() {
   const params = useParams<{ id: string }>()
   const id = params.id
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const documentQuery = useDocument(id)
   const document = documentQuery.data
   const banksQuery = useQuestionBanks()
@@ -93,6 +99,16 @@ export function DocumentDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const job = jobQuery.data
+  const jobId = job?.id
+  const jobTerminal = job !== undefined && !isJobActive(job.status)
+  useEffect(() => {
+    if (!jobTerminal) {
+      return
+    }
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.documents.all,
+    })
+  }, [jobId, jobTerminal, queryClient])
   const capabilities = capabilitiesQuery.data
   const bankName = useMemo(() => {
     if (!document) {

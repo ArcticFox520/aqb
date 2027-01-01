@@ -2008,3 +2008,70 @@ async fn source_document_attribution_rules() {
     assert_eq!(input.source_text.chars().count(), 12_000);
     assert!(input.source_text.starts_with("[pages 1]\nLONG_START"));
 }
+
+#[tokio::test]
+async fn generation_idempotency_replays_before_mutable_checks() {
+    let harness = setup().await;
+    create_provider_and_binding(&harness).await;
+    create_bank(&harness, "bank-1").await;
+    insert_document(&harness, "doc-1", Some("bank-1"), 1, 1, "parsed").await;
+    insert_page(&harness, "doc-1", 1, "succeeded", Some("Doc page one")).await;
+    insert_chunk(&harness, "doc-1", 0, &[1], "Doc page one").await;
+    insert_knowledge_point(
+        &harness,
+        "kp-1",
+        "bank-1",
+        "KP One",
+        Some("doc-1"),
+        &[1],
+        None,
+        None,
+    )
+    .await;
+    let request = CreateGeneration {
+        bank_id: "bank-1".to_owned(),
+        knowledge_point_ids: vec!["kp-1".to_owned()],
+        count: Some(1),
+        instructions: Some("  focus  ".to_owned()),
+        idempotency_key: Some("replay-generation".to_owned()),
+        ..CreateGeneration::default()
+    };
+    let first = harness
+        .service
+        .create_generation(request.clone())
+        .await
+        .expect("first generation");
+    assert!(first.created);
+    sqlx::query("UPDATE knowledge_points SET deleted_at = 1, status = 'archived' WHERE id = ?")
+        .bind("kp-1")
+        .execute(harness.database.pool())
+        .await
+        .expect("soft delete knowledge point");
+    sqlx::query("UPDATE documents SET deleted_at = 1, status = 'cancelled' WHERE id = ?")
+        .bind("doc-1")
+        .execute(harness.database.pool())
+        .await
+        .expect("soft delete document");
+    set_question_binding(&harness, None).await;
+    let replay = harness
+        .service
+        .create_generation(request.clone())
+        .await
+        .expect("replay after source/binding change");
+    assert!(!replay.created);
+    assert_eq!(replay.generation_id, first.generation_id);
+    assert_eq!(replay.job_id, first.job_id);
+    let mut different = request;
+    different.count = Some(0);
+    let conflict = harness
+        .service
+        .create_generation(different)
+        .await
+        .expect_err("same key with different invalid params must conflict");
+    assert!(
+        matches!(conflict, GenerationError::Conflict(_)),
+        "{conflict:?}"
+    );
+    assert_eq!(count_generations(&harness).await, 1);
+    assert_eq!(count_generation_jobs(&harness).await, 1);
+}

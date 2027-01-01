@@ -167,7 +167,7 @@ describe('Phase 3 routes', () => {
   it('renders real routes for every ready navigation target and question sub-route', async () => {
     stubFetch()
     const routes: Array<[string, string]> = [
-      ['/', '题库核心'],
+      ['/', '资料与 AI'],
       ['/settings', '设置'],
       ['/banks', '题库'],
       ['/questions', '题目'],

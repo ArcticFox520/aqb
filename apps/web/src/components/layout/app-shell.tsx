@@ -34,7 +34,7 @@ function SidebarFooter() {
   return (
     <div className="mt-auto flex items-center justify-between border-t px-2 pt-3 text-[11px] text-muted-foreground">
       <span>Local First</span>
-      <span className="rounded-full border px-2 py-0.5">Phase 3</span>
+      <span className="rounded-full border px-2 py-0.5">Phase 4</span>
     </div>
   )
 }
@@ -77,7 +77,7 @@ export function AppShell() {
                   <SheetHeader className="border-b">
                     <SheetTitle>AQB Next</SheetTitle>
                     <SheetDescription>
-                      Phase 3 题库核心 · 未实现模块仍会标记
+                      Phase 4 资料与 AI · 未实现模块仍会标记
                     </SheetDescription>
                   </SheetHeader>
                   <nav

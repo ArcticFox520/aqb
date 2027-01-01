@@ -41,13 +41,13 @@ export function DashboardPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-            Phase 3 · Question Bank Core
+            Phase 4 · Documents & AI
           </p>
           <h1 className="text-3xl font-semibold tracking-tight text-balance">
-            题库核心
+            资料与 AI
           </h1>
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-            题库、分类、知识点、标签、7 种题型、版本历史、审核门禁与 JSON / XLSX 导入导出已接入。资料、AI 与学习模块将在后续阶段实现。
+            题库核心之上已接入资料解析 / OCR、AI Provider 与模型绑定、知识点提取、题目生成与人工审核。练习、阅卷与复习等学习模块将在后续阶段实现。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh}>
@@ -132,14 +132,14 @@ export function DashboardPage() {
 
         <Card>
           <CardHeader>
-            <CardDescription>后续阶段</CardDescription>
+            <CardDescription>当前与后续阶段</CardDescription>
             <CardTitle className="flex items-center gap-2">
               <Activity className="size-4" />
-              Phase 4+
+              Phase 4 / 5
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <p>Phase 4：资料、解析、AI 生成与审核</p>
+            <p>Phase 4：资料、解析、AI 生成与审核已接入</p>
             <p>Phase 5：练习、阅卷与复习</p>
             <p>旧项目数据不会被新实例自动打开</p>
           </CardContent>
@@ -150,18 +150,20 @@ export function DashboardPage() {
         <CardHeader>
           <CardTitle>当前完成范围</CardTitle>
           <CardDescription>
-            Phase 3 交付题库核心，未实现模块仍在导航中明确标记。
+            Phase 4 交付资料与 AI 内容生产链路，未实现模块仍在导航中明确标记。
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {[
+            '资料上传与 PDF / Office / 图片解析',
+            '真实 Poppler / Tesseract 诊断与 OCR',
+            'AI Provider、模型、能力探测与用途绑定',
+            '知识点提取与题目生成（必须人工审核）',
+            '题目确认 / 驳回与审核记录',
+            '持久化任务、日志、取消与重启恢复',
             '题库、分类、知识点与标签管理',
-            '7 种题型与答案、评分规则校验',
-            '题目版本历史、恢复与来源快照',
-            '乐观并发 revision 与冲突保护',
-            'AI 题目必须待审核，默认列表隐藏',
+            '7 种题型、版本历史与来源快照',
             'JSON / XLSX 同步导入导出',
-            'SQLite 迁移、备份与加密基础',
           ].map((item) => (
             <div
               key={item}

@@ -879,3 +879,28 @@ async fn triggers_validate_ocr_images_and_force_cancels_active_job() {
         Err(DocumentError::Validation(_))
     ));
 }
+
+#[tokio::test]
+async fn upload_rejects_soft_deleted_bank() {
+    let harness = setup().await;
+    create_bank(&harness, "bank-deleted").await;
+    sqlx::query("UPDATE question_banks SET deleted_at = 1, status = 'archived' WHERE id = ?")
+        .bind("bank-deleted")
+        .execute(harness.database.pool())
+        .await
+        .expect("soft delete bank");
+    let before = count_documents(&harness).await;
+    let error = harness
+        .service
+        .create_document(upload_request(
+            "doc.pdf",
+            PDF_BYTES,
+            None,
+            Some("bank-deleted"),
+            false,
+        ))
+        .await
+        .expect_err("soft-deleted bank must be rejected");
+    assert!(matches!(error, DocumentError::NotFound(_)), "{error:?}");
+    assert_eq!(count_documents(&harness).await, before);
+}

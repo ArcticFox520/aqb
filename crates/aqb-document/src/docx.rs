@@ -166,11 +166,9 @@ fn extract_docx_pages(xml: &str) -> Result<Vec<Vec<String>>, ParseError> {
                             state.row_cells.clear();
                         }
                     }
-                    "tbl" => {
-                        if !state.in_cell {
-                            state.in_table = false;
-                            state.row_cells.clear();
-                        }
+                    "tbl" if !state.in_cell => {
+                        state.in_table = false;
+                        state.row_cells.clear();
                     }
                     _ => {}
                 }

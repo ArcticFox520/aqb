@@ -75,6 +75,25 @@ impl GenerationService {
         &self,
         request: CreateKnowledgeExtraction,
     ) -> Result<CreateGenerationResult, GenerationError> {
+        let idempotency_key = normalize_idempotency_key(request.idempotency_key.as_deref())?;
+        if let Some(key) = idempotency_key.as_deref() {
+            if let Some(existing) = self
+                .generation_repo
+                .get_generation_by_idempotency(key)
+                .await?
+            {
+                if extraction_request_matches(&existing.params, &request) {
+                    return Ok(CreateGenerationResult {
+                        generation_id: existing.id,
+                        job_id: existing.job_id.unwrap_or_default(),
+                        created: false,
+                    });
+                }
+                return Err(GenerationError::Conflict(
+                    "幂等键已用于不同的请求参数".to_owned(),
+                ));
+            }
+        }
         let bank_id = required_id(request.bank_id.as_str(), "题库 ID")?;
         let document_id = required_id(request.document_id.as_str(), "资料 ID")?;
         if !self.document_repo.bank_exists(&bank_id).await? {
@@ -107,7 +126,6 @@ impl GenerationService {
             "提取要求",
             MAX_INSTRUCTIONS_CHARS,
         )?;
-        let idempotency_key = normalize_idempotency_key(request.idempotency_key.as_deref())?;
         let model_id = normalize_optional_id(request.model_id.as_deref(), "模型 ID")?;
         let connection = self
             .ai_service
@@ -119,6 +137,8 @@ impl GenerationService {
             "document_id": &document_id,
             "page_from": page_from,
             "page_to": page_to,
+            "requested_page_from": request.page_from,
+            "requested_page_to": request.page_to,
             "model_id": &model_id,
             "instructions": &instructions,
         });
@@ -481,6 +501,25 @@ impl GenerationService {
         &self,
         request: CreateGeneration,
     ) -> Result<CreateGenerationResult, GenerationError> {
+        let idempotency_key = normalize_idempotency_key(request.idempotency_key.as_deref())?;
+        if let Some(key) = idempotency_key.as_deref() {
+            if let Some(existing) = self
+                .generation_repo
+                .get_generation_by_idempotency(key)
+                .await?
+            {
+                if generation_request_matches(&existing.params, &request, &self.config) {
+                    return Ok(CreateGenerationResult {
+                        generation_id: existing.id,
+                        job_id: existing.job_id.unwrap_or_default(),
+                        created: false,
+                    });
+                }
+                return Err(GenerationError::Conflict(
+                    "幂等键已用于不同的请求参数".to_owned(),
+                ));
+            }
+        }
         let CreateGeneration {
             bank_id: raw_bank_id,
             document_id: raw_document_id,
@@ -492,7 +531,7 @@ impl GenerationService {
             model_id: raw_model_id,
             instructions: raw_instructions,
             auto_extract_knowledge,
-            idempotency_key: raw_idempotency_key,
+            idempotency_key: _,
         } = request;
         let bank_id = required_id(raw_bank_id.as_str(), "题库 ID")?;
         if !self.document_repo.bank_exists(&bank_id).await? {
@@ -553,7 +592,6 @@ impl GenerationService {
             MAX_INSTRUCTIONS_CHARS,
         )
         .map_err(|error| GenerationError::Validation(error.message))?;
-        let idempotency_key = normalize_idempotency_key(raw_idempotency_key.as_deref())?;
         let model_id = normalize_optional_id(raw_model_id.as_deref(), "模型 ID")?;
         let connection = self
             .ai_service
@@ -2256,6 +2294,115 @@ fn normalize_idempotency_key(raw: Option<&str>) -> Result<Option<String>, Genera
             Ok(Some(trimmed.to_owned()))
         }
     }
+}
+
+fn option_i64_value(value: Option<i64>) -> Value {
+    value.map(Value::from).unwrap_or(Value::Null)
+}
+
+fn request_signature_optional_id(value: Option<&str>) -> Value {
+    match value {
+        Some(raw) => Value::String(raw.trim().to_owned()),
+        None => Value::Null,
+    }
+}
+
+fn request_signature_instructions(value: Option<&str>) -> Value {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| Value::String(value.to_owned()))
+        .unwrap_or(Value::Null)
+}
+
+fn extraction_request_matches(stored: &Value, request: &CreateKnowledgeExtraction) -> bool {
+    let Some(stored) = stored.as_object() else {
+        return false;
+    };
+    if stored.get("task_type").and_then(Value::as_str) != Some("knowledge_extraction")
+        || stored.get("bank_id").and_then(Value::as_str) != Some(request.bank_id.trim())
+        || stored.get("document_id").and_then(Value::as_str) != Some(request.document_id.trim())
+    {
+        return false;
+    }
+    let expected_model = request_signature_optional_id(request.model_id.as_deref());
+    if stored.get("model_id") != Some(&expected_model) {
+        return false;
+    }
+    let expected_instructions = request_signature_instructions(request.instructions.as_deref());
+    if stored.get("instructions") != Some(&expected_instructions) {
+        return false;
+    }
+    if stored.contains_key("requested_page_from") || stored.contains_key("requested_page_to") {
+        let expected_from = option_i64_value(request.page_from);
+        let expected_to = option_i64_value(request.page_to);
+        stored.get("requested_page_from") == Some(&expected_from)
+            && stored.get("requested_page_to") == Some(&expected_to)
+    } else {
+        let from_matches = request.page_from.is_none()
+            || stored.get("page_from").and_then(Value::as_i64) == request.page_from;
+        let to_matches = request.page_to.is_none()
+            || stored.get("page_to").and_then(Value::as_i64) == request.page_to;
+        from_matches && to_matches
+    }
+}
+
+fn generation_request_signature(request: &CreateGeneration, config: &GenerationConfig) -> Value {
+    let knowledge_point_ids: Vec<String> = request
+        .knowledge_point_ids
+        .iter()
+        .map(|value| value.trim().to_owned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let question_types: Vec<QuestionType> = match request.question_types.as_ref() {
+        Some(types) => {
+            let mut normalized = Vec::with_capacity(types.len());
+            for question_type in types {
+                if !normalized.contains(question_type) {
+                    normalized.push(*question_type);
+                }
+            }
+            normalized
+        }
+        None => config.default_types.clone(),
+    };
+    let question_type_names: Vec<&str> = question_types.iter().map(|kind| kind.as_str()).collect();
+    let count = request.count.unwrap_or(config.default_count);
+    let difficulty = request
+        .difficulty
+        .unwrap_or(config.default_difficulty)
+        .as_str();
+    json!({
+        "task_type": "question_generation",
+        "bank_id": request.bank_id.trim(),
+        "document_id": request_signature_optional_id(request.document_id.as_deref()),
+        "knowledge_point_ids": knowledge_point_ids,
+        "category_id": request_signature_optional_id(request.category_id.as_deref()),
+        "count": count,
+        "question_types": question_type_names,
+        "difficulty": difficulty,
+        "model_id": request_signature_optional_id(request.model_id.as_deref()),
+        "instructions": request_signature_instructions(request.instructions.as_deref()),
+        "auto_extract_knowledge": request.auto_extract_knowledge,
+    })
+}
+
+fn generation_request_matches(
+    stored: &Value,
+    request: &CreateGeneration,
+    config: &GenerationConfig,
+) -> bool {
+    let Some(stored) = stored.as_object() else {
+        return false;
+    };
+    let expected = generation_request_signature(request, config);
+    let Some(expected) = expected.as_object() else {
+        return false;
+    };
+    expected
+        .iter()
+        .all(|(key, value)| stored.get(key) == Some(value))
 }
 
 fn validate_page_range(

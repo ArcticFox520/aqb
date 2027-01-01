@@ -27,8 +27,7 @@ export function QuestionEditorPage() {
           {editing ? '编辑题目' : '新建题目'}
         </h1>
         <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-          题干、7 种题型答案、评分标准、分类、知识点与标签在同一表单中维护。来源在 Phase 3
-          编辑页只读展示，不提供资料选择器。
+          题干、7 种题型答案、评分标准、分类、知识点与标签在同一表单中维护。创建模式可选择来源资料、页码与摘录；编辑模式来源只读，不提供资料选择器。
         </p>
       </header>
 

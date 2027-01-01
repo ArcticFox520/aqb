@@ -176,6 +176,7 @@ async fn upload(harness: &Harness, auto_parse: bool) -> aqb_application::documen
         .expect("upload")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parsed_page(
     page_no: i64,
     status: DocumentPageStatus,
@@ -1180,4 +1181,72 @@ async fn parse_and_ocr_errors_mark_document_without_corrupting_pages() {
         .expect("chunks");
     assert_eq!(chunks.len(), 1);
     assert_eq!(chunks[0].content_text, "Old text");
+}
+
+#[tokio::test]
+async fn cancelling_pending_parse_job_marks_document_cancelled() {
+    let parser = Arc::new(ScriptedParser::new());
+    let harness = setup_with_parser(parser).await;
+    let document = upload(&harness, true).await;
+    assert_eq!(document.status, DocumentStatus::Queued);
+    let job_id = document.latest_job_id.expect("latest job");
+    let cancelled = harness
+        .jobs
+        .cancel(&job_id, now_ms())
+        .await
+        .expect("cancel pending job")
+        .expect("job");
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    let view = harness
+        .service
+        .get_document(&document.id)
+        .await
+        .expect("document");
+    assert_eq!(view.status, DocumentStatus::Cancelled);
+    assert!(view.error_message.is_some());
+}
+
+#[tokio::test]
+async fn parse_job_failure_redacts_absolute_paths_from_document_and_logs() {
+    let parser = Arc::new(ScriptedParser::new());
+    parser.push_parse(Err(ParseError::permanent(
+        "解析失败: /home/alice/private/source.pdf 无法读取",
+    )));
+    let harness = setup_with_parser(parser).await;
+    let document = upload(&harness, true).await;
+    let job = claim(&harness, "worker-1").await;
+    let (outcome, finished) =
+        execute_claimed(&harness, &job, "worker-1", Arc::new(AtomicBool::new(false))).await;
+    let failure = outcome.expect_err("parse failure");
+    assert!(!failure.message.contains("/home/alice"));
+    assert!(failure.message.contains("<路径>"));
+    assert_eq!(finished.status, JobStatus::Failed);
+    assert!(!finished
+        .error_message
+        .as_deref()
+        .unwrap_or_default()
+        .contains("/home/alice"));
+    let view = harness
+        .service
+        .get_document(&document.id)
+        .await
+        .expect("document");
+    assert_eq!(view.status, DocumentStatus::Failed);
+    assert!(!view
+        .error_message
+        .as_deref()
+        .unwrap_or_default()
+        .contains("/home/alice"));
+    let logs = harness
+        .jobs
+        .list_logs(&job.id, 1, 100)
+        .await
+        .expect("job logs");
+    for log in logs.items {
+        assert!(
+            !log.message.contains("/home/alice"),
+            "job log leaked path: {}",
+            log.message
+        );
+    }
 }

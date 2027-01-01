@@ -6,6 +6,7 @@ use std::time::Duration;
 use aqb_application::document::{
     DocumentLimits, ParseError, ParseRequest, ParsedDocument, ParsedPage,
 };
+use aqb_common::redact_absolute_paths;
 use aqb_domain::{DocumentPageStatus, ExtractionMethod};
 
 use crate::ocr::{run_ocr, sanitize_ocr_text};
@@ -378,6 +379,7 @@ fn pdf_failure_message(
     if let Some(workspace) = workspace.to_str() {
         message = message.replace(workspace, "<临时目录>");
     }
+    message = redact_absolute_paths(&message);
     message.chars().take(500).collect()
 }
 

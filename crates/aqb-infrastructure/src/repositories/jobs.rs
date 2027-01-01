@@ -5,7 +5,7 @@ use aqb_common::now_ms;
 use aqb_domain::{Job, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::FromRow;
+use sqlx::{FromRow, Sqlite, Transaction};
 use uuid::Uuid;
 
 use crate::database::Database;
@@ -58,6 +58,104 @@ struct JobLogRow {
     message: String,
     details_json: Option<String>,
     created_at: i64,
+}
+
+async fn sync_related_terminal_state(
+    tx: &mut Transaction<'_, Sqlite>,
+    job_id: &str,
+    terminal_status: &str,
+    error_code: Option<&str>,
+    error_message: Option<&str>,
+    now_ms: i64,
+) -> Result<(), RepositoryError> {
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT kind, related_entity_id FROM jobs WHERE id = ?")
+            .bind(job_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?;
+    let Some((kind, related_entity_id)) = row else {
+        return Ok(());
+    };
+    let Some(related_entity_id) = related_entity_id else {
+        return Ok(());
+    };
+    match kind.as_str() {
+        "document_parse" | "ocr" => {
+            let (status, fallback_message) = if terminal_status == "cancelled" {
+                ("cancelled", "解析已取消")
+            } else if kind == "ocr" {
+                ("failed", "OCR 识别失败")
+            } else {
+                ("failed", "解析失败")
+            };
+            let message = if terminal_status == "cancelled" {
+                fallback_message
+            } else {
+                error_message
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or(fallback_message)
+            };
+            sqlx::query(
+                "UPDATE documents SET status = ?, error_message = ?, parse_finished_at = ?, \
+                 updated_at = ? \
+                 WHERE id = ? AND latest_job_id = ? AND deleted_at IS NULL \
+                   AND status IN ('uploaded', 'queued', 'parsing')",
+            )
+            .bind(status)
+            .bind(message)
+            .bind(now_ms)
+            .bind(now_ms)
+            .bind(&related_entity_id)
+            .bind(job_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        }
+        "knowledge_extraction" | "question_generation" => {
+            let row: Option<(String,)> = sqlx::query_as(
+                "SELECT task_type FROM ai_generation_jobs WHERE id = ? AND job_id = ?",
+            )
+            .bind(&related_entity_id)
+            .bind(job_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            let Some((task_type,)) = row else {
+                return Ok(());
+            };
+            let (status, default_code, default_message) = if terminal_status == "cancelled" {
+                ("cancelled", "cancelled", "job cancelled")
+            } else if task_type == "knowledge_extraction" {
+                ("failed", "extraction_failed", "知识点提取失败")
+            } else {
+                ("failed", "generation_failed", "题目生成失败")
+            };
+            let code = error_code
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or(default_code);
+            let message = error_message
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or(default_message);
+            sqlx::query(
+                "UPDATE ai_generation_jobs \
+                 SET status = ?, error_code = ?, error_message = ?, finished_at = ?, updated_at = ? \
+                 WHERE id = ? AND job_id = ? AND status IN ('pending', 'running')",
+            )
+            .bind(status)
+            .bind(code)
+            .bind(message)
+            .bind(now_ms)
+            .bind(now_ms)
+            .bind(&related_entity_id)
+            .bind(job_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 impl JobLogRow {
@@ -349,6 +447,7 @@ impl JobRepository for SqliteJobRepository {
         error_message: &str,
         now_ms: i64,
     ) -> Result<Option<JobFailureOutcome>, RepositoryError> {
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         if retryable {
             let updated = sqlx::query(
                 "UPDATE jobs SET status = 'pending', attempt = attempt + 1, \
@@ -362,10 +461,11 @@ impl JobRepository for SqliteJobRepository {
             .bind(id)
             .bind(worker_id)
             .bind(attempt)
-            .execute(self.database.pool())
+            .execute(&mut *tx)
             .await
             .map_err(database_error)?;
             if updated.rows_affected() == 1 {
+                tx.commit().await.map_err(database_error)?;
                 return Ok(Some(JobFailureOutcome::Retried));
             }
         }
@@ -382,10 +482,24 @@ impl JobRepository for SqliteJobRepository {
         .bind(id)
         .bind(worker_id)
         .bind(attempt)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
-        Ok((failed.rows_affected() == 1).then_some(JobFailureOutcome::Failed))
+        if failed.rows_affected() == 1 {
+            sync_related_terminal_state(
+                &mut tx,
+                id,
+                "failed",
+                Some(error_code),
+                Some(error_message),
+                now_ms,
+            )
+            .await?;
+            tx.commit().await.map_err(database_error)?;
+            return Ok(Some(JobFailureOutcome::Failed));
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(None)
     }
 
     async fn finish_cancelled(
@@ -395,6 +509,7 @@ impl JobRepository for SqliteJobRepository {
         attempt: i32,
         now_ms: i64,
     ) -> Result<bool, RepositoryError> {
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         let updated = sqlx::query(
             "UPDATE jobs SET status = 'cancelled', finished_at = ?, \
              error_code = 'cancelled', error_message = 'job cancelled', updated_at = ?, \
@@ -407,10 +522,24 @@ impl JobRepository for SqliteJobRepository {
         .bind(id)
         .bind(worker_id)
         .bind(attempt)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
-        Ok(updated.rows_affected() == 1)
+        if updated.rows_affected() == 1 {
+            sync_related_terminal_state(
+                &mut tx,
+                id,
+                "cancelled",
+                Some("cancelled"),
+                Some("job cancelled"),
+                now_ms,
+            )
+            .await?;
+            tx.commit().await.map_err(database_error)?;
+            return Ok(true);
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(false)
     }
 
     async fn claim_next(
@@ -487,6 +616,7 @@ impl JobRepository for SqliteJobRepository {
         error_message: &str,
         now_ms: i64,
     ) -> Result<bool, RepositoryError> {
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         let updated = sqlx::query(
             "UPDATE jobs \
              SET status = 'failed', error_code = ?, error_message = ?, finished_at = ?, \
@@ -501,10 +631,24 @@ impl JobRepository for SqliteJobRepository {
         .bind(id)
         .bind(worker_id)
         .bind(attempt)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
-        Ok(updated.rows_affected() == 1)
+        if updated.rows_affected() == 1 {
+            sync_related_terminal_state(
+                &mut tx,
+                id,
+                "failed",
+                Some(error_code),
+                Some(error_message),
+                now_ms,
+            )
+            .await?;
+            tx.commit().await.map_err(database_error)?;
+            return Ok(true);
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(false)
     }
 
     async fn heartbeat(
@@ -534,6 +678,7 @@ impl JobRepository for SqliteJobRepository {
     }
 
     async fn reclaim_expired(&self, now_ms: i64) -> Result<Vec<Job>, RepositoryError> {
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
         let rows = sqlx::query_as::<_, JobRow>(
             "UPDATE jobs \
              SET status = CASE \
@@ -575,14 +720,33 @@ impl JobRepository for SqliteJobRepository {
         .bind(now_ms)
         .bind(now_ms)
         .bind(now_ms)
-        .fetch_all(self.database.pool())
+        .fetch_all(&mut *tx)
         .await
         .map_err(database_error)?;
-        rows.into_iter().map(JobRow::into_domain).collect()
+        let jobs = rows
+            .into_iter()
+            .map(JobRow::into_domain)
+            .collect::<Result<Vec<_>, _>>()?;
+        for job in &jobs {
+            if matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
+                sync_related_terminal_state(
+                    &mut tx,
+                    &job.id,
+                    job.status.as_str(),
+                    job.error_code.as_deref(),
+                    job.error_message.as_deref(),
+                    now_ms,
+                )
+                .await?;
+            }
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(jobs)
     }
 
     async fn cancel(&self, id: &str, now_ms: i64) -> Result<Option<Job>, RepositoryError> {
-        sqlx::query(
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let pending = sqlx::query(
             "UPDATE jobs \
              SET status = 'cancelled', cancel_requested = 1, finished_at = ?, \
                  error_code = 'cancelled', \
@@ -593,18 +757,30 @@ impl JobRepository for SqliteJobRepository {
         .bind(now_ms)
         .bind(now_ms)
         .bind(id)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        if pending.rows_affected() == 1 {
+            sync_related_terminal_state(
+                &mut tx,
+                id,
+                "cancelled",
+                Some("cancelled"),
+                Some("job cancelled"),
+                now_ms,
+            )
+            .await?;
+        }
         sqlx::query(
             "UPDATE jobs SET cancel_requested = 1, updated_at = ? \
              WHERE id = ? AND status = 'running'",
         )
         .bind(now_ms)
         .bind(id)
-        .execute(self.database.pool())
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
         self.get(id).await
     }
 }

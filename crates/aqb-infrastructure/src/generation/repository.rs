@@ -28,23 +28,6 @@ impl SqliteGenerationRepository {
     pub fn new(database: Database) -> Self {
         Self { database }
     }
-
-    async fn get_generation_by_idempotency(
-        &self,
-        key: &str,
-    ) -> Result<Option<Generation>, RepositoryError> {
-        let row = sqlx::query_as::<_, GenerationRow>(
-            "SELECT id, job_id, task_type, status, provider_id, model_id, provider_name, \
-             model_name, bank_id, document_id, params_json, result_json, result_count, \
-             error_code, error_message, created_at, updated_at, started_at, finished_at \
-             FROM ai_generation_jobs WHERE idempotency_key = ?",
-        )
-        .bind(key)
-        .fetch_optional(self.database.pool())
-        .await
-        .map_err(database_error)?;
-        row.map(GenerationRow::into_domain).transpose()
-    }
 }
 
 #[derive(FromRow)]
@@ -178,6 +161,23 @@ fn expected_job_kind(task_type: GenerationTaskType) -> JobKind {
 
 #[async_trait]
 impl GenerationRepository for SqliteGenerationRepository {
+    async fn get_generation_by_idempotency(
+        &self,
+        key: &str,
+    ) -> Result<Option<Generation>, RepositoryError> {
+        let row = sqlx::query_as::<_, GenerationRow>(
+            "SELECT id, job_id, task_type, status, provider_id, model_id, provider_name, \
+             model_name, bank_id, document_id, params_json, result_json, result_count, \
+             error_code, error_message, created_at, updated_at, started_at, finished_at \
+             FROM ai_generation_jobs WHERE idempotency_key = ?",
+        )
+        .bind(key)
+        .fetch_optional(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        row.map(GenerationRow::into_domain).transpose()
+    }
+
     async fn create_generation_with_job(
         &self,
         generation: &NewGeneration,
