@@ -1,0 +1,42 @@
+name: Build Windows Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          architecture: "x64"
+      - name: Build portable package
+        shell: pwsh
+        run: .\desktop\build.ps1
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
+          & $iscc packaging\AQB.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AQB-Windows-x64
+          path: |
+            dist/AQB-Portable-Windows-x64.zip
+            dist/AQB-Setup-Windows-x64.exe
+          if-no-files-found: error
