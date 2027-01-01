@@ -190,6 +190,41 @@ fn json_codec_accepts_bare_arrays_items_unknown_fields_and_records_bad_rows() {
 }
 
 #[test]
+fn json_codec_preserves_legacy_relation_fields() {
+    let codec = SpreadsheetQuestionCodec;
+    let legacy = serde_json::to_vec(&json!([{
+        "id": "ignored-id",
+        "bank_id": "ignored-bank",
+        "category_id": "legacy-category-id",
+        "分类": "Algebra/Matrix",
+        "type": "single_choice",
+        "stem": "Legacy JSON",
+        "options": [
+            {"key": "A", "text": "Alpha"},
+            {"key": "B", "text": "Beta"}
+        ],
+        "answer_json": "A",
+        "difficulty": "medium",
+        "default_score": 2,
+        "knowledge_point_ids": ["legacy-kp-id"],
+        "knowledge_points": ["Math/Matrix", "Legacy Point(legacy-kp-id)"],
+        "tag_ids": ["legacy-tag-id"],
+        "tags": ["Tag A", "Tag B"],
+        "review_status": "approved"
+    }]))
+    .expect("legacy rows");
+    let rows = codec.decode("legacy.json", &legacy).expect("decode legacy");
+    assert_eq!(rows.len(), 1);
+    let imported = rows[0].payload.as_ref().expect("legacy payload");
+    assert_eq!(imported.category_path.as_deref(), Some("Algebra/Matrix"));
+    assert_eq!(
+        imported.knowledge_point_paths,
+        vec!["Math/Matrix", "Legacy Point(legacy-kp-id)"]
+    );
+    assert_eq!(imported.tag_names, vec!["Tag A", "Tag B"]);
+}
+
+#[test]
 fn codec_rejects_empty_malformed_and_unsupported_inputs() {
     let codec = SpreadsheetQuestionCodec;
     for (filename, bytes) in [
@@ -208,6 +243,21 @@ fn codec_rejects_empty_malformed_and_unsupported_inputs() {
             "{filename} should be rejected with a validation error"
         );
     }
+}
+
+#[test]
+fn xlsx_export_rejects_oversized_cell_text_as_validation() {
+    let codec = SpreadsheetQuestionCodec;
+    let mut row = sample_export();
+    row.stem = "问".repeat(40_000);
+    let error = codec
+        .encode(ExportFormat::Xlsx, &[row])
+        .expect_err("oversized xlsx cell must fail");
+    assert!(
+        matches!(error, ContentError::Validation(_)),
+        "expected validation error, got {error:?}"
+    );
+    assert!(error.to_string().contains("Excel"), "{error}");
 }
 
 #[test]

@@ -183,7 +183,7 @@ describe('KnowledgePointsPage', () => {
       revision: 3,
     })
     const update = vi.fn().mockResolvedValue({ ...source, revision: 3 })
-    renderPage(
+    const { queryClient } = renderPage(
       makeMockClient({
         questionBanks: { list: bankList() },
         knowledgePoints: {
@@ -195,6 +195,7 @@ describe('KnowledgePointsPage', () => {
         },
       }),
     )
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
     expect(await screen.findByText('Source')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: '编辑 Source' }))
@@ -216,6 +217,11 @@ describe('KnowledgePointsPage', () => {
         parent_id: null,
       }),
     )
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['questions'],
+      }),
+    )
   })
 
   it('excludes the source and descendants from merge targets and sends revisions', async () => {
@@ -235,7 +241,7 @@ describe('KnowledgePointsPage', () => {
       revision: 3,
     })
     const merge = vi.fn().mockResolvedValue(mockKnowledgePoint())
-    renderPage(
+    const { queryClient } = renderPage(
       makeMockClient({
         questionBanks: { list: bankList() },
         knowledgePoints: {
@@ -247,6 +253,7 @@ describe('KnowledgePointsPage', () => {
         },
       }),
     )
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
     expect(await screen.findByText('Source')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: '合并 Source' }))
@@ -261,6 +268,11 @@ describe('KnowledgePointsPage', () => {
         target_id: 'kp-target',
         source_expected_revision: 2,
         target_expected_revision: 3,
+      }),
+    )
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['questions'],
       }),
     )
   })

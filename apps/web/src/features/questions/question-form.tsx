@@ -183,18 +183,22 @@ export function QuestionForm({
           text: option.text.trim(),
         }))
       : []
+    const validOptionKeys = new Set(options.map((option) => option.key))
 
     let answerJson: unknown | null = null
     if (values.question_type === 'single_choice') {
       answerJson = values.single_answer.trim()
     } else if (values.question_type === 'multiple_choice') {
-      answerJson = values.multiple_answers
+      answerJson = values.multiple_answers.filter((answer) =>
+        validOptionKeys.has(answer),
+      )
     } else if (values.question_type === 'true_false') {
       answerJson = values.true_false_answer === 'true'
     } else if (values.question_type === 'fill_blank') {
-      answerJson = values.fill_blank_answers
+      const fillAnswers = values.fill_blank_answers
         .map((answer) => answer.trim())
         .filter((answer) => answer !== '')
+      answerJson = fillAnswers.length > 0 ? fillAnswers : null
     }
 
     const referenceAnswer =

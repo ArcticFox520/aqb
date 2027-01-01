@@ -173,6 +173,9 @@ function KnowledgePointFormDialog({
         toast.success('知识点已更新')
       }
       await invalidate.knowledgePoints()
+      if (editing !== null) {
+        await invalidate.questions()
+      }
       onOpenChange(false)
     } catch (error) {
       const message = contentErrorMessage(error)
@@ -360,6 +363,7 @@ function MergeDialog({
         },
       })
       await invalidate.knowledgePoints()
+      await invalidate.questions()
       toast.success('知识点已合并')
       onOpenChange(false)
     } catch (error) {

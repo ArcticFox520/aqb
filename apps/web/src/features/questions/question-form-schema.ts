@@ -95,32 +95,26 @@ export const questionFormSchema = z
           })
         }
       } else {
-        if (values.multiple_answers.length === 0) {
+        const validAnswers = values.multiple_answers.filter((answer) =>
+          keys.has(answer),
+        )
+        if (validAnswers.length === 0) {
           context.addIssue({
             code: 'custom',
             path: ['multiple_answers'],
             message: '多选题至少选择一个答案',
           })
         }
-        for (const answer of values.multiple_answers) {
-          if (!keys.has(answer)) {
-            context.addIssue({
-              code: 'custom',
-              path: ['multiple_answers'],
-              message: '多选题答案必须是有效选项',
-            })
-          }
-        }
       }
     } else if (type === 'fill_blank') {
       const answers = values.fill_blank_answers
         .map((answer) => answer.trim())
         .filter((answer) => answer !== '')
-      if (answers.length === 0) {
+      if (answers.length === 0 && values.reference_answer.trim() === '') {
         context.addIssue({
           code: 'custom',
           path: ['fill_blank_answers'],
-          message: '填空题至少填写一个答案',
+          message: '填空题至少填写一个答案或参考答案',
         })
       }
     } else if (isSubjective) {
@@ -256,10 +250,7 @@ export function questionFormValuesFromQuestion(
         : 'true',
     fill_blank_answers:
       question.type === 'fill_blank'
-        ? (() => {
-            const answers = stringArray(question.answer_json)
-            return answers.length > 0 ? answers : ['']
-          })()
+        ? stringArray(question.answer_json)
         : [''],
     reference_answer: question.reference_answer ?? '',
     explanation: question.explanation ?? '',

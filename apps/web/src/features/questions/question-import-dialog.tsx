@@ -86,6 +86,7 @@ export function QuestionImportDialog({
       setReport(result)
       if (result.imported > 0) {
         await invalidate.questions()
+        await invalidate.tags()
       }
       if (result.failed === 0 && result.imported > 0) {
         toast.success(`已导入 ${result.imported} 题`)

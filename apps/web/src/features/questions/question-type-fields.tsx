@@ -63,6 +63,24 @@ export function QuestionTypeFields({
     setValue('reference_answer', '', { shouldDirty: true })
   }
 
+  function removeOption(index: number) {
+    const key = (options[index]?.key ?? '').trim()
+    if (key !== '') {
+      const singleAnswer = form.getValues('single_answer')
+      if (singleAnswer.trim() === key) {
+        setValue('single_answer', '', { shouldDirty: true })
+      }
+      const multipleAnswers = form.getValues('multiple_answers') ?? []
+      const nextAnswers = multipleAnswers.filter(
+        (answer) => answer.trim() !== key,
+      )
+      if (nextAnswers.length !== multipleAnswers.length) {
+        setValue('multiple_answers', nextAnswers, { shouldDirty: true })
+      }
+    }
+    remove(index)
+  }
+
   return (
     <div className="flex flex-col gap-3">
       <div className="grid gap-3 md:grid-cols-2">
@@ -137,7 +155,7 @@ export function QuestionTypeFields({
                   size="sm"
                   variant="outline"
                   aria-label={`删除选项 ${index + 1}`}
-                  onClick={() => remove(index)}
+                  onClick={() => removeOption(index)}
                 >
                   删除
                 </Button>

@@ -255,7 +255,7 @@ export function QuestionsPage() {
         isEmpty={
           !questionsQuery.isPending &&
           !questionsQuery.isError &&
-          items.length === 0
+          total === 0
         }
         emptyTitle="暂无题目"
         emptyDescription="调整筛选条件，或创建、导入题目。"

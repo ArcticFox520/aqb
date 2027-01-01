@@ -213,6 +213,51 @@ describe('QuestionsPage', () => {
     await waitFor(() => expect(restore).toHaveBeenCalledWith('q-deleted', 7))
   })
 
+  it('keeps pagination when the current page becomes empty after archiving', async () => {
+    const first = mockQuestion({
+      id: 'q-1',
+      stem: 'First Page',
+      revision: 1,
+    })
+    const second = mockQuestion({
+      id: 'q-2',
+      stem: 'Second Page',
+      revision: 2,
+    })
+    let archived = false
+    const list = vi.fn(async (filter?: QuestionFilter) => {
+      if (archived) {
+        return { items: [], total: 20, page: 2, page_size: 20 }
+      }
+      return filter?.page === 2
+        ? { items: [second], total: 21, page: 2, page_size: 20 }
+        : { items: [first], total: 21, page: 1, page_size: 20 }
+    })
+    const remove = vi.fn(async () => {
+      archived = true
+    })
+    renderPage(
+      makeMockClient({ questions: { list, delete: remove } }),
+    )
+    expect(await screen.findByText('First Page')).toBeInTheDocument()
+    expect(screen.getByText('第 1 / 2 页')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(await screen.findByText('Second Page')).toBeInTheDocument()
+    expect(screen.getByText('第 2 / 2 页')).toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: '归档 Second Page' }),
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: '归档' }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('q-2', 2))
+
+    await waitFor(() => expect(screen.getByText('共 20 题')).toBeInTheDocument())
+    expect(screen.queryByText('暂无题目')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上一页' })).toBeEnabled()
+  })
+
   it('imports a file, shows row errors, and refreshes the list', async () => {
     const list = vi.fn().mockResolvedValue({
       items: [mockQuestion()],
@@ -227,6 +272,7 @@ describe('QuestionsPage', () => {
         errors: [{ row: 2, message: '答案无效' }],
       }),
     )
+    const tagsList = vi.fn().mockResolvedValue({ items: [], total: 0 })
     renderPage(
       makeMockClient({
         questionBanks: {
@@ -234,10 +280,13 @@ describe('QuestionsPage', () => {
             .fn()
             .mockResolvedValue({ items: [mockQuestionBank()], total: 1 }),
         },
+        tags: { list: tagsList },
         questions: { list, import: importQuestions },
       }),
     )
     expect(await screen.findByText('Mock Question')).toBeInTheDocument()
+    await waitFor(() => expect(tagsList).toHaveBeenCalled())
+    const initialTagCalls = tagsList.mock.calls.length
     const initialListCalls = list.mock.calls.length
 
     await userEvent.click(screen.getByRole('button', { name: '导入' }))
@@ -262,6 +311,9 @@ describe('QuestionsPage', () => {
     expect(within(dialog).getByText('第 2 行：答案无效')).toBeInTheDocument()
     await waitFor(() =>
       expect(list.mock.calls.length).toBeGreaterThan(initialListCalls),
+    )
+    await waitFor(() =>
+      expect(tagsList.mock.calls.length).toBeGreaterThan(initialTagCalls),
     )
   })
 

@@ -155,6 +155,78 @@ describe('QuestionEditorPage', () => {
     )
   })
 
+  it('prunes stale multiple-choice answers when removing an option', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.selectOptions(
+      screen.getByLabelText('题型'),
+      'multiple_choice',
+    )
+    await screen.findByLabelText('选项 1 文本')
+    await userEvent.type(screen.getByLabelText('题干'), 'Remove option')
+    await fillOption(1, 'Alpha')
+    await fillOption(2, 'Beta')
+    await userEvent.click(screen.getByRole('button', { name: '添加选项' }))
+    await fillOption(3, 'Gamma')
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: '选择答案 A' }),
+    )
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: '选择答案 B' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: '删除选项 2' }))
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'multiple_choice',
+          answer_json: ['A'],
+          options: [
+            { key: 'A', text: 'Alpha' },
+            { key: 'C', text: 'Gamma' },
+          ],
+        }),
+      ),
+    )
+  })
+
+  it('drops stale multiple-choice answers when an option key changes', async () => {
+    const create = renderCreate()
+    await waitForForm()
+    await userEvent.selectOptions(
+      screen.getByLabelText('题型'),
+      'multiple_choice',
+    )
+    await screen.findByLabelText('选项 1 文本')
+    await userEvent.type(screen.getByLabelText('题干'), 'Rename option')
+    await fillOption(1, 'Alpha')
+    await fillOption(2, 'Beta')
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: '选择答案 A' }),
+    )
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: '选择答案 B' }),
+    )
+    const secondKey = screen.getByLabelText('选项 2 key')
+    await userEvent.clear(secondKey)
+    await userEvent.type(secondKey, 'C')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'multiple_choice',
+          answer_json: ['A'],
+          options: [
+            { key: 'A', text: 'Alpha' },
+            { key: 'C', text: 'Beta' },
+          ],
+        }),
+      ),
+    )
+  })
+
   it('submits subjective reference answer', async () => {
     const create = renderCreate()
     await waitForForm()
@@ -249,6 +321,47 @@ describe('QuestionEditorPage', () => {
           type: 'single_choice',
           stem: 'Updated',
           answer_json: 'A',
+        }),
+      ),
+    )
+  })
+
+  it('edits a reference-only fill_blank question unchanged', async () => {
+    const question = mockQuestion({
+      id: 'q-fill',
+      revision: 2,
+      type: 'fill_blank',
+      stem: 'Reference only',
+      options: [],
+      answer_json: null,
+      reference_answer: '参考答案',
+    })
+    const get = vi.fn().mockResolvedValue(question)
+    const update = vi.fn().mockResolvedValue({ ...question, revision: 3 })
+    renderWithClient(
+      <Routes>
+        <Route
+          path="/questions/:id/edit"
+          element={<QuestionEditorPage />}
+        />
+        <Route path="/questions/:id" element={<div>详情</div>} />
+      </Routes>,
+      makeMockClient({ questions: { get, update } }),
+      { initialEntries: ['/questions/q-fill/edit'] },
+    )
+
+    expect(await screen.findByLabelText('题干')).toHaveValue('Reference only')
+    expect(screen.queryByLabelText('填空 1')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        'q-fill',
+        expect.objectContaining({
+          expected_revision: 2,
+          type: 'fill_blank',
+          answer_json: null,
+          reference_answer: '参考答案',
         }),
       ),
     )

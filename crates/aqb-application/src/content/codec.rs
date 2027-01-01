@@ -68,7 +68,7 @@ pub struct ExportFile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportQuestion {
-    #[serde(default)]
+    #[serde(default, alias = "分类")]
     pub category_path: Option<String>,
     #[serde(rename = "type")]
     pub question_type: QuestionType,
@@ -87,9 +87,9 @@ pub struct ImportQuestion {
     pub default_score: f64,
     #[serde(default)]
     pub scoring_rubric: Vec<ScoringPoint>,
-    #[serde(default)]
+    #[serde(default, alias = "knowledge_points")]
     pub knowledge_point_paths: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "tags")]
     pub tag_names: Vec<String>,
     #[serde(default)]
     pub source_document_id: Option<String>,

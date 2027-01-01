@@ -39,8 +39,21 @@ const HEADERS: [&str; 28] = [
 ];
 
 const FORMAT_VERSION: f64 = 2.0;
+const EXCEL_MAX_CELL_UTF16_UNITS: usize = 32_767;
 
 pub(super) fn encode(rows: &[ExportQuestion]) -> Result<Vec<u8>, ContentError> {
+    for (row_index, question) in rows.iter().enumerate() {
+        for cell in export_cells(question) {
+            if let ExportCell::Text(value) = cell {
+                if value.encode_utf16().count() > EXCEL_MAX_CELL_UTF16_UNITS {
+                    return Err(ContentError::Validation(format!(
+                        "第 {} 行有文本超过 Excel 单元格限制（32767 字符），请改用 JSON 导出",
+                        row_index + 2
+                    )));
+                }
+            }
+        }
+    }
     let mut workbook = Workbook::new();
     {
         let sheet = workbook.add_worksheet();
@@ -73,7 +86,12 @@ pub(super) fn encode(rows: &[ExportQuestion]) -> Result<Vec<u8>, ContentError> {
 }
 
 fn xlsx_error(error: rust_xlsxwriter::XlsxError) -> ContentError {
-    ContentError::Internal(format!("XLSX 导出失败: {error}"))
+    match error {
+        rust_xlsxwriter::XlsxError::MaxStringLengthExceeded => ContentError::Validation(
+            "XLSX 单元格文本超过 Excel 限制（32767 字符），请改用 JSON 导出".to_owned(),
+        ),
+        other => ContentError::Internal(format!("XLSX 导出失败: {other}")),
+    }
 }
 
 enum ExportCell {
