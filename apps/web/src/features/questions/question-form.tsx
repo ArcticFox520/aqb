@@ -7,6 +7,7 @@ import { AqbClientError } from '@/lib/api-contract'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import {
   contentErrorMessage,
   useCategories,
@@ -15,6 +16,7 @@ import {
   useTags,
 } from '@/features/content/content-hooks'
 import { useAqbClient } from '@/lib/client-context'
+import { useDocuments } from '@/features/documents/content-hooks'
 import type {
   Category,
   CreateQuestion,
@@ -25,11 +27,13 @@ import type {
   QuestionTag,
   UpdateQuestion,
 } from '@/lib/contracts/content'
+import type { Document } from '@/lib/contracts/documents'
 import { QuestionAnswerFields } from './question-answer-fields'
 import {
   defaultQuestionFormValues,
   firstFormErrorMessage,
   isChoiceType,
+  parseSourcePageNumbers,
   questionFormSchema,
   questionFormValuesFromQuestion,
   type QuestionFormValues,
@@ -39,6 +43,7 @@ import { QuestionTypeFields } from './question-type-fields'
 const EMPTY_CATEGORIES: Category[] = []
 const EMPTY_POINTS: KnowledgePoint[] = []
 const EMPTY_TAGS: QuestionTag[] = []
+const EMPTY_DOCUMENTS: Document[] = []
 
 const selectClassName =
   'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30'
@@ -74,6 +79,8 @@ export function QuestionForm({
     register,
     handleSubmit,
     setValue,
+    setError,
+    clearErrors,
     reset,
     control,
     formState: { errors, isSubmitting },
@@ -93,6 +100,8 @@ export function QuestionForm({
   const selectedPrimaryId =
     useWatch({ control, name: 'primary_knowledge_point_id' }) ?? ''
   const selectedTagIds = useWatch({ control, name: 'tag_ids' }) ?? []
+  const selectedSourceDocumentId =
+    useWatch({ control, name: 'source_document_id' }) ?? ''
 
   const categoriesQuery = useCategories(selectedBankId || undefined)
   const categories = categoriesQuery.data?.items ?? EMPTY_CATEGORIES
@@ -111,6 +120,14 @@ export function QuestionForm({
   const points = pointsQuery.data?.items ?? EMPTY_POINTS
   const tagsQuery = useTags()
   const tags = tagsQuery.data?.items ?? EMPTY_TAGS
+  const documentsQuery = useDocuments(
+    { page: 1, page_size: 100 },
+    mode === 'create',
+  )
+  const documents = documentsQuery.data?.items ?? EMPTY_DOCUMENTS
+  const selectedSourceDocument = documents.find(
+    (document) => document.id === selectedSourceDocumentId,
+  )
 
   const kpOptions = useMemo(() => {
     const options = new Map<string, string>()
@@ -145,6 +162,8 @@ export function QuestionForm({
   } = useFieldArray({ control, name: 'scoring_rubric' })
 
   const bankRegistration = register('bank_id')
+  const sourceDocumentRegistration = register('source_document_id')
+  const sourcePageNumbersRegistration = register('source_page_numbers')
   const bankName =
     banks.find((bank) => bank.id === question?.bank_id)?.name ??
     question?.bank_id ??
@@ -176,6 +195,32 @@ export function QuestionForm({
 
   const submit = handleSubmit(async (values) => {
     setServerError(null)
+    let sourceDocumentId: string | null = null
+    let sourcePageNumbers: number[] = []
+    let sourceExcerpt: string | null = null
+    if (mode === 'create' && values.source_document_id !== '') {
+      sourceDocumentId = values.source_document_id
+      sourcePageNumbers = parseSourcePageNumbers(values.source_page_numbers)
+      const sourceDocument = documents.find(
+        (document) => document.id === sourceDocumentId,
+      )
+      if (
+        sourceDocument !== undefined &&
+        sourcePageNumbers.some(
+          (page) => page < 1 || page > sourceDocument.page_count,
+        )
+      ) {
+        setError('source_page_numbers', {
+          type: 'manual',
+          message: '来源页码必须在来源资料的页数范围内',
+        })
+        return
+      }
+      sourceExcerpt =
+        values.source_excerpt.trim() === ''
+          ? null
+          : values.source_excerpt.trim()
+    }
     const choice = isChoiceType(values.question_type)
     const options = choice
       ? values.options.map((option) => ({
@@ -237,6 +282,9 @@ export function QuestionForm({
           knowledge_point_ids: values.knowledge_point_ids,
           primary_knowledge_point_id: primaryId,
           tag_ids: values.tag_ids,
+          source_document_id: sourceDocumentId,
+          source_page_numbers: sourcePageNumbers,
+          source_excerpt: sourceExcerpt,
         }
         const created = await client.questions.create(request)
         await invalidate.questions()
@@ -325,6 +373,76 @@ export function QuestionForm({
           </select>
         </div>
       </div>
+
+      {mode === 'create' ? (
+        <section className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3">
+          <h3 className="text-sm font-medium">来源（可选）</h3>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="question-source-document">来源资料</Label>
+              <select
+                id="question-source-document"
+                className={selectClassName}
+                {...sourceDocumentRegistration}
+                onChange={(event) => {
+                  sourceDocumentRegistration.onChange(event)
+                  clearErrors('source_page_numbers')
+                  setValue('source_page_numbers', '', {
+                    shouldDirty: true,
+                  })
+                  setValue('source_excerpt', '', { shouldDirty: true })
+                }}
+              >
+                <option value="">无来源资料</option>
+                {documents.map((document) => (
+                  <option key={document.id} value={document.id}>
+                    {document.title}（{document.page_count} 页）
+                  </option>
+                ))}
+              </select>
+              {selectedSourceDocument ? (
+                <p className="text-xs text-muted-foreground">
+                  该资料共 {selectedSourceDocument.page_count} 页
+                </p>
+              ) : selectedSourceDocumentId !== '' ? (
+                <p className="text-xs text-muted-foreground">
+                  资料信息加载中或不可用
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="question-source-pages">来源页码</Label>
+              <Input
+                id="question-source-pages"
+                placeholder="如 1, 3 5"
+                disabled={selectedSourceDocumentId === ''}
+                {...sourcePageNumbersRegistration}
+                onChange={(event) => {
+                  sourcePageNumbersRegistration.onChange(event)
+                  clearErrors('source_page_numbers')
+                }}
+              />
+              {firstFormErrorMessage(errors.source_page_numbers) ? (
+                <p className="text-xs text-destructive">
+                  {firstFormErrorMessage(errors.source_page_numbers)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="question-source-excerpt">来源摘录</Label>
+            <Textarea
+              id="question-source-excerpt"
+              disabled={selectedSourceDocumentId === ''}
+              rows={2}
+              {...register('source_excerpt')}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            页码使用逗号或空格分隔，必须是资料页数范围内的正整数。
+          </p>
+        </section>
+      ) : null}
 
       <QuestionTypeFields form={form} />
       <QuestionAnswerFields form={form} />
@@ -488,7 +606,7 @@ export function QuestionForm({
             </p>
           ) : null}
           <p className="text-xs text-muted-foreground">
-            Phase 3 编辑页不提供资料选择器。
+            编辑模式来源只读，不提供资料选择器。
           </p>
         </section>
       ) : null}

@@ -9,11 +9,15 @@ import type {
 } from '@/lib/contracts/documents'
 import { invalidatePrefix, queryKeys } from '@/lib/query-keys'
 
-export function useDocuments(filter: DocumentFilter = {}) {
+export function useDocuments(
+  filter: DocumentFilter = {},
+  enabled = true,
+) {
   const client = useAqbClient()
   return useQuery({
     queryKey: queryKeys.documents.list(filter),
     queryFn: () => client.documents.list(filter),
+    enabled,
   })
 }
 

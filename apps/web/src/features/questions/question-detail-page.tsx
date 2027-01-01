@@ -4,6 +4,16 @@ import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { QueryState } from '@/components/query-state'
 import { DeleteConfirm } from '@/features/content/delete-confirm'
 import {
@@ -12,7 +22,9 @@ import {
   useContentInvalidation,
   useQuestion,
   useQuestionBanks,
+  useQuestionReviews,
   useQuestionVersions,
+  useReviewQuestion,
 } from '@/features/content/content-hooks'
 import { useAqbClient } from '@/lib/client-context'
 import type {
@@ -96,6 +108,11 @@ export function QuestionDetailPage() {
   const invalidate = useContentInvalidation()
   const questionQuery = useQuestion(id)
   const versionsQuery = useQuestionVersions(id)
+  const reviewsQuery = useQuestionReviews(id)
+  const reviewMutation = useReviewQuestion()
+  const reviewEvents = Array.isArray(reviewsQuery.data)
+    ? reviewsQuery.data
+    : []
   const banksQuery = useQuestionBanks()
   const banks = banksQuery.data?.items ?? EMPTY_BANKS
   const question = questionQuery.data
@@ -109,6 +126,10 @@ export function QuestionDetailPage() {
   const [restoreVersionError, setRestoreVersionError] = useState<
     string | null
   >(null)
+  const [reviewError, setReviewError] = useState<string | null>(null)
+  const [rejectOpen, setRejectOpen] = useState(false)
+  const [rejectReason, setRejectReason] = useState('')
+  const [rejectError, setRejectError] = useState<string | null>(null)
 
   const archiveMutation = useMutation({
     mutationFn: ({
@@ -220,6 +241,58 @@ export function QuestionDetailPage() {
     }
   }
 
+  async function confirmQuestion() {
+    if (question === undefined) {
+      return
+    }
+    setReviewError(null)
+    try {
+      await reviewMutation.mutateAsync({
+        id: question.id,
+        request: {
+          expected_revision: question.revision,
+          action: 'confirm',
+          reason: null,
+        },
+      })
+      toast.success('题目已通过审核')
+    } catch (error) {
+      const message = contentErrorMessage(error)
+      setReviewError(message)
+      toast.error(message)
+    }
+  }
+
+  async function submitReject() {
+    if (question === undefined) {
+      return
+    }
+    const reason = rejectReason.trim()
+    if (reason === '') {
+      setRejectError('驳回原因不能为空')
+      return
+    }
+    setRejectError(null)
+    setReviewError(null)
+    try {
+      await reviewMutation.mutateAsync({
+        id: question.id,
+        request: {
+          expected_revision: question.revision,
+          action: 'reject',
+          reason,
+        },
+      })
+      toast.success('题目已驳回')
+      setRejectOpen(false)
+      setRejectReason('')
+    } catch (error) {
+      const message = contentErrorMessage(error)
+      setRejectError(message)
+      toast.error(message)
+    }
+  }
+
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -302,6 +375,14 @@ export function QuestionDetailPage() {
                   当前版本 v{question.current_version_no}
                 </span>
               </div>
+              {question.rejected_reason ? (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+                >
+                  驳回原因：{question.rejected_reason}
+                </p>
+              ) : null}
               <h2 className="text-2xl font-semibold tracking-tight">
                 {question.stem}
               </h2>
@@ -376,6 +457,46 @@ export function QuestionDetailPage() {
               ) : null}
             </section>
 
+            {question.review_status === 'pending_review' &&
+            question.ai_generated &&
+            question.deleted_at === null ? (
+              <section
+                aria-label="AI 审核"
+                className="flex flex-col gap-3 rounded-xl border bg-card p-4"
+              >
+                <h2 className="text-lg font-semibold">AI 审核</h2>
+                <p className="text-sm text-muted-foreground">
+                  AI 生成的题目必须人工审核通过后才会进入正式题库；驳回时必须填写原因。
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    disabled={reviewMutation.isPending}
+                    onClick={() => void confirmQuestion()}
+                  >
+                    {reviewMutation.isPending ? '提交中…' : '确认通过'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={reviewMutation.isPending}
+                    onClick={() => {
+                      setRejectReason('')
+                      setRejectError(null)
+                      setRejectOpen(true)
+                    }}
+                  >
+                    驳回
+                  </Button>
+                </div>
+                {reviewError ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {reviewError}
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
+
             <section className="flex flex-col gap-2 rounded-xl border bg-card p-4">
               <h2 className="text-lg font-semibold">来源</h2>
               {question.source.snapshot ? (
@@ -408,6 +529,50 @@ export function QuestionDetailPage() {
                   来源摘录：{question.source.excerpt}
                 </p>
               ) : null}
+            </section>
+
+            <section
+              aria-label="审核记录"
+              className="flex flex-col gap-2 rounded-xl border bg-card p-4"
+            >
+              <h2 className="text-lg font-semibold">审核记录</h2>
+              <QueryState
+                isLoading={reviewsQuery.isPending}
+                isError={reviewsQuery.isError}
+                error={reviewsQuery.error}
+                onRetry={() => void reviewsQuery.refetch()}
+              >
+                {reviewEvents.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    暂无审核记录
+                  </p>
+                ) : (
+                  <ul className="space-y-2 text-sm">
+                    {reviewEvents.map((event) => (
+                      <li
+                        key={event.id}
+                        className="rounded-lg border bg-muted/20 p-2"
+                      >
+                        <p>
+                          {event.action === 'confirm'
+                            ? '确认通过'
+                            : '驳回'}
+                          ：{reviewStatusLabels[event.from_status]} →{' '}
+                          {reviewStatusLabels[event.to_status]}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          时间：{formatTime(event.created_at)}
+                        </p>
+                        {event.reason ? (
+                          <p className="text-xs text-destructive">
+                            原因：{event.reason}
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </QueryState>
             </section>
 
             <QueryState
@@ -469,6 +634,67 @@ export function QuestionDetailPage() {
         error={restoreVersionError}
         onConfirm={() => void confirmRestoreVersion()}
       />
+
+      <Dialog
+        open={rejectOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRejectOpen(false)
+            setRejectError(null)
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>驳回题目</DialogTitle>
+            <DialogDescription>
+              驳回原因会写入题目审核记录，并同步到生成项。
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submitReject()
+            }}
+          >
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="question-reject-reason">驳回原因</Label>
+              <Textarea
+                id="question-reject-reason"
+                placeholder="说明需要修改的原因"
+                value={rejectReason}
+                onChange={(event) => {
+                  setRejectReason(event.target.value)
+                  setRejectError(null)
+                }}
+              />
+            </div>
+            {rejectError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {rejectError}
+              </p>
+            ) : null}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={reviewMutation.isPending}
+                onClick={() => setRejectOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={reviewMutation.isPending}
+              >
+                {reviewMutation.isPending ? '驳回中…' : '驳回'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

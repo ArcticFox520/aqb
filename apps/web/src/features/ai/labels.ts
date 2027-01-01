@@ -6,7 +6,10 @@ import type {
   AiPurpose,
   AiTestStatus,
   AiUsageStatus,
+  GenerationStatus,
+  GenerationTaskType,
 } from '@/lib/contracts/ai'
+import type { ReviewStatus } from '@/lib/contracts/content'
 
 export const AI_PURPOSE_LABELS: Record<AiPurpose, string> = {
   knowledge_extraction: '知识点提取',
@@ -50,4 +53,27 @@ export const AI_PROBE_CHECK_LABELS: Record<AiProbeCheck, string> = {
   connectivity: '连通性',
   structured_output: '结构化输出',
   vision: '视觉',
+}
+
+export const GENERATION_TASK_TYPE_LABELS: Record<
+  GenerationTaskType,
+  string
+> = {
+  knowledge_extraction: '知识点提取',
+  question_generation: '题目生成',
+}
+
+export const GENERATION_STATUS_LABELS: Record<GenerationStatus, string> = {
+  pending: '等待中',
+  running: '运行中',
+  succeeded: '已完成',
+  partial: '部分完成',
+  failed: '失败',
+  cancelled: '已取消',
+}
+
+export const QUESTION_REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
+  pending_review: '待审核',
+  approved: '已通过',
+  rejected: '已驳回',
 }

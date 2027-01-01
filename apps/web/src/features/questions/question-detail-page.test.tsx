@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { AqbClientError } from '@/lib/api-contract'
+import type { ReviewQuestion } from '@/lib/contracts/content'
 import {
   makeMockClient,
   mockCategory,
@@ -274,5 +275,170 @@ describe('QuestionDetailPage', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: '题目详情' }),
     ).toBeInTheDocument()
+  })
+
+  it('shows AI review actions and confirms a pending question', async () => {
+    let current = sampleQuestion({
+      review_status: 'pending_review',
+      ai_generated: true,
+      created_via: 'ai',
+      revision: 5,
+      rejected_reason: null,
+    })
+    const question = current
+    const get = vi.fn(async () => current)
+    const review = vi.fn(
+      async (_id: string, _request: ReviewQuestion) => {
+        void _id
+        void _request
+        current = {
+          ...question,
+          review_status: 'approved',
+          revision: 6,
+          reviewed_at: 123,
+        }
+        return current
+      },
+    )
+    const reviews = vi.fn(async () => [
+      {
+        id: 'review-1',
+        question_id: 'q-1',
+        action: 'confirm' as const,
+        from_status: 'pending_review' as const,
+        to_status: 'approved' as const,
+        reason: null,
+        created_at: 1000,
+      },
+    ])
+    renderDetail(
+      makeMockClient({
+        questions: {
+          get,
+          versions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+          review,
+          reviews,
+        },
+      }),
+    )
+    expect(
+      await screen.findByRole('region', { name: 'AI 审核' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('待审核')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/确认通过：待审核 → 已通过/),
+    ).toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: '确认通过' }),
+    )
+    await waitFor(() =>
+      expect(review).toHaveBeenCalledWith('q-1', {
+        expected_revision: 5,
+        action: 'confirm',
+        reason: null,
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '确认通过' })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('已通过')).toBeInTheDocument()
+    expect(get.mock.calls.length).toBeGreaterThan(1)
+    expect(reviews.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('requires a reject reason before rejecting a pending AI question', async () => {
+    const question = sampleQuestion({
+      review_status: 'pending_review',
+      ai_generated: true,
+      created_via: 'ai',
+      revision: 5,
+    })
+    const review = vi.fn(
+      async (_id: string, _request: ReviewQuestion) => {
+        void _id
+        void _request
+        return {
+        ...question,
+        review_status: 'rejected' as const,
+        rejected_reason: '需要补充解析',
+        revision: 6,
+        }
+      },
+    )
+    renderDetail(
+      makeMockClient({
+        questions: {
+          get: vi.fn(async () => question),
+          versions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+          review,
+          reviews: vi.fn(async () => []),
+        },
+      }),
+    )
+    await screen.findByRole('region', { name: 'AI 审核' })
+    await userEvent.click(screen.getByRole('button', { name: '驳回' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: '驳回' }),
+    )
+    expect(
+      await within(dialog).findByText('驳回原因不能为空'),
+    ).toBeInTheDocument()
+    expect(review).not.toHaveBeenCalled()
+
+    await userEvent.type(
+      within(dialog).getByLabelText('驳回原因'),
+      '需要补充解析',
+    )
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: '驳回' }),
+    )
+    await waitFor(() =>
+      expect(review).toHaveBeenCalledWith('q-1', {
+        expected_revision: 5,
+        action: 'reject',
+        reason: '需要补充解析',
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
+  })
+
+  it('shows rejected reason and review history', async () => {
+    const question = sampleQuestion({
+      review_status: 'rejected',
+      ai_generated: true,
+      rejected_reason: '题意不清',
+    })
+    renderDetail(
+      makeMockClient({
+        questions: {
+          get: vi.fn(async () => question),
+          versions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+          reviews: vi.fn(async () => [
+            {
+              id: 'review-1',
+              question_id: 'q-1',
+              action: 'reject' as const,
+              from_status: 'pending_review' as const,
+              to_status: 'rejected' as const,
+              reason: '题意不清',
+              created_at: 1000,
+            },
+          ]),
+        },
+      }),
+    )
+    expect(
+      await screen.findByText('驳回原因：题意不清'),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/驳回：待审核 → 已驳回/),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: 'AI 审核' }),
+    ).not.toBeInTheDocument()
   })
 })

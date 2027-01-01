@@ -1,10 +1,12 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { AqbClientError } from '@/lib/api-contract'
+import type { UpdateQuestion } from '@/lib/contracts/content'
 import {
   makeMockClient,
+  mockDocument,
   mockQuestion,
   mockQuestionBank,
 } from '@/test/mock-client'
@@ -422,5 +424,172 @@ describe('QuestionEditorPage', () => {
       expect(screen.getByLabelText('题干')).toHaveValue('Server version'),
     )
     expect(get.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('submits create with source document, pages and excerpt', async () => {
+    const create = vi.fn().mockResolvedValue(mockQuestion())
+    renderWithClient(
+      <QuestionEditorPage />,
+      makeMockClient({
+        questionBanks: {
+          list: vi
+            .fn()
+            .mockResolvedValue({ items: [mockQuestionBank()], total: 1 }),
+        },
+        documents: {
+          list: vi.fn().mockResolvedValue({
+            items: [
+              mockDocument({
+                id: 'document-1',
+                title: 'Source Doc',
+                page_count: 4,
+              }),
+            ],
+            total: 1,
+            page: 1,
+            page_size: 100,
+          }),
+        },
+        questions: { create },
+      }),
+      { initialEntries: ['/questions/new'] },
+    )
+    await waitForForm()
+    const sourceSelect = screen.getByLabelText('来源资料')
+    await waitFor(() =>
+      expect(
+        within(sourceSelect).getByRole('option', {
+          name: /Source Doc/,
+        }),
+      ).toBeInTheDocument(),
+    )
+    await userEvent.selectOptions(sourceSelect, 'document-1')
+    await userEvent.type(screen.getByLabelText('来源页码'), '3, 1 3')
+    await userEvent.type(screen.getByLabelText('来源摘录'), 'Excerpt')
+    await userEvent.selectOptions(screen.getByLabelText('题型'), 'true_false')
+    await userEvent.type(screen.getByLabelText('题干'), 'Sourced question')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          stem: 'Sourced question',
+          source_document_id: 'document-1',
+          source_page_numbers: [1, 3],
+          source_excerpt: 'Excerpt',
+        }),
+      ),
+    )
+  })
+
+  it('validates source page format and document page range', async () => {
+    const create = vi.fn().mockResolvedValue(mockQuestion())
+    renderWithClient(
+      <QuestionEditorPage />,
+      makeMockClient({
+        questionBanks: {
+          list: vi
+            .fn()
+            .mockResolvedValue({ items: [mockQuestionBank()], total: 1 }),
+        },
+        documents: {
+          list: vi.fn().mockResolvedValue({
+            items: [
+              mockDocument({
+                id: 'document-1',
+                title: 'Source Doc',
+                page_count: 2,
+              }),
+            ],
+            total: 1,
+            page: 1,
+            page_size: 100,
+          }),
+        },
+        questions: { create },
+      }),
+      { initialEntries: ['/questions/new'] },
+    )
+    await waitForForm()
+    await screen.findByRole('option', { name: /Source Doc/ })
+    await userEvent.selectOptions(
+      screen.getByLabelText('来源资料'),
+      'document-1',
+    )
+    await userEvent.selectOptions(screen.getByLabelText('题型'), 'true_false')
+    await userEvent.type(screen.getByLabelText('题干'), 'Page range')
+    const pages = screen.getByLabelText('来源页码')
+    await userEvent.type(pages, '3')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(
+      await screen.findByText('来源页码必须在来源资料的页数范围内'),
+    ).toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
+
+    await userEvent.clear(pages)
+    await userEvent.type(pages, 'abc')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(
+      await screen.findByText('来源页码必须是正整数，用逗号或空格分隔'),
+    ).toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('keeps edit mode source read-only and omits source from update payload', async () => {
+    const question = mockQuestion({
+      id: 'q-1',
+      revision: 5,
+      type: 'true_false',
+      stem: 'Original',
+      answer_json: true,
+      source: {
+        document_id: 'doc-1',
+        page_numbers: [1, 2],
+        snapshot: {
+          document_id: 'doc-1',
+          title: 'Doc Title',
+          original_filename: 'doc.pdf',
+          page_numbers: [1, 2],
+        },
+        excerpt: 'Excerpt',
+      },
+    })
+    const update = vi.fn(
+      async (_id: string, _request: UpdateQuestion) => {
+        void _id
+        void _request
+        return {
+          ...question,
+          revision: 6,
+        }
+      },
+    )
+    renderWithClient(
+      <Routes>
+        <Route
+          path="/questions/:id/edit"
+          element={<QuestionEditorPage />}
+        />
+        <Route path="/questions/:id" element={<div>详情</div>} />
+      </Routes>,
+      makeMockClient({ questions: { get: vi.fn(async () => question), update } }),
+      { initialEntries: ['/questions/q-1/edit'] },
+    )
+    const stem = await screen.findByLabelText('题干')
+    expect(screen.getByText('来源（只读）')).toBeInTheDocument()
+    expect(
+      screen.getByText(/来源资料：Doc Title/),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('来源资料')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('来源页码')).not.toBeInTheDocument()
+
+    await userEvent.clear(stem)
+    await userEvent.type(stem, 'Updated')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    const request = update.mock.calls[0]?.[1] as UpdateQuestion
+    expect(request).not.toHaveProperty('source_document_id')
+    expect(request).not.toHaveProperty('source_page_numbers')
+    expect(request).not.toHaveProperty('source_excerpt')
   })
 })

@@ -15,6 +15,8 @@ import {
   mockDocumentCapabilities,
   mockDocumentPage,
   mockDocumentPageDetail,
+  mockGeneration,
+  mockGenerationDetail,
   mockJob,
 } from '@/test/mock-client'
 
@@ -30,6 +32,13 @@ function stubFetch() {
     id: 'document-1',
     title: '资料路由',
     latest_job_id: 'job-1',
+  })
+  const generation = mockGeneration({
+    id: 'generation-1',
+    task_type: 'question_generation',
+    status: 'succeeded',
+    bank_id: 'bank-1',
+    job_id: 'job-1',
   })
   const question = {
     id: 'question-1',
@@ -96,6 +105,29 @@ function stubFetch() {
         data = mockDocumentPageDetail()
       } else if (path === '/api/v1/jobs/job-1') {
         data = mockJob()
+      } else if (path === '/api/v1/jobs/job-1/logs') {
+        data = { items: [], total: 0, page: 1, page_size: 20 }
+      } else if (path === '/api/v1/ai/generations') {
+        data = {
+          items: [generation],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }
+      } else if (path === '/api/v1/ai/generations/generation-1') {
+        data = {
+          ...mockGenerationDetail({
+            ...generation,
+            items: [],
+            counts: {
+              total: 0,
+              pending_review: 0,
+              approved: 0,
+              rejected: 0,
+            },
+          }),
+          job: mockJob({ id: 'job-1' }),
+        }
       } else if (path === '/api/v1/ai/providers') {
         data = []
       } else if (path === '/api/v1/ai/models') {
@@ -234,6 +266,9 @@ describe('Phase 4 routes', () => {
       ['/documents', '资料'],
       ['/documents/document-1', '资料详情'],
       ['/ai/providers', 'AI 服务商'],
+      ['/generate', 'AI 生成'],
+      ['/generations', '生成记录'],
+      ['/generations/generation-1', '生成详情'],
     ]
 
     for (const [path, heading] of routes) {
@@ -258,7 +293,7 @@ describe('Phase 4 routes', () => {
     }
   })
 
-  it('marks document and AI provider routes ready and keeps later targets planned', () => {
+  it('marks document, AI provider and generation routes ready', () => {
     expect(READY_NAV_ITEMS.map((item) => item.id)).toContain('documents')
     expect(
       READY_NAV_ITEMS.find((item) => item.id === 'documents')?.to,
@@ -270,9 +305,18 @@ describe('Phase 4 routes', () => {
       READY_NAV_ITEMS.find((item) => item.id === 'ai-providers')?.to,
     ).toBe('/ai/providers')
     expect(findNavLabel('/ai/providers')).toBe('AI 服务商')
+    expect(READY_NAV_ITEMS.map((item) => item.id)).toContain(
+      'ai-generation',
+    )
+    expect(
+      READY_NAV_ITEMS.find((item) => item.id === 'ai-generation')?.to,
+    ).toBe('/generations')
+    expect(findNavLabel('/generations')).toBe('AI 生成')
+    expect(findNavLabel('/generations/generation-1')).toBe('AI 生成')
+    expect(findNavLabel('/generate')).toBe('AI 生成')
 
     const items = NAV_GROUPS.flatMap((group) => group.items)
-    for (const id of ['ai-generation', 'jobs']) {
+    for (const id of ['jobs']) {
       const item = items.find((candidate) => candidate.id === id)
       expect(item?.status, id).toBe('planned')
       expect(item?.to, id).toBeUndefined()

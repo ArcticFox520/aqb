@@ -43,6 +43,9 @@ export const questionFormSchema = z
     knowledge_point_ids: z.array(z.string()),
     primary_knowledge_point_id: z.string(),
     tag_ids: z.array(z.string()),
+    source_document_id: z.string(),
+    source_page_numbers: z.string(),
+    source_excerpt: z.string(),
   })
   .superRefine((values, context) => {
     const type = values.question_type
@@ -164,6 +167,20 @@ export const questionFormSchema = z
         message: '主知识点必须在已选知识点中',
       })
     }
+
+    if (values.source_page_numbers.trim() !== '') {
+      const tokens = values.source_page_numbers
+        .trim()
+        .split(/[\s,，]+/)
+        .filter((token) => token !== '')
+      if (tokens.some((token) => !/^[1-9]\d*$/.test(token))) {
+        context.addIssue({
+          code: 'custom',
+          path: ['source_page_numbers'],
+          message: '来源页码必须是正整数，用逗号或空格分隔',
+        })
+      }
+    }
   })
 
 export type QuestionFormValues = z.infer<typeof questionFormSchema>
@@ -206,6 +223,9 @@ export function defaultQuestionFormValues(
     knowledge_point_ids: [],
     primary_knowledge_point_id: '',
     tag_ids: [],
+    source_document_id: '',
+    source_page_numbers: '',
+    source_excerpt: '',
   }
 }
 
@@ -265,7 +285,24 @@ export function questionFormValuesFromQuestion(
     primary_knowledge_point_id:
       question.knowledge_points.find((point) => point.is_primary)?.id ?? '',
     tag_ids: question.tags.map((tag) => tag.id),
+    source_document_id: question.source.document_id ?? '',
+    source_page_numbers: question.source.page_numbers.join(', '),
+    source_excerpt: question.source.excerpt ?? '',
   }
+}
+
+export function parseSourcePageNumbers(raw: string): number[] {
+  const tokens = raw
+    .split(/[\s,，]+/)
+    .map((token) => token.trim())
+    .filter((token) => token !== '')
+  return Array.from(
+    new Set(
+      tokens
+        .map((token) => Number(token))
+        .filter((value) => Number.isInteger(value) && value > 0),
+    ),
+  ).sort((left, right) => left - right)
 }
 
 export function firstFormErrorMessage(errors: unknown): string | null {

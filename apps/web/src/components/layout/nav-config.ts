@@ -30,6 +30,7 @@ export interface NavItem {
   status: NavStatus
   phase: string
   to?: string
+  aliases?: string[]
 }
 
 export interface NavGroup {
@@ -110,8 +111,10 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'AI 生成',
         description: '出题与人工审核',
         icon: Sparkles,
-        status: 'planned',
+        status: 'ready',
         phase: 'Phase 4',
+        to: '/generations',
+        aliases: ['/generate'],
       },
       {
         id: 'ai-providers',
@@ -222,14 +225,18 @@ export const READY_NAV_ITEMS = NAV_GROUPS.flatMap((group) =>
 )
 
 export function findNavLabel(pathname: string): string {
-  const matched = READY_NAV_ITEMS.filter((item) => {
+  const candidates = READY_NAV_ITEMS.flatMap((item) => {
     if (!item.to) {
-      return false
+      return []
     }
-    if (item.to === '/') {
-      return pathname === '/'
-    }
-    return pathname === item.to || pathname.startsWith(`${item.to}/`)
-  }).sort((left, right) => (right.to?.length ?? 0) - (left.to?.length ?? 0))[0]
-  return matched?.label ?? '页面'
+    const targets = [item.to, ...(item.aliases ?? [])]
+    return targets
+      .filter((target) =>
+        target === '/'
+          ? pathname === '/'
+          : pathname === target || pathname.startsWith(`${target}/`),
+      )
+      .map((target) => ({ item, target }))
+  }).sort((left, right) => right.target.length - left.target.length)
+  return candidates[0]?.item.label ?? '页面'
 }
