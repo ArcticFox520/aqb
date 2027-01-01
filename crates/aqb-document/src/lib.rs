@@ -1,9 +1,13 @@
 //! Document parsing, OCR and indexing adapters.
 
+mod docx;
 mod image_input;
 mod ocr;
+mod ooxml;
 mod pdf;
+mod pptx;
 pub mod runner;
+mod xlsx;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -202,6 +206,17 @@ impl DocumentParser for ExternalDocumentParser {
             "pdf" => pdf::parse_pdf(&self.runner, &self.options, &self.limits, request).await,
             "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" => {
                 image_input::parse_image(&self.runner, &self.options, &self.limits, request).await
+            }
+            "docx" | "pptx" | "xlsx" => {
+                let bytes = tokio::fs::read(&request.source_path)
+                    .await
+                    .map_err(|_| ParseError::permanent("Office 文档不存在或无法读取"))?;
+                match extension.as_str() {
+                    "docx" => docx::parse_docx(&bytes, &self.limits, &request.cancel).await,
+                    "pptx" => pptx::parse_pptx(&bytes, &self.limits, &request.cancel).await,
+                    "xlsx" => xlsx::parse_xlsx(&bytes, &self.limits, &request.cancel).await,
+                    _ => unreachable!(),
+                }
             }
             _ => Err(ParseError::permanent(format!(
                 "暂不支持解析该文件格式（.{extension}）"

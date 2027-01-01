@@ -9,8 +9,12 @@ publish.workspace = true
 aqb-application.workspace = true
 aqb-domain.workspace = true
 async-trait.workspace = true
+calamine.workspace = true
 image.workspace = true
+quick-xml.workspace = true
 tokio = { workspace = true, features = ["fs", "process", "sync", "time"] }
+zip.workspace = true
 
 [dev-dependencies]
+rust_xlsxwriter.workspace = true
 tempfile.workspace = true
