@@ -60,7 +60,7 @@
   - 服务器/应用健康在存储失败时 degraded。
   - API/Tauri 命令 async 健康契约。
   - 服务器默认根目录与 Tauri app data 目录不同（以路径组合/运行时实际文件验证）。
-- 运行 Rust/Web 全量检查；实际启动服务器和 Tauri，确认两个数据库文件在不同目录且可用 SSH。
+- 运行 Rust/Web 全量检查；实际启动服务器和 Tauri，确认两个数据库文件在不同目录且可用性正常。
 - 提交。
 
 ## Task 5: Backup foundation, CI/docs and Phase 2 verification
@@ -76,3 +76,11 @@
   - 服务器实际启动、请求健康、确认新数据库和迁移。
   - Tauri 实际启动/渲染，确认使用独立 app data 数据库。
 - 检查 Git diff/TODO/未使用依赖/错误处理，提交并输出 Phase 2 验收报告。
+
+## Scope record（独立审查后，2027-01-01）
+
+独立审查后追加并确认了以下边界，避免把未实现路线项误认为本阶段遗漏：
+
+- 本计划已扩展/加固：Job 运行中取消终态、心跳与过期租约回收；主密钥原子发布；备份嵌套路径保留、先快照后记录、状态 `pending → running → succeeded/failed`；Migration 3 触发器补充 grading/exam 交叉字段不变量；升级迁移测试。
+- `MIGRATION_PLAN.md` Phase 2 中未纳入本计划的路线项——配置文件格式/加载器、设置白名单/校验/审计、恢复状态机/维护锁、通用幂等键/outbox、平台 keychain——按 [PHASE_2_REPORT.md](PHASE_2_REPORT.md) 第 8 节明确延期到 Phase 5/6/7，等待用户确认。
+- 本阶段继续不迁移旧数据库、不读取旧 `AQB_*` 配置、不删除旧项目文件。
