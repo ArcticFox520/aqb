@@ -1,7 +1,7 @@
 use aqb_domain::content::{
     BankStatus, ChangeType, Difficulty, KnowledgeStatus, QuestionContent, QuestionOption,
-    QuestionOrigin, QuestionType, QuestionVersionSnapshot, ReviewAction, ReviewStatus,
-    ScoringPoint,
+    QuestionOrigin, QuestionSourceSnapshot, QuestionType, QuestionVersionSnapshot, ReviewAction,
+    ReviewStatus, ScoringPoint,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -146,6 +146,12 @@ pub struct UpdateQuestionRecord {
     pub change_type: ChangeType,
     pub change_note: Option<String>,
     pub now_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocumentSourceInfo {
+    pub snapshot: QuestionSourceSnapshot,
+    pub page_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

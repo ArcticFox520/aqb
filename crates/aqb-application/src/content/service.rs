@@ -5,8 +5,9 @@ use aqb_common::now_ms;
 use aqb_domain::content::{
     normalize_name, normalize_optional_text, normalize_tag_name, validate_description, BankStatus,
     Category, ChangeType, KnowledgePoint, KnowledgeStatus, NamedRef, Question, QuestionBank,
-    QuestionContent, QuestionDraft, QuestionKnowledgePoint, QuestionOrigin, QuestionSource,
-    QuestionTag, QuestionVersion, QuestionVersionSnapshot, ReviewAction, ReviewStatus,
+    QuestionContent, QuestionDraft, QuestionKnowledgePoint, QuestionOrigin, QuestionReviewEvent,
+    QuestionSource, QuestionTag, QuestionVersion, QuestionVersionSnapshot, ReviewAction,
+    ReviewStatus,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
@@ -809,6 +810,14 @@ impl ContentService {
         })
     }
 
+    pub async fn list_review_events(
+        &self,
+        question_id: &str,
+    ) -> Result<Vec<QuestionReviewEvent>, ContentError> {
+        let _ = self.require_question(question_id).await?;
+        Ok(self.questions.list_review_events(question_id).await?)
+    }
+
     pub async fn get_question_version(
         &self,
         question_id: &str,
@@ -922,20 +931,29 @@ impl ContentService {
         }
         self.validate_category(bank_id, content.category_id.as_deref())
             .await?;
-        if source_mode == SourceMode::ResolveDocument {
-            if let Some(document_id) = content.source.document_id.clone() {
-                let Some(mut snapshot) =
-                    self.questions.lookup_document_source(&document_id).await?
-                else {
-                    return Err(ContentError::Validation(
-                        "来源资料不存在或已删除".to_owned(),
-                    ));
-                };
+        if let Some(document_id) = content.source.document_id.clone() {
+            let Some(source) = self.questions.lookup_document_source(&document_id).await? else {
+                return Err(ContentError::Validation(
+                    "来源资料不存在或已删除".to_owned(),
+                ));
+            };
+            if content
+                .source
+                .page_numbers
+                .iter()
+                .any(|page| *page < 1 || *page > source.page_count)
+            {
+                return Err(ContentError::Validation(
+                    "来源页码必须在来源资料的页数范围内".to_owned(),
+                ));
+            }
+            if source_mode == SourceMode::ResolveDocument {
+                let mut snapshot = source.snapshot;
                 snapshot.page_numbers = content.source.page_numbers.clone();
                 content.source.snapshot = Some(snapshot);
-            } else {
-                content.source.snapshot = None;
             }
+        } else if source_mode == SourceMode::ResolveDocument {
+            content.source.snapshot = None;
         }
         let knowledge_points = self
             .resolve_active_knowledge_points(bank_id, &content)

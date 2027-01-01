@@ -3,8 +3,8 @@
 #![allow(clippy::too_many_arguments)]
 
 use aqb_domain::content::{
-    BankStatus, Category, KnowledgePoint, Question, QuestionBank, QuestionSourceSnapshot,
-    QuestionTag, QuestionVersion, ReviewAction,
+    BankStatus, Category, KnowledgePoint, Question, QuestionBank, QuestionReviewEvent, QuestionTag,
+    QuestionVersion, ReviewAction,
 };
 use async_trait::async_trait;
 
@@ -12,8 +12,8 @@ use crate::repositories::RepositoryError;
 
 use super::codec::ExportQuestion;
 use super::dto::{
-    CategoryFilter, KnowledgePointFilter, NewQuestionRecord, Page, QuestionFilter,
-    UpdateQuestionRecord,
+    CategoryFilter, DocumentSourceInfo, KnowledgePointFilter, NewQuestionRecord, Page,
+    QuestionFilter, UpdateQuestionRecord,
 };
 
 #[async_trait]
@@ -187,8 +187,12 @@ pub trait QuestionRepository: Send + Sync {
         reason: Option<&str>,
         now_ms: i64,
     ) -> Result<Question, RepositoryError>;
+    async fn list_review_events(
+        &self,
+        question_id: &str,
+    ) -> Result<Vec<QuestionReviewEvent>, RepositoryError>;
     async fn lookup_document_source(
         &self,
         document_id: &str,
-    ) -> Result<Option<QuestionSourceSnapshot>, RepositoryError>;
+    ) -> Result<Option<DocumentSourceInfo>, RepositoryError>;
 }

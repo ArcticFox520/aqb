@@ -724,10 +724,11 @@ async fn version_rows_and_document_source_lookup() {
         .await
         .expect("lookup")
         .expect("document");
-    assert_eq!(source.document_id, "doc-1");
-    assert_eq!(source.title, "Title");
-    assert_eq!(source.original_filename, "original.pdf");
-    assert!(source.page_numbers.is_empty());
+    assert_eq!(source.snapshot.document_id, "doc-1");
+    assert_eq!(source.snapshot.title, "Title");
+    assert_eq!(source.snapshot.original_filename, "original.pdf");
+    assert!(source.snapshot.page_numbers.is_empty());
+    assert_eq!(source.page_count, 3);
     sqlx::query("UPDATE documents SET deleted_at = 1 WHERE id = 'doc-1'")
         .execute(database.pool())
         .await

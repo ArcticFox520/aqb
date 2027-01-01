@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use aqb_common::now_ms;
 use aqb_domain::content::{
     normalize_name, normalize_optional_text, Difficulty, KnowledgePoint, KnowledgeStatus,
-    QuestionDraft, QuestionOption, QuestionSource, QuestionType, ScoringPoint,
+    QuestionDraft, QuestionOption, QuestionSource, QuestionType, ReviewAction, ReviewStatus,
+    ScoringPoint,
 };
 use aqb_domain::{
     AiPurpose, DocumentChunk, DocumentPageStatus, Generation, GenerationStatus, GenerationTaskType,
@@ -19,14 +20,15 @@ use crate::ai::{
     AiChatRequest, AiClient, AiConnection, AiPromptBuilder, AiService, GenerationPromptInput,
     KnowledgeChunk, KnowledgeExtractionPrompt,
 };
-use crate::content::{ContentError, ContentService, NewQuestionRecord};
+use crate::content::{ContentError, ContentService, NewQuestionRecord, Page, ReviewQuestion};
 use crate::document::DocumentRepository;
 use crate::jobs::{JobContext, JobFailure, JobFence, JobOutcome};
 use crate::repositories::RepositoryError;
 
 use super::dto::{
     CreateGeneration, CreateGenerationResult, CreateKnowledgeExtraction, GenerationConfig,
-    PreparedKnowledgePoint,
+    GenerationDetail, GenerationFilter, GenerationItemView, GenerationReviewResult,
+    GenerationReviewSkipped, GenerationView, PreparedKnowledgePoint,
 };
 use super::error::GenerationError;
 use super::repository::{CreateGenerationOutcome, GenerationRepository, NewGeneration};
@@ -972,6 +974,153 @@ impl GenerationService {
             skipped,
         )
         .await
+    }
+
+    pub async fn list_generations(
+        &self,
+        filter: GenerationFilter,
+    ) -> Result<Page<GenerationView>, GenerationError> {
+        let page = self.generation_repo.list_generations(&filter).await?;
+        Ok(Page {
+            items: page.items.into_iter().map(GenerationView::from).collect(),
+            total: page.total,
+            page: page.page,
+            page_size: page.page_size,
+        })
+    }
+
+    pub async fn get_generation(&self, id: &str) -> Result<GenerationDetail, GenerationError> {
+        let generation = self
+            .generation_repo
+            .get_generation(id)
+            .await?
+            .ok_or_else(|| GenerationError::NotFound("生成记录不存在".to_owned()))?;
+        let items = self.generation_repo.list_items(id).await?;
+        let counts = self.generation_repo.generation_counts(id).await?;
+        Ok(GenerationDetail {
+            generation: GenerationView::from(generation),
+            items: items.into_iter().map(GenerationItemView::from).collect(),
+            counts,
+        })
+    }
+
+    pub async fn review_generation(
+        &self,
+        generation_id: &str,
+        action: ReviewAction,
+        question_ids: Option<Vec<String>>,
+        all: bool,
+        reason: Option<String>,
+    ) -> Result<GenerationReviewResult, GenerationError> {
+        let generation = self
+            .generation_repo
+            .get_generation(generation_id)
+            .await?
+            .ok_or_else(|| GenerationError::NotFound("生成记录不存在".to_owned()))?;
+        if generation.task_type != GenerationTaskType::QuestionGeneration {
+            return Err(GenerationError::Validation(
+                "只有题目生成记录可以审核".to_owned(),
+            ));
+        }
+        let reason = action
+            .normalize_reason(reason.as_deref())
+            .map_err(|error| GenerationError::Validation(error.message))?;
+        let ids: Vec<String> = match question_ids {
+            Some(values) => {
+                let mut normalized: Vec<String> = Vec::new();
+                for value in values {
+                    let trimmed = value.trim();
+                    if trimmed.is_empty() {
+                        return Err(GenerationError::Validation("题目 ID不能为空".to_owned()));
+                    }
+                    if !normalized.iter().any(|existing| existing == trimmed) {
+                        normalized.push(trimmed.to_owned());
+                    }
+                }
+                normalized
+            }
+            None => Vec::new(),
+        };
+        if all && !ids.is_empty() {
+            return Err(GenerationError::Validation(
+                "不能同时指定全部题目和题目 ID".to_owned(),
+            ));
+        }
+        if !all && ids.is_empty() {
+            return Err(GenerationError::Validation("请选择要审核的题目".to_owned()));
+        }
+        let items = self.generation_repo.list_items(generation_id).await?;
+        let item_ids: HashSet<String> = items
+            .iter()
+            .filter_map(|item| item.question_id.clone())
+            .collect();
+        let targets: Vec<String> = if all {
+            items
+                .iter()
+                .filter_map(|item| item.question_id.clone())
+                .collect()
+        } else {
+            ids
+        };
+        if targets.is_empty() {
+            return Err(GenerationError::Validation(
+                "该生成记录没有可审核的题目".to_owned(),
+            ));
+        }
+        let mut approved = 0_i64;
+        let mut rejected = 0_i64;
+        let mut skipped = Vec::new();
+        for question_id in targets {
+            if !item_ids.contains(&question_id) {
+                skipped.push(GenerationReviewSkipped {
+                    question_id,
+                    reason: "题目不属于该生成记录".to_owned(),
+                });
+                continue;
+            }
+            let current = match self.content.get_question(&question_id).await {
+                Ok(current) => current,
+                Err(error) => {
+                    skipped.push(GenerationReviewSkipped {
+                        question_id,
+                        reason: candidate_skip_reason(error),
+                    });
+                    continue;
+                }
+            };
+            if current.review_status != ReviewStatus::PendingReview {
+                skipped.push(GenerationReviewSkipped {
+                    question_id,
+                    reason: "题目已审核".to_owned(),
+                });
+                continue;
+            }
+            let request = ReviewQuestion {
+                expected_revision: current.revision,
+                action,
+                reason: reason.clone(),
+            };
+            match self.content.review_question(&question_id, request).await {
+                Ok(_) => match action {
+                    ReviewAction::Confirm => approved += 1,
+                    ReviewAction::Reject => rejected += 1,
+                },
+                Err(error) => skipped.push(GenerationReviewSkipped {
+                    question_id,
+                    reason: candidate_skip_reason(error),
+                }),
+            }
+        }
+        let counts = self
+            .generation_repo
+            .generation_counts(generation_id)
+            .await?;
+        Ok(GenerationReviewResult {
+            approved,
+            rejected,
+            skipped,
+            counts,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

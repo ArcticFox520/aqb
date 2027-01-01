@@ -1,14 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
 use aqb_application::content::{
-    ExportQuestion, NewQuestionRecord, Page, QuestionFilter, QuestionRepository, QuestionSort,
-    QuestionStatusFilter, ReviewFilter, SortOrder, UpdateQuestionRecord, MAX_EXPORT_ROWS,
+    DocumentSourceInfo, ExportQuestion, NewQuestionRecord, Page, QuestionFilter,
+    QuestionRepository, QuestionSort, QuestionStatusFilter, ReviewFilter, SortOrder,
+    UpdateQuestionRecord, MAX_EXPORT_ROWS,
 };
 use aqb_application::repositories::RepositoryError;
 use aqb_domain::content::{
     ChangeType, Difficulty, NamedRef, Question, QuestionKnowledgePoint, QuestionOption,
-    QuestionOrigin, QuestionSource, QuestionSourceSnapshot, QuestionStatus, QuestionType,
-    QuestionVersion, QuestionVersionSnapshot, ReviewAction, ReviewStatus, ScoringPoint,
+    QuestionOrigin, QuestionReviewEvent, QuestionSource, QuestionSourceSnapshot, QuestionStatus,
+    QuestionType, QuestionVersion, QuestionVersionSnapshot, ReviewAction, ReviewStatus,
+    ScoringPoint,
 };
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
@@ -165,6 +167,38 @@ struct QuestionTagRow {
 struct DocumentSourceRow {
     title: String,
     original_filename: String,
+    page_count: i64,
+}
+
+#[derive(FromRow)]
+struct ReviewEventRow {
+    id: String,
+    question_id: String,
+    action: String,
+    from_status: String,
+    to_status: String,
+    reason: Option<String>,
+    created_at: i64,
+}
+
+impl ReviewEventRow {
+    fn into_domain(self) -> Result<QuestionReviewEvent, RepositoryError> {
+        let action = ReviewAction::parse(&self.action)
+            .ok_or_else(|| RepositoryError::InvalidData("未知审核动作".to_owned()))?;
+        let from_status = ReviewStatus::parse(&self.from_status)
+            .ok_or_else(|| RepositoryError::InvalidData("未知审核状态".to_owned()))?;
+        let to_status = ReviewStatus::parse(&self.to_status)
+            .ok_or_else(|| RepositoryError::InvalidData("未知审核状态".to_owned()))?;
+        Ok(QuestionReviewEvent {
+            id: self.id,
+            question_id: self.question_id,
+            action,
+            from_status,
+            to_status,
+            reason: self.reason,
+            created_at: self.created_at,
+        })
+    }
 }
 
 fn map_json_error(field: &str, error: serde_json::Error) -> RepositoryError {
@@ -803,29 +837,60 @@ impl QuestionRepository for SqliteContentRepository {
         .execute(&mut *tx)
         .await
         .map_err(|error| content_db_error(error, "审核事件冲突", "审核事件无效"))?;
+        sqlx::query(
+            "UPDATE ai_generation_items \
+             SET review_status = ?, reviewed_at = ?, rejected_reason = ? \
+             WHERE question_id = ?",
+        )
+        .bind(next_status.as_str())
+        .bind(now_ms)
+        .bind(normalized_reason.as_deref())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| content_db_error(error, "生成项状态冲突", "生成项状态无效"))?;
         tx.commit().await.map_err(database_error)?;
         self.get_question(id)
             .await?
             .ok_or_else(|| RepositoryError::Backend("question disappeared after review".to_owned()))
     }
 
+    async fn list_review_events(
+        &self,
+        question_id: &str,
+    ) -> Result<Vec<QuestionReviewEvent>, RepositoryError> {
+        let rows = sqlx::query_as::<_, ReviewEventRow>(
+            "SELECT id, question_id, action, from_status, to_status, reason, created_at \
+             FROM question_review_events WHERE question_id = ? \
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(question_id)
+        .fetch_all(self.database.pool())
+        .await
+        .map_err(database_error)?;
+        rows.into_iter().map(ReviewEventRow::into_domain).collect()
+    }
+
     async fn lookup_document_source(
         &self,
         document_id: &str,
-    ) -> Result<Option<QuestionSourceSnapshot>, RepositoryError> {
+    ) -> Result<Option<DocumentSourceInfo>, RepositoryError> {
         let row = sqlx::query_as::<_, DocumentSourceRow>(
-            "SELECT title, original_filename FROM documents \
+            "SELECT title, original_filename, page_count FROM documents \
              WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(document_id)
         .fetch_optional(self.database.pool())
         .await
         .map_err(database_error)?;
-        Ok(row.map(|row| QuestionSourceSnapshot {
-            document_id: document_id.to_owned(),
-            title: row.title,
-            original_filename: row.original_filename,
-            page_numbers: Vec::new(),
+        Ok(row.map(|row| DocumentSourceInfo {
+            snapshot: QuestionSourceSnapshot {
+                document_id: document_id.to_owned(),
+                title: row.title,
+                original_filename: row.original_filename,
+                page_numbers: Vec::new(),
+            },
+            page_count: row.page_count,
         }))
     }
 }

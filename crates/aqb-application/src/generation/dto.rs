@@ -1,5 +1,5 @@
-use aqb_domain::content::{Difficulty, QuestionType};
-use aqb_domain::{GenerationStatus, GenerationTaskType};
+use aqb_domain::content::{Difficulty, QuestionType, ReviewAction, ReviewStatus};
+use aqb_domain::{Generation, GenerationItem, GenerationStatus, GenerationTaskType};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
@@ -131,4 +131,117 @@ pub struct KnowledgePointUpsertSummary {
     pub created: usize,
     pub existing: usize,
     pub points: Vec<KnowledgePointSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerationView {
+    pub id: String,
+    pub job_id: Option<String>,
+    pub task_type: GenerationTaskType,
+    pub status: GenerationStatus,
+    pub provider_id: Option<String>,
+    pub model_id: Option<String>,
+    pub provider_name: Option<String>,
+    pub model_name: Option<String>,
+    pub bank_id: Option<String>,
+    pub document_id: Option<String>,
+    pub params: serde_json::Value,
+    pub result: Option<serde_json::Value>,
+    pub result_count: i64,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+impl From<Generation> for GenerationView {
+    fn from(generation: Generation) -> Self {
+        Self {
+            id: generation.id,
+            job_id: generation.job_id,
+            task_type: generation.task_type,
+            status: generation.status,
+            provider_id: generation.provider_id,
+            model_id: generation.model_id,
+            provider_name: generation.provider_name,
+            model_name: generation.model_name,
+            bank_id: generation.bank_id,
+            document_id: generation.document_id,
+            params: generation.params,
+            result: generation.result,
+            result_count: generation.result_count,
+            error_code: generation.error_code,
+            error_message: generation.error_message,
+            created_at: generation.created_at,
+            updated_at: generation.updated_at,
+            started_at: generation.started_at,
+            finished_at: generation.finished_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerationItemView {
+    pub id: String,
+    pub generation_id: String,
+    pub item_index: i64,
+    pub question_id: Option<String>,
+    pub question_snapshot: serde_json::Value,
+    pub review_status: ReviewStatus,
+    pub validation_warnings: Option<serde_json::Value>,
+    pub created_at: i64,
+    pub reviewed_at: Option<i64>,
+    pub rejected_reason: Option<String>,
+}
+
+impl From<GenerationItem> for GenerationItemView {
+    fn from(item: GenerationItem) -> Self {
+        Self {
+            id: item.id,
+            generation_id: item.generation_id,
+            item_index: item.item_index,
+            question_id: item.question_id,
+            question_snapshot: item.question_snapshot,
+            review_status: item.review_status,
+            validation_warnings: item.validation_warnings,
+            created_at: item.created_at,
+            reviewed_at: item.reviewed_at,
+            rejected_reason: item.rejected_reason,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerationDetail {
+    #[serde(flatten)]
+    pub generation: GenerationView,
+    pub items: Vec<GenerationItemView>,
+    pub counts: GenerationCounts,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewGenerationRequest {
+    pub action: ReviewAction,
+    #[serde(default)]
+    pub question_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub all: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenerationReviewSkipped {
+    pub question_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenerationReviewResult {
+    pub approved: i64,
+    pub rejected: i64,
+    pub skipped: Vec<GenerationReviewSkipped>,
+    pub counts: GenerationCounts,
 }
