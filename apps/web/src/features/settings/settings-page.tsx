@@ -26,7 +26,7 @@ export function SettingsPage() {
         </p>
         <h1 className="text-3xl font-semibold tracking-tight">设置</h1>
         <p className="text-sm leading-6 text-muted-foreground">
-          Phase 2 仍不提供可编辑业务设置；这里只展示真实运行信息，避免伪装已完成配置能力。
+          Phase 3 仍不提供可编辑业务设置；这里只展示真实运行信息，避免伪装已完成配置能力。
         </p>
       </header>
 

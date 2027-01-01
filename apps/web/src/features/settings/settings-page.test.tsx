@@ -3,15 +3,8 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AqbClientProvider } from '@/components/aqb-client-provider'
 import type { AqbClient } from '@/lib/api-contract'
+import { makeMockClient } from '@/test/mock-client'
 import { SettingsPage } from './settings-page'
-
-function makeClient(overrides: Partial<AqbClient> = {}): AqbClient {
-  return {
-    getHealth: vi.fn().mockResolvedValue({ status: 'ok', version: '0.1.0' }),
-    getInfo: vi.fn().mockResolvedValue({ name: 'AQB Next', version: '0.1.0' }),
-    ...overrides,
-  }
-}
 
 function renderSettings(client: AqbClient) {
   const queryClient = new QueryClient({
@@ -28,14 +21,14 @@ function renderSettings(client: AqbClient) {
 
 describe('SettingsPage', () => {
   it('renders the live health version', async () => {
-    renderSettings(makeClient())
+    renderSettings(makeMockClient())
 
     expect(await screen.findByText('0.1.0')).toBeInTheDocument()
   })
 
   it('shows unavailable instead of an endless loading label on failure', async () => {
     renderSettings(
-      makeClient({
+      makeMockClient({
         getHealth: vi.fn().mockRejectedValue(new Error('backend unavailable')),
       }),
     )

@@ -60,32 +60,36 @@ export const NAV_GROUPS: NavGroup[] = [
         label: '题库',
         description: '题库与归档',
         icon: Library,
-        status: 'planned',
+        status: 'ready',
         phase: 'Phase 3',
+        to: '/banks',
       },
       {
         id: 'questions',
         label: '题目',
         description: '题目、版本与审核',
         icon: ListChecks,
-        status: 'planned',
+        status: 'ready',
         phase: 'Phase 3',
+        to: '/questions',
       },
       {
         id: 'categories',
         label: '分类',
         description: '分类树管理',
         icon: FolderTree,
-        status: 'planned',
+        status: 'ready',
         phase: 'Phase 3',
+        to: '/categories',
       },
       {
         id: 'knowledge-points',
         label: '知识点',
         description: '知识点树与合并',
         icon: Lightbulb,
-        status: 'planned',
+        status: 'ready',
         phase: 'Phase 3',
+        to: '/knowledge-points',
       },
       {
         id: 'documents',
@@ -216,6 +220,14 @@ export const READY_NAV_ITEMS = NAV_GROUPS.flatMap((group) =>
 )
 
 export function findNavLabel(pathname: string): string {
-  const matched = READY_NAV_ITEMS.find((item) => item.to === pathname)
+  const matched = READY_NAV_ITEMS.filter((item) => {
+    if (!item.to) {
+      return false
+    }
+    if (item.to === '/') {
+      return pathname === '/'
+    }
+    return pathname === item.to || pathname.startsWith(`${item.to}/`)
+  }).sort((left, right) => (right.to?.length ?? 0) - (left.to?.length ?? 0))[0]
   return matched?.label ?? '页面'
 }

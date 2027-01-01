@@ -41,13 +41,13 @@ export function DashboardPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-            Phase 2 · Data Foundation
+            Phase 3 · Question Bank Core
           </p>
           <h1 className="text-3xl font-semibold tracking-tight text-balance">
-            数据基础已就绪
+            题库核心
           </h1>
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-            SQLite Schema、迁移、文件与密钥存储、备份基础已接入。业务模块将按阶段实现，未完成模块在导航中明确标记。
+            题库、分类、知识点、标签、7 种题型、版本历史、审核门禁与 JSON / XLSX 导入导出已接入。资料、AI 与学习模块将在后续阶段实现。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh}>
@@ -132,15 +132,15 @@ export function DashboardPage() {
 
         <Card>
           <CardHeader>
-            <CardDescription>工程边界</CardDescription>
+            <CardDescription>后续阶段</CardDescription>
             <CardTitle className="flex items-center gap-2">
               <Activity className="size-4" />
-              下一步
+              Phase 4+
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <p>Phase 3：题库核心（尚未开始）</p>
-            <p>业务页面尚未实现，导航中明确标记</p>
+            <p>Phase 4：资料、解析、AI 生成与审核</p>
+            <p>Phase 5：练习、阅卷与复习</p>
             <p>旧项目数据不会被新实例自动打开</p>
           </CardContent>
         </Card>
@@ -150,18 +150,18 @@ export function DashboardPage() {
         <CardHeader>
           <CardTitle>当前完成范围</CardTitle>
           <CardDescription>
-            Phase 2 建立数据基础，不把业务占位页面伪装为已实现。
+            Phase 3 交付题库核心，未实现模块仍在导航中明确标记。
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {[
-            'SQLite WAL、外键与完整 Schema',
-            '独立数据目录与 SQLx Migration',
-            'Settings / Jobs / Backups Repository',
-            '文件存储、SHA-256 与路径校验',
-            'ChaCha20-Poly1305 主密钥加密',
-            '服务器与 Tauri 各自独立数据库',
-            'VACUUM INTO 备份与 manifest 记录',
+            '题库、分类、知识点与标签管理',
+            '7 种题型与答案、评分规则校验',
+            '题目版本历史、恢复与来源快照',
+            '乐观并发 revision 与冲突保护',
+            'AI 题目必须待审核，默认列表隐藏',
+            'JSON / XLSX 同步导入导出',
+            'SQLite 迁移、备份与加密基础',
           ].map((item) => (
             <div
               key={item}

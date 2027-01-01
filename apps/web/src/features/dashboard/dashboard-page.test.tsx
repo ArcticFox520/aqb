@@ -3,15 +3,8 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AqbClientProvider } from '@/components/aqb-client-provider'
 import type { AqbClient } from '@/lib/api-contract'
+import { makeMockClient } from '@/test/mock-client'
 import { DashboardPage } from './dashboard-page'
-
-function makeClient(overrides: Partial<AqbClient> = {}): AqbClient {
-  return {
-    getHealth: vi.fn().mockResolvedValue({ status: 'ok', version: '0.1.0' }),
-    getInfo: vi.fn().mockResolvedValue({ name: 'AQB Next', version: '0.1.0' }),
-    ...overrides,
-  }
-}
 
 function renderDashboard(client: AqbClient) {
   const queryClient = new QueryClient({
@@ -28,7 +21,7 @@ function renderDashboard(client: AqbClient) {
 
 describe('DashboardPage', () => {
   it('renders application info and live health from the client', async () => {
-    renderDashboard(makeClient())
+    renderDashboard(makeMockClient())
 
     expect(await screen.findByText('AQB Next')).toBeInTheDocument()
     expect(await screen.findByText('运行正常')).toBeInTheDocument()
@@ -37,7 +30,7 @@ describe('DashboardPage', () => {
 
   it('renders a recoverable error when the health request fails', async () => {
     renderDashboard(
-      makeClient({
+      makeMockClient({
         getHealth: vi.fn().mockRejectedValue(new Error('backend unavailable')),
       }),
     )
@@ -47,7 +40,7 @@ describe('DashboardPage', () => {
 
   it('renders degraded health distinctly from healthy', async () => {
     renderDashboard(
-      makeClient({
+      makeMockClient({
         getHealth: vi
           .fn()
           .mockResolvedValue({ status: 'degraded', version: '0.1.0' }),
