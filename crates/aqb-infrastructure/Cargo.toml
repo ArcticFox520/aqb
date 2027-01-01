@@ -8,4 +8,9 @@ publish.workspace = true
 [dependencies]
 aqb-security.workspace = true
 directories.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

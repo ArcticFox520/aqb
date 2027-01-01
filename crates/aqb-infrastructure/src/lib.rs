@@ -7,6 +7,12 @@ use aqb_security::BindPolicy;
 use directories::BaseDirs;
 use thiserror::Error;
 
+pub mod database;
+pub mod paths;
+
+pub use database::{Database, StorageError};
+pub use paths::DataPaths;
+
 /// Configuration errors for the server entrypoint.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ConfigError {
