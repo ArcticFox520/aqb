@@ -11,6 +11,8 @@ pub enum RepositoryError {
     InvalidData(String),
     #[error("repository conflict: {0}")]
     Conflict(String),
+    #[error("repository record not found: {0}")]
+    NotFound(String),
 }
 
 #[async_trait]

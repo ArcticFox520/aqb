@@ -8,6 +8,7 @@ use directories::BaseDirs;
 use thiserror::Error;
 
 pub mod backup;
+pub mod content;
 pub mod database;
 pub mod files;
 pub mod paths;

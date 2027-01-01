@@ -6,6 +6,7 @@ use std::sync::Arc;
 use aqb_common::{AppInfo, HealthReport, HealthStatus};
 use async_trait::async_trait;
 
+pub mod content;
 pub mod repositories;
 
 /// Port used to check whether the backing storage is reachable.
