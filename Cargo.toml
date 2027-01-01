@@ -39,3 +39,5 @@ tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
 uuid = { version = "1.30.1", features = ["v4"] }
+tauri = "2.13.1"
+tauri-build = "2.8.1"

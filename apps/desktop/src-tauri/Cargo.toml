@@ -7,6 +7,12 @@ publish.workspace = true
 
 [lib]
 name = "aqb_desktop_lib"
-crate-type = ["rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+aqb-application.workspace = true
+aqb-common.workspace = true
+tauri.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
