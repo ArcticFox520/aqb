@@ -8,7 +8,12 @@ use aqb_domain::content::{
     QuestionContent, QuestionDraft, QuestionKnowledgePoint, QuestionOrigin, QuestionSource,
     QuestionTag, QuestionVersion, QuestionVersionSnapshot, ReviewAction, ReviewStatus,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 
+use super::codec::{
+    ExportFile, ExportQuestions, ImportQuestion, ImportQuestions, ImportReport, ImportRowError,
+    QuestionCodec, MAX_EXPORT_ROWS, MAX_IMPORT_BYTES, MAX_IMPORT_ROWS,
+};
 use super::dto::{
     CategoryFilter, CreateBank, CreateCategory, CreateKnowledgePoint, CreateQuestion, CreateTag,
     KnowledgePointFilter, List, MergeKnowledgePoints, NewQuestionRecord, Page, QuestionFilter,
@@ -25,6 +30,7 @@ const CHANGE_NOTE_MAX_CHARS: usize = 2_000;
 pub struct ContentService {
     taxonomy: Arc<dyn TaxonomyRepository>,
     questions: Arc<dyn QuestionRepository>,
+    codec: Arc<dyn QuestionCodec>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,10 +48,12 @@ impl ContentService {
     pub fn new(
         taxonomy: Arc<dyn TaxonomyRepository>,
         questions: Arc<dyn QuestionRepository>,
+        codec: Arc<dyn QuestionCodec>,
     ) -> Self {
         Self {
             taxonomy,
             questions,
+            codec,
         }
     }
 
@@ -303,6 +311,91 @@ impl ContentService {
             .await?)
     }
 
+    pub async fn import_questions(
+        &self,
+        request: ImportQuestions,
+    ) -> Result<ImportReport, ContentError> {
+        let bank_id = required_id(&request.bank_id, "题库 ID")?.to_owned();
+        if self.taxonomy.get_bank(&bank_id).await?.is_none() {
+            return Err(ContentError::NotFound("题库不存在".to_owned()));
+        }
+        let filename = request.filename.trim();
+        if filename.is_empty() {
+            return Err(ContentError::Validation("导入文件名不能为空".to_owned()));
+        }
+        let bytes = STANDARD
+            .decode(request.content_base64.trim())
+            .map_err(|_| ContentError::Validation("导入文件内容不是有效 Base64".to_owned()))?;
+        if bytes.is_empty() {
+            return Err(ContentError::Validation("导入文件为空".to_owned()));
+        }
+        if bytes.len() > MAX_IMPORT_BYTES {
+            return Err(ContentError::Validation(
+                "导入文件不能超过 10 MB".to_owned(),
+            ));
+        }
+        let rows = self.codec.decode(filename, &bytes)?;
+        if rows.is_empty() {
+            return Err(ContentError::Validation("导入文件中没有题目".to_owned()));
+        }
+        if rows.len() > MAX_IMPORT_ROWS {
+            return Err(ContentError::Validation(format!(
+                "导入题目不能超过 {MAX_IMPORT_ROWS} 行"
+            )));
+        }
+
+        let mut imported = 0i64;
+        let mut failed = 0i64;
+        let mut errors = Vec::new();
+        for row in rows {
+            match row.payload {
+                Err(message) => {
+                    failed += 1;
+                    errors.push(ImportRowError {
+                        row: row.row,
+                        message,
+                    });
+                }
+                Ok(question) => match self.import_question(&bank_id, question).await {
+                    Ok(_) => imported += 1,
+                    Err(error) => {
+                        failed += 1;
+                        errors.push(ImportRowError {
+                            row: row.row,
+                            message: content_error_message(&error),
+                        });
+                    }
+                },
+            }
+        }
+        Ok(ImportReport {
+            imported,
+            failed,
+            errors,
+        })
+    }
+
+    pub async fn export_questions(
+        &self,
+        request: ExportQuestions,
+    ) -> Result<ExportFile, ContentError> {
+        let ExportQuestions { format, mut filter } = request;
+        filter.q = normalize_query(filter.q.as_deref())?;
+        let rows = self.questions.list_questions_for_export(&filter).await?;
+        if rows.len() > MAX_EXPORT_ROWS {
+            return Err(ContentError::Validation(format!(
+                "导出题目不能超过 {MAX_EXPORT_ROWS} 行"
+            )));
+        }
+        let bytes = self.codec.encode(format, &rows)?;
+        let filename = format!("questions-export-{}.{}", now_ms(), format.extension());
+        Ok(ExportFile {
+            filename,
+            mime_type: format.mime_type().to_owned(),
+            content_base64: STANDARD.encode(bytes),
+        })
+    }
+
     pub async fn list_questions(
         &self,
         filter: &QuestionFilter,
@@ -363,9 +456,20 @@ impl ContentService {
         let prepared = self
             .prepare_question(&bank_id, draft, SourceMode::ResolveDocument)
             .await?;
-        let now = now_ms();
+        self.persist_created_question(&bank_id, prepared, origin, ai_generation_job_id, None)
+            .await
+    }
+
+    async fn persist_created_question(
+        &self,
+        bank_id: &str,
+        prepared: PreparedQuestion,
+        origin: QuestionOrigin,
+        ai_generation_job_id: Option<String>,
+        change_note: Option<String>,
+    ) -> Result<Question, ContentError> {
         let record = NewQuestionRecord {
-            bank_id,
+            bank_id: bank_id.to_owned(),
             content: prepared.content,
             snapshot: prepared.snapshot,
             origin,
@@ -375,10 +479,212 @@ impl ContentService {
             } else {
                 None
             },
-            change_note: None,
-            now_ms: now,
+            change_note,
+            now_ms: now_ms(),
         };
         Ok(self.questions.create_question(&record).await?)
+    }
+
+    async fn import_question(
+        &self,
+        bank_id: &str,
+        imported: ImportQuestion,
+    ) -> Result<Question, ContentError> {
+        let ImportQuestion {
+            category_path,
+            question_type,
+            stem,
+            options,
+            answer_json,
+            reference_answer,
+            explanation,
+            difficulty,
+            default_score,
+            scoring_rubric,
+            knowledge_point_paths,
+            tag_names,
+            source_document_id,
+            source_page_numbers,
+            source_excerpt,
+        } = imported;
+        let category_id = self
+            .resolve_category_path(bank_id, category_path.as_deref())
+            .await?;
+        let knowledge_point_ids = self
+            .resolve_import_knowledge_points(bank_id, &knowledge_point_paths)
+            .await?;
+        let tag_names = normalize_import_tag_names(&tag_names)?;
+        let draft = QuestionDraft {
+            question_type,
+            stem,
+            options,
+            answer_json,
+            reference_answer,
+            explanation,
+            difficulty,
+            default_score,
+            scoring_rubric,
+            category_id,
+            knowledge_point_ids,
+            primary_knowledge_point_id: None,
+            tag_ids: Vec::new(),
+            source: QuestionSource {
+                document_id: source_document_id,
+                page_numbers: source_page_numbers,
+                snapshot: None,
+                excerpt: source_excerpt,
+            },
+        };
+        let preliminary = self
+            .prepare_question(bank_id, draft, SourceMode::ResolveDocument)
+            .await?;
+        let tag_ids = self.resolve_or_create_tags(&tag_names).await?;
+        let PreparedQuestion { content, .. } = preliminary;
+        let draft = QuestionDraft {
+            question_type: content.question_type,
+            stem: content.stem,
+            options: content.options,
+            answer_json: content.answer_json,
+            reference_answer: content.reference_answer,
+            explanation: content.explanation,
+            difficulty: content.difficulty,
+            default_score: content.default_score,
+            scoring_rubric: content.scoring_rubric,
+            category_id: content.category_id,
+            knowledge_point_ids: content.knowledge_point_ids,
+            primary_knowledge_point_id: content.primary_knowledge_point_id,
+            tag_ids,
+            source: content.source,
+        };
+        let prepared = self
+            .prepare_question(bank_id, draft, SourceMode::Preserve)
+            .await?;
+        self.persist_created_question(bank_id, prepared, QuestionOrigin::Import, None, None)
+            .await
+    }
+
+    async fn resolve_category_path(
+        &self,
+        bank_id: &str,
+        path: Option<&str>,
+    ) -> Result<Option<String>, ContentError> {
+        let Some(raw) = path.map(str::trim).filter(|path| !path.is_empty()) else {
+            return Ok(None);
+        };
+        let segments: Vec<&str> = raw
+            .split('/')
+            .map(str::trim)
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        if segments.is_empty() {
+            return Err(ContentError::Validation(format!("分类不存在: {raw}")));
+        }
+        let categories = self
+            .taxonomy
+            .list_categories(&CategoryFilter {
+                bank_id: Some(bank_id.to_owned()),
+                parent_id: None,
+            })
+            .await?;
+        let mut parent_id: Option<String> = None;
+        let mut resolved = None;
+        for segment in segments {
+            let Some(category) = categories
+                .iter()
+                .find(|category| category.parent_id == parent_id && category.name == segment)
+            else {
+                return Err(ContentError::Validation(format!("分类不存在: {raw}")));
+            };
+            parent_id = Some(category.id.clone());
+            resolved = Some(category.id.clone());
+        }
+        Ok(resolved)
+    }
+
+    async fn resolve_import_knowledge_points(
+        &self,
+        bank_id: &str,
+        references: &[String],
+    ) -> Result<Vec<String>, ContentError> {
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
+        let points = self
+            .taxonomy
+            .list_knowledge_points(&KnowledgePointFilter {
+                bank_id: Some(bank_id.to_owned()),
+                status: Some(KnowledgeStatus::Active),
+                include_deleted: false,
+                ..KnowledgePointFilter::default()
+            })
+            .await?;
+        let mut ids = Vec::new();
+        for reference in references {
+            let raw = reference.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            let point = if raw.contains('/') {
+                let segments: Vec<&str> = raw
+                    .split('/')
+                    .map(str::trim)
+                    .filter(|segment| !segment.is_empty())
+                    .collect();
+                if segments.is_empty() {
+                    return Err(ContentError::Validation(format!("知识点不存在: {raw}")));
+                }
+                let mut parent_id: Option<String> = None;
+                let mut resolved = None;
+                for segment in segments {
+                    let Some(found) = points
+                        .iter()
+                        .find(|point| point.parent_id == parent_id && point.name == segment)
+                    else {
+                        return Err(ContentError::Validation(format!("知识点不存在: {raw}")));
+                    };
+                    parent_id = Some(found.id.clone());
+                    resolved = Some(found);
+                }
+                resolved.ok_or_else(|| ContentError::Validation(format!("知识点不存在: {raw}")))?
+            } else if let Some(id) = parse_legacy_knowledge_reference(raw) {
+                points
+                    .iter()
+                    .find(|point| point.id == id)
+                    .ok_or_else(|| ContentError::Validation(format!("知识点不存在: {raw}")))?
+            } else {
+                points
+                    .iter()
+                    .find(|point| point.parent_id.is_none() && point.name == raw)
+                    .ok_or_else(|| ContentError::Validation(format!("知识点不存在: {raw}")))?
+            };
+            if !ids.contains(&point.id) {
+                ids.push(point.id.clone());
+            }
+        }
+        Ok(ids)
+    }
+
+    async fn resolve_or_create_tags(&self, names: &[String]) -> Result<Vec<String>, ContentError> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let existing = self.taxonomy.list_tags().await?;
+        let mut by_name: HashMap<String, String> = existing
+            .into_iter()
+            .map(|tag| (tag.name.to_lowercase(), tag.id))
+            .collect();
+        let mut ids = Vec::with_capacity(names.len());
+        for name in names {
+            let key = name.to_lowercase();
+            if let Some(id) = by_name.get(&key) {
+                ids.push(id.clone());
+                continue;
+            }
+            let tag = self.taxonomy.create_tag(name, now_ms()).await?;
+            by_name.insert(tag.name.to_lowercase(), tag.id.clone());
+            ids.push(tag.id);
+        }
+        Ok(ids)
     }
 
     pub async fn update_question(
@@ -851,4 +1157,45 @@ fn normalize_query(value: Option<&str>) -> Result<Option<String>, ContentError> 
         ));
     }
     Ok(Some(value.to_owned()))
+}
+
+fn normalize_import_tag_names(names: &[String]) -> Result<Vec<String>, ContentError> {
+    let mut normalized = Vec::new();
+    let mut seen = HashSet::new();
+    for name in names {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let name = normalize_tag_name(trimmed)?;
+        if seen.insert(name.to_lowercase()) {
+            normalized.push(name);
+        }
+    }
+    Ok(normalized)
+}
+
+fn parse_legacy_knowledge_reference(value: &str) -> Option<&str> {
+    let value = value.trim();
+    let open = value.rfind('(')?;
+    if open == 0 || !value.ends_with(')') {
+        return None;
+    }
+    let id = value[open + 1..value.len() - 1].trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
+}
+
+fn content_error_message(error: &ContentError) -> String {
+    match error {
+        ContentError::Validation(message)
+        | ContentError::NotFound(message)
+        | ContentError::Conflict(message)
+        | ContentError::Internal(message) => message.clone(),
+        ContentError::Unavailable => "内容服务不可用".to_owned(),
+        ContentError::Repository(error) => error.to_string(),
+    }
 }

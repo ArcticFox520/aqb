@@ -1,17 +1,20 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use aqb_application::content::{
     ContentError, ContentService, CreateBank, CreateCategory, CreateKnowledgePoint, CreateQuestion,
-    CreateTag, MergeKnowledgePoints, QuestionFilter, ReviewFilter, ReviewQuestion, UpdateBank,
-    UpdateCategory, UpdateQuestion, UpdateTag,
+    CreateTag, ExportFormat, ExportQuestions, ImportQuestions, MergeKnowledgePoints, QuestionCodec,
+    QuestionFilter, ReviewFilter, ReviewQuestion, UpdateBank, UpdateCategory, UpdateQuestion,
+    UpdateTag,
 };
 use aqb_application::Application;
 use aqb_domain::content::{
     BankStatus, ChangeType, Difficulty, KnowledgeStatus, Question, QuestionOption, QuestionOrigin,
     QuestionType, ReviewAction, ReviewStatus,
 };
-use aqb_infrastructure::content::SqliteContentRepository;
+use aqb_infrastructure::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
 use aqb_infrastructure::{DataPaths, Database};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -24,7 +27,8 @@ async fn setup() -> (tempfile::TempDir, Database, Arc<ContentService>) {
         .expect("connect");
     database.migrate().await.expect("migrate");
     let repository = Arc::new(SqliteContentRepository::new(database.clone()));
-    let service = Arc::new(ContentService::new(repository.clone(), repository));
+    let codec = Arc::new(SpreadsheetQuestionCodec);
+    let service = Arc::new(ContentService::new(repository.clone(), repository, codec));
     (temp, database, service)
 }
 
@@ -640,4 +644,481 @@ async fn source_document_snapshot_is_generated_and_immutable_on_edit() {
     let mut second = question_request(&bank.id);
     second.source_document_id = Some("doc-1".to_owned());
     assert!(is_validation(service.create_question(second).await));
+}
+
+fn import_request(bank_id: &str, filename: &str, content_base64: String) -> ImportQuestions {
+    ImportQuestions {
+        bank_id: bank_id.to_owned(),
+        filename: filename.to_owned(),
+        content_base64,
+    }
+}
+
+fn base64_json(value: &serde_json::Value) -> String {
+    STANDARD.encode(serde_json::to_vec(value).expect("json bytes"))
+}
+
+#[tokio::test]
+async fn import_forces_target_bank_approved_import_and_preserves_row_errors() {
+    let (_temp, _database, service) = setup().await;
+    let target = service
+        .create_bank(bank_request("Target"))
+        .await
+        .expect("target bank");
+    let other = service
+        .create_bank(bank_request("Other"))
+        .await
+        .expect("other bank");
+    let payload = json!([
+        {
+            "id": "input-id",
+            "bank_id": other.id,
+            "review_status": "rejected",
+            "current_version_no": 99,
+            "type": "single_choice",
+            "stem": "Imported",
+            "options": [
+                {"key": "A", "text": "Alpha"},
+                {"key": "B", "text": "Beta"}
+            ],
+            "answer_json": "A"
+        },
+        {
+            "type": "single_choice",
+            "stem": "Broken",
+            "options": [{"key": "A", "text": "Alpha"}],
+            "answer_json": "A"
+        }
+    ]);
+    let report = service
+        .import_questions(import_request(
+            &target.id,
+            "questions.json",
+            base64_json(&payload),
+        ))
+        .await
+        .expect("import report");
+    assert_eq!(report.imported, 1);
+    assert_eq!(report.failed, 1);
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].row, 2);
+    assert!(!report.errors[0].message.is_empty());
+
+    let target_questions = service
+        .list_questions(&QuestionFilter {
+            bank_id: Some(target.id.clone()),
+            ..QuestionFilter::default()
+        })
+        .await
+        .expect("target questions");
+    assert_eq!(target_questions.total, 1);
+    let question = &target_questions.items[0];
+    assert_eq!(question.bank_id, target.id);
+    assert_eq!(question.review_status, ReviewStatus::Approved);
+    assert_eq!(question.created_via, QuestionOrigin::Import);
+    assert_eq!(question.current_version_no, 1);
+    let versions = service
+        .list_question_versions(&question.id)
+        .await
+        .expect("versions");
+    assert_eq!(versions.total, 1);
+    assert_eq!(versions.items[0].change_type, ChangeType::Import);
+
+    let other_questions = service
+        .list_questions(&QuestionFilter {
+            bank_id: Some(other.id.clone()),
+            ..QuestionFilter::default()
+        })
+        .await
+        .expect("other questions");
+    assert_eq!(other_questions.total, 0);
+}
+
+#[tokio::test]
+async fn import_resolves_category_kp_paths_and_creates_tags() {
+    let (_temp, _database, service) = setup().await;
+    let bank = service
+        .create_bank(bank_request("Bank"))
+        .await
+        .expect("bank");
+    let root_category = service
+        .create_category(CreateCategory {
+            bank_id: bank.id.clone(),
+            parent_id: None,
+            name: "Algebra".to_owned(),
+            description: None,
+            sort_order: 0,
+        })
+        .await
+        .expect("root category");
+    let child_category = service
+        .create_category(CreateCategory {
+            bank_id: bank.id.clone(),
+            parent_id: Some(root_category.id.clone()),
+            name: "Matrix".to_owned(),
+            description: None,
+            sort_order: 0,
+        })
+        .await
+        .expect("child category");
+    let root_point = service
+        .create_knowledge_point(CreateKnowledgePoint {
+            bank_id: bank.id.clone(),
+            parent_id: None,
+            name: "Math".to_owned(),
+            description: None,
+            sort_order: 0,
+        })
+        .await
+        .expect("root point");
+    let child_point = service
+        .create_knowledge_point(CreateKnowledgePoint {
+            bank_id: bank.id.clone(),
+            parent_id: Some(root_point.id.clone()),
+            name: "Matrix".to_owned(),
+            description: None,
+            sort_order: 0,
+        })
+        .await
+        .expect("child point");
+    let payload = json!([
+        {
+            "type": "single_choice",
+            "stem": "By paths",
+            "options": [
+                {"key": "A", "text": "Alpha"},
+                {"key": "B", "text": "Beta"}
+            ],
+            "answer_json": "A",
+            "category_path": "Algebra/Matrix",
+            "knowledge_point_paths": ["Math/Matrix"],
+            "tag_names": ["重点", "考试"]
+        },
+        {
+            "type": "true_false",
+            "stem": "Legacy id",
+            "answer_json": true,
+            "knowledge_point_paths": [format!("旧名({})", child_point.id)],
+            "tag_names": ["重点"]
+        },
+        {
+            "type": "true_false",
+            "stem": "Bad references",
+            "answer_json": true,
+            "knowledge_point_paths": ["Missing"],
+            "tag_names": ["不应创建"]
+        }
+    ]);
+    let report = service
+        .import_questions(import_request(
+            &bank.id,
+            "questions.json",
+            base64_json(&payload),
+        ))
+        .await
+        .expect("import report");
+    assert_eq!(report.imported, 2);
+    assert_eq!(report.failed, 1);
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].row, 3);
+
+    let questions = service
+        .list_questions(&QuestionFilter {
+            bank_id: Some(bank.id.clone()),
+            ..QuestionFilter::default()
+        })
+        .await
+        .expect("questions");
+    assert_eq!(questions.total, 2);
+    let by_paths = questions
+        .items
+        .iter()
+        .find(|question| question.stem == "By paths")
+        .expect("path question");
+    assert_eq!(
+        by_paths.category_id.as_deref(),
+        Some(child_category.id.as_str())
+    );
+    assert_eq!(by_paths.knowledge_points.len(), 1);
+    assert_eq!(by_paths.knowledge_points[0].id, child_point.id);
+    let names: HashSet<&str> = by_paths.tags.iter().map(|tag| tag.name.as_str()).collect();
+    assert_eq!(names, HashSet::from(["重点", "考试"]));
+
+    let legacy = questions
+        .items
+        .iter()
+        .find(|question| question.stem == "Legacy id")
+        .expect("legacy question");
+    assert_eq!(legacy.knowledge_points.len(), 1);
+    assert_eq!(legacy.knowledge_points[0].id, child_point.id);
+
+    let tags = service.list_tags().await.expect("tags");
+    assert_eq!(tags.total, 2);
+    assert!(tags.items.iter().any(|tag| tag.name == "重点"));
+    assert!(tags.items.iter().any(|tag| tag.name == "考试"));
+    assert!(!tags.items.iter().any(|tag| tag.name == "不应创建"));
+}
+
+#[tokio::test]
+async fn import_rejects_empty_unsupported_oversized_inputs() {
+    let (_temp, _database, service) = setup().await;
+    let bank = service
+        .create_bank(bank_request("Bank"))
+        .await
+        .expect("bank");
+
+    let missing_bank = service
+        .import_questions(import_request(
+            "missing-bank",
+            "questions.json",
+            STANDARD.encode("[]"),
+        ))
+        .await;
+    assert!(is_not_found(missing_bank));
+
+    for (filename, content_base64) in [
+        ("questions.json", String::new()),
+        ("questions.txt", STANDARD.encode("[]")),
+        ("questions.json", STANDARD.encode("[]")),
+        ("questions.json", STANDARD.encode("not json")),
+        (
+            "questions.json",
+            base64_json(&json!({"format": "aqb-questions"})),
+        ),
+    ] {
+        let result = service
+            .import_questions(import_request(&bank.id, filename, content_base64))
+            .await;
+        assert!(
+            is_validation(result),
+            "{filename} should fail import validation"
+        );
+    }
+
+    let rows: Vec<serde_json::Value> = (0..5001)
+        .map(|index| {
+            json!({
+                "type": "true_false",
+                "stem": format!("row {index}"),
+                "answer_json": true
+            })
+        })
+        .collect();
+    let too_many = service
+        .import_questions(import_request(
+            &bank.id,
+            "too-many.json",
+            base64_json(&serde_json::Value::Array(rows)),
+        ))
+        .await;
+    assert!(is_validation(too_many));
+
+    let oversized = vec![b' '; 10 * 1024 * 1024 + 1];
+    let too_large = service
+        .import_questions(import_request(
+            &bank.id,
+            "oversized.json",
+            STANDARD.encode(oversized),
+        ))
+        .await;
+    assert!(is_validation(too_large));
+}
+
+#[tokio::test]
+async fn export_roundtrips_json_and_xlsx_and_enforces_row_limit() {
+    let (_temp, database, service) = setup().await;
+    let bank = service
+        .create_bank(bank_request("Export Bank"))
+        .await
+        .expect("bank");
+    let root_category = service
+        .create_category(CreateCategory {
+            bank_id: bank.id.clone(),
+            parent_id: None,
+            name: "Cat".to_owned(),
+            description: None,
+            sort_order: 0,
+        })
+        .await
+        .expect("root category");
+    let child_category = service
+        .create_category(CreateCategory {
+            bank_id: bank.id.clone(),
+            parent_id: Some(root_category.id.clone()),
+            name: "Child".to_owned(),
+            description: None,
+            sort_order: 0,
+        })
+        .await
+        .expect("child category");
+    let point = service
+        .create_knowledge_point(CreateKnowledgePoint {
+            bank_id: bank.id.clone(),
+            parent_id: None,
+            name: "Point".to_owned(),
+            description: None,
+            sort_order: 0,
+        })
+        .await
+        .expect("point");
+    let tag = service
+        .create_tag(CreateTag {
+            name: "Tag".to_owned(),
+        })
+        .await
+        .expect("tag");
+
+    let mut request = question_request(&bank.id);
+    request.stem = "Exportable".to_owned();
+    request.options = vec![
+        QuestionOption {
+            key: "X".to_owned(),
+            text: "First".to_owned(),
+        },
+        QuestionOption {
+            key: "Y".to_owned(),
+            text: "Second".to_owned(),
+        },
+    ];
+    request.answer_json = Some(json!("X"));
+    request.reference_answer = Some("Ref".to_owned());
+    request.category_id = Some(child_category.id.clone());
+    request.knowledge_point_ids = vec![point.id.clone()];
+    request.primary_knowledge_point_id = Some(point.id.clone());
+    request.tag_ids = vec![tag.id.clone()];
+    request.source_page_numbers = vec![2, 4];
+    request.source_excerpt = Some("Excerpt".to_owned());
+    service
+        .create_question(request)
+        .await
+        .expect("exportable question");
+
+    let mut ai_request = question_request(&bank.id);
+    ai_request.stem = "Pending AI".to_owned();
+    service
+        .create_ai_question(ai_request, None)
+        .await
+        .expect("pending ai question");
+
+    let default_filter = QuestionFilter {
+        bank_id: Some(bank.id.clone()),
+        ..QuestionFilter::default()
+    };
+    let exported = service
+        .export_questions(ExportQuestions {
+            format: ExportFormat::Json,
+            filter: default_filter.clone(),
+        })
+        .await
+        .expect("export json");
+    assert_eq!(exported.mime_type, "application/json");
+    assert!(exported.filename.starts_with("questions-export-"));
+    assert!(exported.filename.ends_with(".json"));
+    let bytes = STANDARD
+        .decode(&exported.content_base64)
+        .expect("decode base64");
+    let wrapper: serde_json::Value = serde_json::from_slice(&bytes).expect("export json");
+    assert_eq!(wrapper["format"], "aqb-questions");
+    assert_eq!(wrapper["format_version"], 2);
+    let exported_questions = wrapper["questions"].as_array().expect("questions");
+    assert_eq!(exported_questions.len(), 1);
+    assert_eq!(exported_questions[0]["stem"], "Exportable");
+    assert_eq!(exported_questions[0]["options"][0]["key"], "X");
+    assert_eq!(exported_questions[0]["category_path"], "Cat/Child");
+    assert_eq!(exported_questions[0]["knowledge_point_paths"][0], "Point");
+    assert_eq!(exported_questions[0]["tag_names"][0], "Tag");
+
+    let all_filter = QuestionFilter {
+        bank_id: Some(bank.id.clone()),
+        review_status: Some(ReviewFilter::All),
+        ..QuestionFilter::default()
+    };
+    let exported_all = service
+        .export_questions(ExportQuestions {
+            format: ExportFormat::Json,
+            filter: all_filter.clone(),
+        })
+        .await
+        .expect("export all json");
+    let all_bytes = STANDARD
+        .decode(&exported_all.content_base64)
+        .expect("decode all base64");
+    let all_wrapper: serde_json::Value =
+        serde_json::from_slice(&all_bytes).expect("all export json");
+    assert_eq!(
+        all_wrapper["questions"]
+            .as_array()
+            .expect("all questions")
+            .len(),
+        2
+    );
+
+    let xlsx = service
+        .export_questions(ExportQuestions {
+            format: ExportFormat::Xlsx,
+            filter: all_filter,
+        })
+        .await
+        .expect("export xlsx");
+    assert_eq!(
+        xlsx.mime_type,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    assert!(xlsx.filename.ends_with(".xlsx"));
+    let xlsx_bytes = STANDARD
+        .decode(&xlsx.content_base64)
+        .expect("decode xlsx base64");
+    let codec = SpreadsheetQuestionCodec;
+    let rows = codec
+        .decode("questions.xlsx", &xlsx_bytes)
+        .expect("decode exported xlsx");
+    assert_eq!(rows.len(), 2);
+    let exported_question = rows
+        .iter()
+        .find_map(|row| match &row.payload {
+            Ok(payload) if payload.stem == "Exportable" => Some(payload),
+            _ => None,
+        })
+        .expect("exported xlsx question");
+    assert_eq!(exported_question.options[0].key, "X");
+    assert_eq!(exported_question.answer_json, Some(json!("X")));
+    assert_eq!(exported_question.reference_answer.as_deref(), Some("Ref"));
+    assert_eq!(
+        exported_question.category_path.as_deref(),
+        Some("Cat/Child")
+    );
+    assert_eq!(exported_question.knowledge_point_paths, vec!["Point"]);
+    assert_eq!(exported_question.tag_names, vec!["Tag"]);
+    assert_eq!(exported_question.source_page_numbers, vec![2, 4]);
+    assert_eq!(exported_question.source_excerpt.as_deref(), Some("Excerpt"));
+
+    let big_bank = service
+        .create_bank(bank_request("Big Bank"))
+        .await
+        .expect("big bank");
+    sqlx::query(
+        "WITH RECURSIVE seq(n) AS ( \
+             SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 5001 \
+         ) \
+         INSERT INTO questions \
+         (id, bank_id, type, stem, difficulty, default_score, review_status, status, \
+          created_via, ai_generated, current_version_no, created_at, updated_at) \
+         SELECT 'bulk-' || n, ?, 'true_false', 'Bulk ' || n, 'medium', 1.0, \
+                'approved', 'active', 'manual', 0, 1, 100 + n, 100 + n \
+         FROM seq",
+    )
+    .bind(&big_bank.id)
+    .execute(database.pool())
+    .await
+    .expect("bulk insert questions");
+    let too_many = service
+        .export_questions(ExportQuestions {
+            format: ExportFormat::Json,
+            filter: QuestionFilter {
+                bank_id: Some(big_bank.id.clone()),
+                ..QuestionFilter::default()
+            },
+        })
+        .await;
+    assert!(is_validation(too_many));
 }

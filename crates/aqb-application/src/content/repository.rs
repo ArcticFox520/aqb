@@ -10,6 +10,7 @@ use async_trait::async_trait;
 
 use crate::repositories::RepositoryError;
 
+use super::codec::ExportQuestion;
 use super::dto::{
     CategoryFilter, KnowledgePointFilter, NewQuestionRecord, Page, QuestionFilter,
     UpdateQuestionRecord,
@@ -143,6 +144,10 @@ pub trait QuestionRepository: Send + Sync {
         &self,
         filter: &QuestionFilter,
     ) -> Result<Page<Question>, RepositoryError>;
+    async fn list_questions_for_export(
+        &self,
+        filter: &QuestionFilter,
+    ) -> Result<Vec<ExportQuestion>, RepositoryError>;
     async fn get_question(&self, id: &str) -> Result<Option<Question>, RepositoryError>;
     async fn create_question(
         &self,

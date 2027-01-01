@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use aqb_application::content::{
-    NewQuestionRecord, Page, QuestionFilter, QuestionRepository, QuestionSort,
-    QuestionStatusFilter, ReviewFilter, SortOrder, UpdateQuestionRecord,
+    ExportQuestion, NewQuestionRecord, Page, QuestionFilter, QuestionRepository, QuestionSort,
+    QuestionStatusFilter, ReviewFilter, SortOrder, UpdateQuestionRecord, MAX_EXPORT_ROWS,
 };
 use aqb_application::repositories::RepositoryError;
 use aqb_domain::content::{
@@ -208,6 +208,25 @@ fn like_pattern(query: &str) -> String {
     pattern
 }
 
+fn build_path(id: &str, nodes: &HashMap<String, (String, Option<String>)>) -> Option<String> {
+    let mut names = Vec::new();
+    let mut seen = HashSet::new();
+    let mut current = id.to_owned();
+    loop {
+        if !seen.insert(current.clone()) {
+            return None;
+        }
+        let (name, parent) = nodes.get(&current)?;
+        names.push(name.clone());
+        match parent {
+            Some(parent) => current = parent.clone(),
+            None => break,
+        }
+    }
+    names.reverse();
+    Some(names.join("/"))
+}
+
 fn push_question_filters(builder: &mut QueryBuilder<Sqlite>, filter: &QuestionFilter) {
     let review = match filter.review_status {
         None => Some("approved"),
@@ -368,6 +387,94 @@ impl QuestionRepository for SqliteContentRepository {
             page,
             page_size,
         })
+    }
+
+    async fn list_questions_for_export(
+        &self,
+        filter: &QuestionFilter,
+    ) -> Result<Vec<ExportQuestion>, RepositoryError> {
+        let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM questions WHERE 1 = 1");
+        push_question_filters(&mut builder, filter);
+        builder
+            .push(" ORDER BY created_at DESC, id DESC LIMIT ")
+            .push_bind(i64::try_from(MAX_EXPORT_ROWS + 1).unwrap_or(i64::MAX));
+        let rows = builder
+            .build_query_as::<QuestionRow>()
+            .fetch_all(self.database.pool())
+            .await
+            .map_err(database_error)?;
+        let questions = self.rows_to_questions(rows).await?;
+        if questions.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let banks: HashMap<String, String> =
+            sqlx::query_as::<_, (String, String)>("SELECT id, name FROM question_banks")
+                .fetch_all(self.database.pool())
+                .await
+                .map_err(database_error)?
+                .into_iter()
+                .collect();
+        let categories: HashMap<String, (String, Option<String>)> =
+            sqlx::query_as::<_, (String, String, Option<String>)>(
+                "SELECT id, name, parent_id FROM categories",
+            )
+            .fetch_all(self.database.pool())
+            .await
+            .map_err(database_error)?
+            .into_iter()
+            .map(|(id, name, parent_id)| (id, (name, parent_id)))
+            .collect();
+        let knowledge_points: HashMap<String, (String, Option<String>)> =
+            sqlx::query_as::<_, (String, String, Option<String>)>(
+                "SELECT id, name, parent_id FROM knowledge_points",
+            )
+            .fetch_all(self.database.pool())
+            .await
+            .map_err(database_error)?
+            .into_iter()
+            .map(|(id, name, parent_id)| (id, (name, parent_id)))
+            .collect();
+
+        Ok(questions
+            .into_iter()
+            .map(|question| ExportQuestion {
+                id: question.id.clone(),
+                bank_id: question.bank_id.clone(),
+                bank_name: banks
+                    .get(&question.bank_id)
+                    .cloned()
+                    .unwrap_or_else(|| question.bank_id.clone()),
+                category_path: question
+                    .category_id
+                    .as_deref()
+                    .and_then(|id| build_path(id, &categories)),
+                question_type: question.question_type,
+                stem: question.stem.clone(),
+                options: question.options.clone(),
+                answer_json: question.answer_json.clone(),
+                reference_answer: question.reference_answer.clone(),
+                explanation: question.explanation.clone(),
+                difficulty: question.difficulty,
+                default_score: question.default_score,
+                scoring_rubric: question.scoring_rubric.clone(),
+                knowledge_point_paths: question
+                    .knowledge_points
+                    .iter()
+                    .map(|point| {
+                        build_path(&point.id, &knowledge_points)
+                            .unwrap_or_else(|| point.name.clone())
+                    })
+                    .collect(),
+                tag_names: question.tags.iter().map(|tag| tag.name.clone()).collect(),
+                source_document_id: question.source.document_id.clone(),
+                source_page_numbers: question.source.page_numbers.clone(),
+                source_excerpt: question.source.excerpt.clone(),
+                review_status: question.review_status,
+                current_version_no: question.current_version_no,
+                created_at: question.created_at,
+            })
+            .collect())
     }
 
     async fn get_question(&self, id: &str) -> Result<Option<Question>, RepositoryError> {
