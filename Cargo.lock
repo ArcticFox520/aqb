@@ -225,6 +225,7 @@ dependencies = [
  "aqb-common",
  "serde",
  "serde_json",
+ "unicode-normalization",
  "zip",
 ]
 
