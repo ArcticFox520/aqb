@@ -11,6 +11,7 @@ pub mod content;
 pub mod document;
 pub mod generation;
 pub mod jobs;
+pub mod learning;
 pub mod repositories;
 
 use ai::AiService;
@@ -18,6 +19,7 @@ use content::ContentService;
 use document::DocumentService;
 use generation::GenerationService;
 use jobs::JobService;
+use learning::LearningService;
 
 /// Port used to check whether the backing storage is reachable.
 #[async_trait]
@@ -34,6 +36,7 @@ pub struct Application {
     documents: Option<Arc<DocumentService>>,
     ai: Option<Arc<AiService>>,
     generations: Option<Arc<GenerationService>>,
+    learning: Option<Arc<LearningService>>,
     jobs: Option<Arc<JobService>>,
 }
 
@@ -47,6 +50,7 @@ impl fmt::Debug for Application {
             .field("has_documents", &self.documents.is_some())
             .field("has_ai", &self.ai.is_some())
             .field("has_generations", &self.generations.is_some())
+            .field("has_learning", &self.learning.is_some())
             .field("has_jobs", &self.jobs.is_some())
             .finish()
     }
@@ -61,6 +65,7 @@ impl Application {
             documents: None,
             ai: None,
             generations: None,
+            learning: None,
             jobs: None,
         }
     }
@@ -88,6 +93,11 @@ impl Application {
 
     pub fn with_generations(mut self, generations: Arc<GenerationService>) -> Self {
         self.generations = Some(generations);
+        self
+    }
+
+    pub fn with_learning(mut self, learning: Arc<LearningService>) -> Self {
+        self.learning = Some(learning);
         self
     }
 
@@ -122,6 +132,12 @@ impl Application {
         self.generations
             .as_deref()
             .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "生成服务不可用"))
+    }
+
+    pub fn learning(&self) -> Result<&LearningService, AppError> {
+        self.learning
+            .as_deref()
+            .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "学习服务不可用"))
     }
 
     pub fn jobs(&self) -> Result<&JobService, AppError> {

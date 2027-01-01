@@ -15,6 +15,7 @@ pub mod database;
 pub mod document;
 pub mod files;
 pub mod generation;
+pub mod learning;
 pub mod paths;
 pub mod repositories;
 pub mod secrets;
@@ -25,6 +26,7 @@ pub use database::{Database, StorageError};
 pub use document::{FileDocumentFileStore, SqliteDocumentRepository};
 pub use files::{FileStorage, FileStorageError, StorageArea, StoredFile};
 pub use generation::SqliteGenerationRepository;
+pub use learning::SqliteLearningRepository;
 pub use paths::DataPaths;
 pub use secrets::{SecretError, SecretStore};
 

@@ -150,6 +150,7 @@ mod tests {
         assert!(application.ai().is_ok());
         assert!(application.generations().is_ok());
         assert!(application.jobs().is_ok());
+        assert!(application.learning().is_ok());
         assert!(runtime.worker.run_once().await.expect("worker").is_none());
     }
 }

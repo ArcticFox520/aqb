@@ -1,0 +1,223 @@
+use aqb_domain::content::{QuestionOption, ScoringPoint};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::content::Page;
+
+fn default_count() -> i64 {
+    20
+}
+
+pub type PracticePage<T> = Page<T>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeSelectionRequest {
+    pub mode: String,
+    pub bank_id: Option<String>,
+    #[serde(default)]
+    pub category_ids: Vec<String>,
+    #[serde(default)]
+    pub knowledge_point_ids: Vec<String>,
+    #[serde(default)]
+    pub types: Vec<String>,
+    #[serde(default)]
+    pub difficulties: Vec<String>,
+    #[serde(default = "default_count")]
+    pub count: i64,
+    #[serde(default)]
+    pub question_ids: Vec<String>,
+    #[serde(default)]
+    pub random_seed: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreatePracticeRequest {
+    #[serde(flatten)]
+    pub selection: PracticeSelectionRequest,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticePreviewQuestion {
+    pub question_id: String,
+    pub question_type: String,
+    pub difficulty: String,
+    pub bank_id: String,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticePreview {
+    pub valid: bool,
+    pub mode: String,
+    pub available: i64,
+    pub requested: i64,
+    pub selected_count: usize,
+    pub missing_question_ids: Vec<String>,
+    pub shortage: bool,
+    pub random_seed: Option<u64>,
+    pub questions: Vec<PracticePreviewQuestion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PracticeSummary {
+    pub question_count: i64,
+    pub submitted_count: i64,
+    pub confirmed_count: i64,
+    pub pending_count: i64,
+    pub failed_count: i64,
+    pub attempt_count: i64,
+    pub confirmed_score: f64,
+    pub confirmed_max_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerView {
+    pub id: String,
+    pub question_id: String,
+    pub question_version_id: String,
+    pub attempt_no: i64,
+    pub submission_status: String,
+    pub grading_status: String,
+    pub answer_mode: String,
+    pub answer_text: Option<String>,
+    pub answer_json: Option<Value>,
+    pub recognition_status: String,
+    pub recognized_text: Option<String>,
+    pub recognition_job_id: Option<String>,
+    pub grading_job_id: Option<String>,
+    pub is_latest: bool,
+    pub time_spent_ms: Option<i64>,
+    pub submitted_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuestionReveal {
+    pub answer_json: Option<Value>,
+    pub reference_answer: Option<String>,
+    pub explanation: Option<String>,
+    pub scoring_rubric: Vec<ScoringPoint>,
+    pub final_score: Option<f64>,
+    pub max_score: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeSessionQuestion {
+    pub index: i64,
+    pub question_id: String,
+    pub question_version_id: String,
+    pub version_no: i64,
+    pub score: f64,
+    pub question_type: String,
+    pub stem: String,
+    pub options: Vec<QuestionOption>,
+    pub difficulty: String,
+    pub user: Option<AnswerView>,
+    pub reveal: Option<QuestionReveal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeSessionDetail {
+    pub id: String,
+    pub session_type: String,
+    pub mode: String,
+    pub title: Option<String>,
+    pub bank_id: Option<String>,
+    pub exam_id: Option<String>,
+    pub status: String,
+    pub question_count: i64,
+    pub current_index: i64,
+    pub started_at: i64,
+    pub last_activity_at: i64,
+    pub paused_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub active_duration_ms: i64,
+    pub active_since: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub summary: PracticeSummary,
+    pub questions: Vec<PracticeSessionQuestion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeSessionSummary {
+    pub id: String,
+    pub session_type: String,
+    pub mode: String,
+    pub title: Option<String>,
+    pub bank_id: Option<String>,
+    pub exam_id: Option<String>,
+    pub status: String,
+    pub question_count: i64,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub summary: PracticeSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreatePracticeResult {
+    pub session: PracticeSessionDetail,
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveAnswerRequest {
+    pub question_id: String,
+    pub answer_mode: String,
+    pub answer_text: Option<String>,
+    pub answer_json: Option<Value>,
+    pub time_spent_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SubmitPracticeRequest {
+    #[serde(default)]
+    pub question_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubmittedAnswerView {
+    pub answer_id: String,
+    pub question_id: String,
+    pub grading_status: String,
+    pub final_score: Option<f64>,
+    pub failure_code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubmitPracticeResult {
+    pub submitted: Vec<SubmittedAnswerView>,
+    pub summary: PracticeSummary,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FinishPracticeRequest {
+    #[serde(default)]
+    pub auto_submit: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeSessionFilter {
+    pub session_type: Option<String>,
+    pub status: Option<String>,
+    pub bank_id: Option<String>,
+    pub exam_id: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for PracticeSessionFilter {
+    fn default() -> Self {
+        Self {
+            session_type: None,
+            status: None,
+            bank_id: None,
+            exam_id: None,
+            page: 1,
+            page_size: 20,
+        }
+    }
+}

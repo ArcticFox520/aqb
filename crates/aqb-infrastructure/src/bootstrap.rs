@@ -12,6 +12,7 @@ use aqb_application::generation::{
     GenerationConfig, GenerationService, KnowledgeExtractionHandler, QuestionGenerationHandler,
 };
 use aqb_application::jobs::JobService;
+use aqb_application::learning::{LearningService, SystemClock};
 use aqb_application::Application;
 use aqb_document::{DocumentEngineOptions, ExternalDocumentParser};
 use aqb_domain::JobKind;
@@ -22,6 +23,7 @@ use crate::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
 use crate::document::{FileDocumentFileStore, SqliteDocumentRepository};
 use crate::files::FileStorage;
 use crate::generation::SqliteGenerationRepository;
+use crate::learning::SqliteLearningRepository;
 use crate::paths::DataPaths;
 use crate::repositories::{SqliteJobRepository, SqliteSettingsRepository};
 use crate::secrets::SecretStore;
@@ -96,6 +98,11 @@ pub async fn build_application(
         generation_config,
     ));
 
+    let learning_repository = Arc::new(SqliteLearningRepository::new(database.clone()));
+    let learning_service = Arc::new(LearningService::new(
+        learning_repository,
+        Arc::new(SystemClock),
+    ));
     let job_service = Arc::new(JobService::new(job_repository.clone()));
     let mut dispatcher = JobDispatcher::new();
     dispatcher.register(
@@ -126,6 +133,7 @@ pub async fn build_application(
             .with_documents(document_service)
             .with_ai(ai_service)
             .with_generations(generation_service)
+            .with_learning(learning_service)
             .with_jobs(job_service),
     );
     Ok(AppRuntime {
