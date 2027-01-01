@@ -47,7 +47,7 @@ export function DashboardPage() {
             数据基础已就绪
           </h1>
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-            SQLite Schema、迁移、文件与密钥存储已接入。业务模块将按阶段实现，未完成模块在导航中明确标记。
+            SQLite Schema、迁移、文件与密钥存储、备份基础已接入。业务模块将按阶段实现，未完成模块在导航中明确标记。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh}>
@@ -161,6 +161,7 @@ export function DashboardPage() {
             '文件存储、SHA-256 与路径校验',
             'ChaCha20-Poly1305 主密钥加密',
             '服务器与 Tauri 各自独立数据库',
+            'VACUUM INTO 备份与 manifest 校验',
           ].map((item) => (
             <div
               key={item}
