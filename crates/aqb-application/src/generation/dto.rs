@@ -2,6 +2,8 @@ use aqb_domain::content::{Difficulty, QuestionType, ReviewAction, ReviewStatus};
 use aqb_domain::{Generation, GenerationItem, GenerationStatus, GenerationTaskType};
 use serde::{Deserialize, Serialize};
 
+use crate::jobs::JobView;
+
 #[derive(Debug, Clone)]
 pub struct GenerationConfig {
     pub default_count: i64,
@@ -219,6 +221,13 @@ pub struct GenerationDetail {
     pub generation: GenerationView,
     pub items: Vec<GenerationItemView>,
     pub counts: GenerationCounts,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerationDetailResponse {
+    #[serde(flatten)]
+    pub detail: GenerationDetail,
+    pub job: Option<JobView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

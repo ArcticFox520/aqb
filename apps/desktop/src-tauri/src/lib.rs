@@ -1,7 +1,10 @@
 //! Tauri desktop adapter. No localhost HTTP server is started in this mode.
 
 pub mod commands;
+pub mod commands_ai;
 pub mod commands_content;
+pub mod commands_documents;
+pub mod commands_jobs;
 
 use std::path::Path;
 
@@ -75,7 +78,42 @@ pub fn run() {
             commands_content::restore_question_version,
             commands_content::import_questions,
             commands_content::export_questions,
-            commands_content::save_question_export
+            commands_content::save_question_export,
+            commands_documents::list_documents,
+            commands_documents::get_document,
+            commands_documents::create_document,
+            commands_documents::delete_document,
+            commands_documents::parse_document,
+            commands_documents::ocr_document,
+            commands_documents::list_document_pages,
+            commands_documents::get_document_page,
+            commands_documents::document_capabilities,
+            commands_jobs::list_jobs,
+            commands_jobs::get_job,
+            commands_jobs::list_job_logs,
+            commands_jobs::cancel_job,
+            commands_ai::list_ai_providers,
+            commands_ai::get_ai_provider,
+            commands_ai::create_ai_provider,
+            commands_ai::update_ai_provider,
+            commands_ai::delete_ai_provider,
+            commands_ai::test_ai_provider,
+            commands_ai::list_ai_models,
+            commands_ai::get_ai_model,
+            commands_ai::create_ai_model,
+            commands_ai::update_ai_model,
+            commands_ai::delete_ai_model,
+            commands_ai::get_ai_bindings,
+            commands_ai::set_ai_bindings,
+            commands_ai::list_ai_usage,
+            commands_ai::create_knowledge_extraction,
+            commands_ai::create_generation,
+            commands_ai::list_generations,
+            commands_ai::get_generation,
+            commands_ai::confirm_generation,
+            commands_ai::reject_generation,
+            commands_ai::review_question,
+            commands_ai::list_question_reviews
         ])
         .run(tauri::generate_context!())
         .expect("error while running AQB Next desktop");

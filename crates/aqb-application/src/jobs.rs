@@ -4,6 +4,7 @@ use std::sync::Arc;
 use aqb_common::{now_ms, AppError, ErrorCode};
 use aqb_domain::{Job, JobKind, JobLog, JobLogLevel, JobStatus};
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -165,7 +166,8 @@ impl JobContext {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JobFilter {
     pub kind: Option<JobKind>,
     pub status: Option<JobStatus>,
@@ -184,6 +186,78 @@ impl Default for JobFilter {
             related_entity_id: None,
             page: 1,
             page_size: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobView {
+    pub id: String,
+    pub kind: String,
+    pub status: String,
+    pub priority: i32,
+    pub result: Option<Value>,
+    pub progress: i32,
+    pub attempt: i32,
+    pub max_attempts: i32,
+    pub retry_of_job_id: Option<String>,
+    pub cancel_requested: bool,
+    pub timeout_seconds: Option<i32>,
+    pub related_entity_type: Option<String>,
+    pub related_entity_id: Option<String>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+impl From<Job> for JobView {
+    fn from(job: Job) -> Self {
+        Self {
+            id: job.id,
+            kind: job.kind.as_str().to_owned(),
+            status: job.status.as_str().to_owned(),
+            priority: job.priority,
+            result: job.result,
+            progress: job.progress,
+            attempt: job.attempt,
+            max_attempts: job.max_attempts,
+            retry_of_job_id: job.retry_of_job_id,
+            cancel_requested: job.cancel_requested,
+            timeout_seconds: job.timeout_seconds,
+            related_entity_type: job.related_entity_type,
+            related_entity_id: job.related_entity_id,
+            error_code: job.error_code,
+            error_message: job.error_message,
+            created_at: job.created_at,
+            updated_at: job.updated_at,
+            started_at: job.started_at,
+            finished_at: job.finished_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobLogView {
+    pub id: String,
+    pub job_id: String,
+    pub level: JobLogLevel,
+    pub message: String,
+    pub details: Option<Value>,
+    pub created_at: i64,
+}
+
+impl From<JobLog> for JobLogView {
+    fn from(log: JobLog) -> Self {
+        Self {
+            id: log.id,
+            job_id: log.job_id,
+            level: log.level,
+            message: log.message,
+            details: log.details,
+            created_at: log.created_at,
         }
     }
 }

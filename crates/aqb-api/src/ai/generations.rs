@@ -1,8 +1,8 @@
 use aqb_application::generation::{
-    CreateGeneration, CreateKnowledgeExtraction, GenerationDetail, GenerationFilter,
+    CreateGeneration, CreateKnowledgeExtraction, GenerationDetailResponse, GenerationFilter,
     GenerationService,
 };
-use aqb_application::jobs::JobError;
+use aqb_application::jobs::{JobError, JobView};
 use aqb_domain::content::ReviewAction;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
@@ -10,9 +10,8 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-use crate::jobs::JobView;
 use crate::{
     app_error_response, parse_json, parse_query, respond_result, success_response, ApiState,
     RequestId,
@@ -55,13 +54,6 @@ struct GenerationReviewBody {
     question_ids: Option<Vec<String>>,
     all: bool,
     reason: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct GenerationDetailResponse {
-    #[serde(flatten)]
-    detail: GenerationDetail,
-    job: Option<JobView>,
 }
 
 async fn create_knowledge_extraction(

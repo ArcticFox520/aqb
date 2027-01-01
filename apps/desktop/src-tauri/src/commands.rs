@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use aqb_application::Application;
-use aqb_common::{AppInfo, HealthReport};
+use aqb_common::{AppError, AppInfo, CommandError, HealthReport};
 use tauri::State;
 
 /// State managed by the Tauri application.
@@ -28,6 +28,10 @@ pub fn info_for(application: &Application) -> AppInfo {
 
 pub async fn health_for(application: &Application) -> HealthReport {
     application.health().await
+}
+
+pub fn command_error<E: Into<AppError>>(error: E) -> CommandError {
+    CommandError::from(error.into())
 }
 
 #[tauri::command]
