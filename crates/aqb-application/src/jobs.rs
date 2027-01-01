@@ -1,7 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use aqb_common::{now_ms, AppError, ErrorCode};
-use aqb_domain::{Job, JobKind, JobLog, JobStatus};
+use aqb_domain::{Job, JobKind, JobLog, JobLogLevel, JobStatus};
+use async_trait::async_trait;
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::content::Page;
@@ -11,6 +14,155 @@ use crate::repositories::{JobRepository, RepositoryError};
 pub enum JobFailureOutcome {
     Retried,
     Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobFence {
+    pub job_id: String,
+    pub worker_id: String,
+    pub attempt: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobOutcomeStatus {
+    Succeeded,
+    Partial,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobOutcome {
+    pub status: JobOutcomeStatus,
+    pub result: Option<Value>,
+}
+
+impl JobOutcome {
+    pub fn succeeded(result: Option<Value>) -> Self {
+        Self {
+            status: JobOutcomeStatus::Succeeded,
+            result,
+        }
+    }
+
+    pub fn partial(result: Option<Value>) -> Self {
+        Self {
+            status: JobOutcomeStatus::Partial,
+            result,
+        }
+    }
+
+    pub fn cancelled() -> Self {
+        Self {
+            status: JobOutcomeStatus::Cancelled,
+            result: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobFailure {
+    pub retryable: bool,
+    pub code: String,
+    pub message: String,
+}
+
+impl JobFailure {
+    pub fn retryable(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            retryable: true,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    pub fn permanent(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            retryable: false,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+#[async_trait]
+pub trait JobHandler: Send + Sync {
+    async fn handle(&self, job: &Job, ctx: &JobContext) -> Result<JobOutcome, JobFailure>;
+}
+
+#[derive(Clone)]
+pub struct JobContext {
+    fence: JobFence,
+    repository: Arc<dyn JobRepository>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl JobContext {
+    pub fn new(
+        fence: JobFence,
+        repository: Arc<dyn JobRepository>,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            fence,
+            repository,
+            cancel,
+        }
+    }
+
+    pub fn fence(&self) -> JobFence {
+        self.fence.clone()
+    }
+
+    pub fn job_id(&self) -> &str {
+        &self.fence.job_id
+    }
+
+    pub fn worker_id(&self) -> &str {
+        &self.fence.worker_id
+    }
+
+    pub fn attempt(&self) -> i32 {
+        self.fence.attempt
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    pub fn cancellation_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
+    pub async fn progress(&self, percent: i32) -> Result<(), RepositoryError> {
+        self.repository
+            .update_progress(
+                &self.fence.job_id,
+                &self.fence.worker_id,
+                self.fence.attempt,
+                percent,
+                now_ms(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn log(
+        &self,
+        level: JobLogLevel,
+        message: &str,
+        details: Option<Value>,
+    ) -> Result<(), RepositoryError> {
+        self.repository
+            .append_log(
+                &self.fence.job_id,
+                level,
+                message,
+                details.as_ref(),
+                now_ms(),
+            )
+            .await?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]
