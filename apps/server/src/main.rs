@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use aqb_api::router;
+use aqb_application::content::ContentService;
 use aqb_application::Application;
+use aqb_infrastructure::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
 use aqb_infrastructure::{DataPaths, Database, ServerConfig};
 use clap::Parser;
 use tokio::net::TcpListener;
@@ -68,7 +70,10 @@ async fn initialize_application(config: &ServerConfig) -> anyhow::Result<Applica
     paths.ensure()?;
     let database = Database::connect(&paths.database_path()).await?;
     database.migrate().await?;
-    Ok(Application::with_storage(Arc::new(database)))
+    let repository = Arc::new(SqliteContentRepository::new(database.clone()));
+    let codec = Arc::new(SpreadsheetQuestionCodec);
+    let content = Arc::new(ContentService::new(repository.clone(), repository, codec));
+    Ok(Application::with_storage(Arc::new(database)).with_content(content))
 }
 
 fn initialize_logging() {
@@ -142,5 +147,6 @@ mod tests {
 
         assert!(config.data_dir.join("data").join("aqb.db").is_file());
         assert_eq!(application.health().await.status, HealthStatus::Ok);
+        assert!(application.content().is_ok());
     }
 }

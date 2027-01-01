@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use aqb_application::Application;
-use aqb_common::{AppInfo, ErrorCode, HealthReport};
+use aqb_common::{AppError, AppInfo, ErrorCode, HealthReport};
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -13,6 +13,8 @@ use axum::{Json, Router};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
+
+mod content;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -26,6 +28,10 @@ impl ApiState {
     pub fn new(application: Arc<Application>) -> Self {
         Self { application }
     }
+
+    pub(crate) fn application(&self) -> &Application {
+        &self.application
+    }
 }
 
 /// Uniform successful response envelope.
@@ -38,7 +44,7 @@ pub struct ApiEnvelope<T> {
 }
 
 impl<T> ApiEnvelope<T> {
-    fn success(data: T, request_id: String) -> Self {
+    pub(crate) fn success(data: T, request_id: String) -> Self {
         Self {
             code: ErrorCode::Success.as_i32(),
             message: "success".to_owned(),
@@ -57,13 +63,14 @@ struct ErrorEnvelope {
 }
 
 #[derive(Clone, Debug)]
-struct RequestId(String);
+pub(crate) struct RequestId(pub(crate) String);
 
 /// Build the Phase 1 API router.
 pub fn router(application: Arc<Application>) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/info", get(info))
+        .merge(content::router())
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(with_request_id))
@@ -105,7 +112,7 @@ async fn method_not_allowed(Extension(request_id): Extension<RequestId>) -> Resp
     )
 }
 
-fn error_response(
+pub(crate) fn error_response(
     request_id: RequestId,
     status: StatusCode,
     code: ErrorCode,
@@ -121,6 +128,25 @@ fn error_response(
         }),
     )
         .into_response()
+}
+
+pub(crate) fn app_error_response(request_id: RequestId, error: AppError) -> Response {
+    let status = error_status(error.code);
+    error_response(request_id, status, error.code, &error.message)
+}
+
+fn error_status(code: ErrorCode) -> StatusCode {
+    match code {
+        ErrorCode::Success => StatusCode::OK,
+        ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
+        ErrorCode::Forbidden => StatusCode::FORBIDDEN,
+        ErrorCode::NotFound => StatusCode::NOT_FOUND,
+        ErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+        ErrorCode::Conflict => StatusCode::CONFLICT,
+        ErrorCode::Validation => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+    }
 }
 
 async fn with_request_id(mut request: Request, next: Next) -> Response {
