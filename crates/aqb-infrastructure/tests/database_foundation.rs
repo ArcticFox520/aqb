@@ -579,6 +579,7 @@ async fn migrations_upgrade_an_existing_phase_2_database() {
             20270101000002,
             20270101000003,
             20270101000004,
+            20270101000005,
         ]
     );
     let surviving: i64 =
@@ -594,6 +595,95 @@ async fn migrations_upgrade_an_existing_phase_2_database() {
     .await
     .expect("trigger count");
     assert!(triggers >= 4, "new invariant triggers must be installed");
+}
+
+#[tokio::test]
+async fn phase_4_migration_adds_generation_idempotency_and_job_filter_index() {
+    let temp = tempdir().expect("tempdir");
+    let paths = DataPaths::new(temp.path().join("aqb-next"));
+    paths.ensure().expect("directories");
+    let old_migrations = temp.path().join("old-migrations");
+    std::fs::create_dir_all(&old_migrations).expect("old migration directory");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("migrations");
+    for name in [
+        "20270101000001_initial_schema.sql",
+        "20270101000002_backup_includes_documents.sql",
+        "20270101000003_cross_field_invariants.sql",
+        "20270101000004_phase3_content.sql",
+    ] {
+        std::fs::copy(source.join(name), old_migrations.join(name)).expect("copy old migration");
+    }
+
+    let migrator = Migrator::new(old_migrations).await.expect("old migrator");
+    let old_pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(paths.database_path())
+                .create_if_missing(true),
+        )
+        .await
+        .expect("old database");
+    migrator.run(&old_pool).await.expect("apply old migrations");
+    sqlx::query(
+        "INSERT INTO ai_generation_jobs \
+         (id, task_type, status, params_json, created_at, updated_at) \
+         VALUES ('g-existing', 'knowledge_extraction', 'pending', '{}', 1, 1)",
+    )
+    .execute(&old_pool)
+    .await
+    .expect("insert existing generation");
+    old_pool.close().await;
+
+    let database = migrated_database(&paths).await;
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(database.pool())
+            .await
+            .expect("migration versions");
+    assert_eq!(
+        versions,
+        vec![
+            20270101000001,
+            20270101000002,
+            20270101000003,
+            20270101000004,
+            20270101000005,
+        ]
+    );
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT idempotency_key FROM ai_generation_jobs WHERE id = 'g-existing'",
+    )
+    .fetch_one(database.pool())
+    .await
+    .expect("existing generation");
+    assert_eq!(existing, None);
+    let index_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+         AND name IN ('idx_jobs_kind_status_created', 'uq_ai_generation_jobs_idempotency')",
+    )
+    .fetch_one(database.pool())
+    .await
+    .expect("phase 4 indexes");
+    assert_eq!(index_count, 2);
+
+    sqlx::query(
+        "UPDATE ai_generation_jobs SET idempotency_key = 'same-key' WHERE id = 'g-existing'",
+    )
+    .execute(database.pool())
+    .await
+    .expect("set idempotency key");
+    let duplicate = sqlx::query(
+        "INSERT INTO ai_generation_jobs \
+         (id, task_type, status, params_json, idempotency_key, created_at, updated_at) \
+         VALUES ('g-duplicate', 'knowledge_extraction', 'pending', '{}', 'same-key', 1, 1)",
+    )
+    .execute(database.pool())
+    .await;
+    assert!(duplicate.is_err(), "idempotency key must be unique");
 }
 
 #[tokio::test]

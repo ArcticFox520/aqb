@@ -182,8 +182,10 @@ version = "0.1.0"
 name = "aqb-domain"
 version = "0.1.0"
 dependencies = [
+ "aqb-common",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

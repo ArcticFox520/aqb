@@ -1,10 +1,9 @@
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JobKind {
     DocumentParse,
     Ocr,
-    DocumentAnalysis,
     KnowledgeExtraction,
     QuestionGeneration,
     QuestionImport,
@@ -21,7 +20,6 @@ impl JobKind {
         match self {
             Self::DocumentParse => "document_parse",
             Self::Ocr => "ocr",
-            Self::DocumentAnalysis => "document_analysis",
             Self::KnowledgeExtraction => "knowledge_extraction",
             Self::QuestionGeneration => "question_generation",
             Self::QuestionImport => "question_import",
@@ -38,7 +36,6 @@ impl JobKind {
         match value {
             "document_parse" => Some(Self::DocumentParse),
             "ocr" => Some(Self::Ocr),
-            "document_analysis" => Some(Self::DocumentAnalysis),
             "knowledge_extraction" => Some(Self::KnowledgeExtraction),
             "question_generation" => Some(Self::QuestionGeneration),
             "question_import" => Some(Self::QuestionImport),
@@ -51,6 +48,46 @@ impl JobKind {
             _ => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobLogLevel {
+    Debug,
+    Info,
+    Warning,
+    Error,
+}
+
+impl JobLogLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "debug" => Some(Self::Debug),
+            "info" => Some(Self::Info),
+            "warning" => Some(Self::Warning),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobLog {
+    pub id: String,
+    pub job_id: String,
+    pub level: JobLogLevel,
+    pub message: String,
+    pub details: Option<Value>,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,11 +1,17 @@
 //! Domain layer. No SQLx, HTTP or desktop framework dependencies live here.
 
+pub mod ai;
 pub mod backups;
 pub mod content;
+pub mod document;
+pub mod generation;
 pub mod jobs;
 pub mod settings;
 
+pub use ai::*;
 pub use backups::{BackupRecord, BackupStatus, BackupType, NewBackupRecord};
 pub use content::*;
-pub use jobs::{Job, JobKind, JobStatus, NewJob};
+pub use document::*;
+pub use generation::*;
+pub use jobs::{Job, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
 pub use settings::AppSetting;

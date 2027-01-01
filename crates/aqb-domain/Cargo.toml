@@ -8,3 +8,7 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+aqb-common.workspace = true
