@@ -68,13 +68,13 @@ async fn sync_related_terminal_state(
     error_message: Option<&str>,
     now_ms: i64,
 ) -> Result<(), RepositoryError> {
-    let row: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT kind, related_entity_id FROM jobs WHERE id = ?")
+    let row: Option<(String, Option<String>, String)> =
+        sqlx::query_as("SELECT kind, related_entity_id, payload_json FROM jobs WHERE id = ?")
             .bind(job_id)
             .fetch_optional(&mut **tx)
             .await
             .map_err(database_error)?;
-    let Some((kind, related_entity_id)) = row else {
+    let Some((kind, related_entity_id, payload_json)) = row else {
         return Ok(());
     };
     let Some(related_entity_id) = related_entity_id else {
@@ -105,6 +105,93 @@ async fn sync_related_terminal_state(
             .bind(status)
             .bind(message)
             .bind(now_ms)
+            .bind(now_ms)
+            .bind(&related_entity_id)
+            .bind(job_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        }
+        "text_grading" | "image_grading" => {
+            let answer: Option<(String, Option<String>, String)> = sqlx::query_as(
+                "SELECT submission_status, grading_job_id, question_id \
+                 FROM practice_answers WHERE id = ?",
+            )
+            .bind(&related_entity_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            let Some((submission_status, grading_job_id, question_id)) = answer else {
+                return Ok(());
+            };
+            if submission_status != "submitted" || grading_job_id.as_deref() != Some(job_id) {
+                return Ok(());
+            }
+            let current: Option<(String,)> = sqlx::query_as(
+                "SELECT id FROM grading_records WHERE answer_id = ? AND is_current = 1",
+            )
+            .bind(&related_entity_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            if current.is_some() {
+                return Ok(());
+            }
+            let payload: Value = serde_json::from_str(&payload_json)
+                .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+            let max_score = payload
+                .get("max_score")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let (default_code, default_message) = if terminal_status == "cancelled" {
+                ("cancelled", "评分任务已取消")
+            } else if kind == "image_grading" {
+                ("image_grading_failed", "图片评分失败")
+            } else {
+                ("text_grading_failed", "文本评分失败")
+            };
+            let code = error_code
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or(default_code);
+            let message = if terminal_status == "cancelled" {
+                default_message
+            } else {
+                error_message
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or(default_message)
+            };
+            let attempt_no: Option<(i64,)> = sqlx::query_as(
+                "SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM grading_records WHERE answer_id = ?",
+            )
+            .bind(&related_entity_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            let attempt_no = attempt_no.map(|(value,)| value).unwrap_or(1);
+            sqlx::query(
+                "INSERT INTO grading_records \
+                 (id, answer_id, question_id, attempt_no, is_current, method, status, max_score, \
+                  failure_code, failure_message, job_id, decision_version, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, 1, 'ai', 'failed', ?, ?, ?, ?, 0, ?, ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&related_entity_id)
+            .bind(&question_id)
+            .bind(attempt_no)
+            .bind(max_score)
+            .bind(code)
+            .bind(message)
+            .bind(job_id)
+            .bind(now_ms)
+            .bind(now_ms)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            sqlx::query(
+                "UPDATE practice_answers SET grading_status = 'failed', updated_at = ? \
+                 WHERE id = ? AND grading_job_id = ? \
+                   AND grading_status IN ('queued', 'grading')",
+            )
             .bind(now_ms)
             .bind(&related_entity_id)
             .bind(job_id)

@@ -12,7 +12,7 @@ use aqb_application::generation::{
     GenerationConfig, GenerationService, KnowledgeExtractionHandler, QuestionGenerationHandler,
 };
 use aqb_application::jobs::JobService;
-use aqb_application::learning::{LearningService, SystemClock};
+use aqb_application::learning::{LearningService, SystemClock, TextGradingHandler};
 use aqb_application::Application;
 use aqb_document::{DocumentEngineOptions, ExternalDocumentParser};
 use aqb_domain::JobKind;
@@ -93,15 +93,18 @@ pub async fn build_application(
         content.clone(),
         document_repository,
         ai_service.clone(),
-        prompt_builder,
-        ai_client,
+        prompt_builder.clone(),
+        ai_client.clone(),
         generation_config,
     ));
 
     let learning_repository = Arc::new(SqliteLearningRepository::new(database.clone()));
-    let learning_service = Arc::new(LearningService::new(
+    let learning_service = Arc::new(LearningService::with_ai(
         learning_repository,
         Arc::new(SystemClock),
+        ai_service.clone(),
+        ai_client.clone(),
+        prompt_builder,
     ));
     let job_service = Arc::new(JobService::new(job_repository.clone()));
     let mut dispatcher = JobDispatcher::new();
@@ -120,6 +123,10 @@ pub async fn build_application(
     dispatcher.register(
         JobKind::QuestionGeneration,
         Arc::new(QuestionGenerationHandler::new(generation_service.clone())),
+    );
+    dispatcher.register(
+        JobKind::TextGrading,
+        Arc::new(TextGradingHandler::new(learning_service.clone())),
     );
     let worker = Arc::new(JobWorker::new(
         job_repository,

@@ -3,35 +3,43 @@ use std::sync::Arc;
 
 use aqb_domain::content::{normalize_optional_text, Difficulty, QuestionType};
 use aqb_domain::{
-    is_empty_answer, rule_grade, select_questions, validate_draft, validate_submission, AnswerMode,
-    PracticeMode, QuestionCandidate, SelectionError, SelectionOutcome, SelectionRequest,
+    is_empty_answer, rule_grade, select_questions, validate_draft, validate_submission, AiPurpose,
+    AnswerMode, Job, JobLogLevel, PracticeMode, QuestionCandidate, QuestionRef, SelectionError,
+    SelectionOutcome, SelectionRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::ai::{AiChatRequest, AiClient, AiPromptBuilder, AiService, TextGradingPrompt};
 use crate::content::Page;
+use crate::jobs::{JobContext, JobFailure, JobOutcome};
 
 use super::clock::Clock;
 use super::dto::{
-    CreatePracticeRequest, CreatePracticeResult, FinishPracticeRequest, PracticePreview,
-    PracticePreviewQuestion, PracticeSelectionRequest, PracticeSessionDetail,
-    PracticeSessionFilter, PracticeSessionSummary, SaveAnswerRequest, SubmitPracticeRequest,
+    AdjustGradingRequest, BatchConfirmFailure, BatchConfirmRequest, BatchConfirmResult,
+    CreatePracticeRequest, CreatePracticeResult, FinishPracticeRequest, GradingActionResult,
+    GradingDetail, GradingFilter, GradingListItem, PracticePreview, PracticePreviewQuestion,
+    PracticeSelectionRequest, PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary,
+    RegradeGradingResult, RejectGradingRequest, SaveAnswerRequest, SubmitPracticeRequest,
     SubmitPracticeResult,
 };
 use super::error::LearningError;
 use super::repository::{
-    AnswerSubmissionPlan, CreatePracticePlan, FinishPracticePlan, GradingOutcome,
-    IdempotencyRequest, LearningRepository, PracticeAnswerRecord, PracticeContext, SaveAnswerPlan,
-    SubmitPracticePlan,
+    AiGradingProposal, AnswerSubmissionPlan, CreatePracticePlan, FinishPracticePlan, GradingAction,
+    GradingActionPlan, GradingOutcome, IdempotencyRequest, LearningRepository,
+    PracticeAnswerRecord, PracticeContext, RegradeGradingPlan, SaveAnswerPlan, SubmitPracticePlan,
 };
 
 #[derive(Clone)]
 pub struct LearningService {
     repo: Arc<dyn LearningRepository>,
     clock: Arc<dyn Clock>,
+    ai_service: Option<Arc<AiService>>,
+    ai_client: Option<Arc<dyn AiClient>>,
+    prompt_builder: Option<Arc<dyn AiPromptBuilder>>,
 }
 
 struct LoadedSelection {
@@ -42,7 +50,13 @@ struct LoadedSelection {
 
 impl LearningService {
     pub fn new(repo: Arc<dyn LearningRepository>, clock: Arc<dyn Clock>) -> Self {
-        Self { repo, clock }
+        Self {
+            repo,
+            clock,
+            ai_service: None,
+            ai_client: None,
+            prompt_builder: None,
+        }
     }
 
     pub async fn preview_practice(
@@ -225,7 +239,8 @@ impl LearningService {
             return Err(LearningError::conflict("当前会话不可提交"));
         }
         let now = self.clock.now_ms();
-        let answers = build_submission_plans(&context, Some(&request.question_ids), now)?;
+        let answers =
+            build_submission_plans(self, &context, Some(&request.question_ids), now).await?;
         let plan = SubmitPracticePlan {
             session_id: session_id.to_owned(),
             answers,
@@ -277,7 +292,7 @@ impl LearningService {
             ));
         }
         let answers = if request.auto_submit {
-            build_submission_plans(&context, None, now)?
+            build_submission_plans(self, &context, None, now).await?
         } else {
             Vec::new()
         };
@@ -451,7 +466,422 @@ fn non_empty_draft_question_ids(context: &PracticeContext) -> Vec<String> {
         .collect()
 }
 
-fn build_submission_plans(
+impl LearningService {
+    pub fn with_ai(
+        repo: Arc<dyn LearningRepository>,
+        clock: Arc<dyn Clock>,
+        ai_service: Arc<AiService>,
+        ai_client: Arc<dyn AiClient>,
+        prompt_builder: Arc<dyn AiPromptBuilder>,
+    ) -> Self {
+        Self {
+            repo,
+            clock,
+            ai_service: Some(ai_service),
+            ai_client: Some(ai_client),
+            prompt_builder: Some(prompt_builder),
+        }
+    }
+
+    async fn plan_ai_grading(
+        &self,
+        context: &PracticeContext,
+        reference: &QuestionRef,
+        answer: &PracticeAnswerRecord,
+        active_attachments: usize,
+    ) -> GradingOutcome {
+        let has_text = answer
+            .answer_text
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty());
+        if !has_text {
+            return GradingOutcome::Failed {
+                method: "ai".to_owned(),
+                code: Some(if active_attachments > 0 {
+                    "image_grading_unavailable".to_owned()
+                } else {
+                    "ai_text_missing".to_owned()
+                }),
+                message: if active_attachments > 0 {
+                    "图片评分尚未接入，请人工评分".to_owned()
+                } else {
+                    "主观题缺少可评分文本".to_owned()
+                },
+            };
+        }
+        let Some(ai_service) = self.ai_service.as_ref() else {
+            return GradingOutcome::Failed {
+                method: "ai".to_owned(),
+                code: Some("ai_binding_unavailable".to_owned()),
+                message: "AI 评分未配置，请人工评分".to_owned(),
+            };
+        };
+        match ai_service
+            .resolve_connection(AiPurpose::TextGrading, None)
+            .await
+        {
+            Ok(connection) => GradingOutcome::AiQueued {
+                job_kind: "text_grading".to_owned(),
+                job_payload: json!({
+                    "answer_id": answer.id,
+                    "question_id": reference.question_id,
+                    "question_version_id": reference.question_version_id,
+                    "session_id": context.session.id,
+                    "max_score": reference.score,
+                    "model_id": connection.model_id,
+                }),
+            },
+            Err(error) => GradingOutcome::Failed {
+                method: "ai".to_owned(),
+                code: Some("ai_binding_unavailable".to_owned()),
+                message: error.to_string(),
+            },
+        }
+    }
+
+    pub async fn run_text_grading(
+        &self,
+        job: &Job,
+        ctx: &JobContext,
+    ) -> Result<JobOutcome, JobFailure> {
+        let answer_id = job
+            .payload
+            .get("answer_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| JobFailure::permanent("invalid_job", "评分任务缺少作答 ID"))?;
+        let max_score = job
+            .payload
+            .get("max_score")
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .ok_or_else(|| JobFailure::permanent("invalid_job", "评分任务缺少有效满分"))?;
+        let model_id = job
+            .payload
+            .get("model_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let context = self
+            .repo
+            .load_answer_grading_context(answer_id)
+            .await
+            .map_err(|error| JobFailure::retryable("storage", error.to_string()))?
+            .ok_or_else(|| JobFailure::permanent("answer_not_found", "作答不存在"))?;
+        let (Some(ai_service), Some(ai_client), Some(prompt_builder)) = (
+            self.ai_service.as_ref(),
+            self.ai_client.as_ref(),
+            self.prompt_builder.as_ref(),
+        ) else {
+            return Err(JobFailure::permanent(
+                "ai_not_configured",
+                "AI 评分服务未配置",
+            ));
+        };
+        let connection = ai_service
+            .resolve_connection(AiPurpose::TextGrading, model_id.as_deref())
+            .await
+            .map_err(|error| JobFailure::permanent("ai_model_unavailable", error.to_string()))?;
+        let reference_answer = context.snapshot.reference_answer.clone();
+        let prompt = TextGradingPrompt {
+            question: context.snapshot,
+            answer_text: context.answer.answer_text.clone().unwrap_or_default(),
+            max_score,
+        };
+        let messages = prompt_builder.text_grading_messages(&prompt);
+        let result = match ai_client
+            .chat(
+                &connection,
+                AiChatRequest {
+                    messages,
+                    json_mode: true,
+                    temperature: None,
+                    max_tokens: None,
+                },
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = ai_service
+                    .record_usage_for_entity(
+                        &connection,
+                        "text_grading",
+                        "practice_answer",
+                        answer_id,
+                        &error.usage,
+                    )
+                    .await;
+                return Err(JobFailure::retryable("ai_request_failed", error.message));
+            }
+        };
+        ai_service
+            .record_usage_for_entity(
+                &connection,
+                "text_grading",
+                "practice_answer",
+                answer_id,
+                &result.usage,
+            )
+            .await
+            .map_err(|error| JobFailure::retryable("usage_persist_failed", error.to_string()))?;
+        if ctx.is_cancelled() {
+            return Ok(JobOutcome::cancelled());
+        }
+        let value = prompt_builder
+            .parse_json_object(&result.content)
+            .map_err(|error| JobFailure::retryable("invalid_grading_response", error))?;
+        let score = value
+            .get("score")
+            .and_then(Value::as_f64)
+            .filter(|score| score.is_finite() && *score >= 0.0 && *score <= max_score)
+            .ok_or_else(|| {
+                JobFailure::retryable("invalid_grading_score", "AI 评分不在 0 到满分之间")
+            })?;
+        let reason = value
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .ok_or_else(|| JobFailure::retryable("invalid_grading_response", "AI 评分缺少理由"))?;
+        let loss_reason = value
+            .get("loss_reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let suggestions = value
+            .get("suggestions")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let confidence = value
+            .get("confidence")
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
+        let scoring_points = value.get("scoring_points").cloned();
+        let proposal = AiGradingProposal {
+            fence: ctx.fence(),
+            answer_id: answer_id.to_owned(),
+            question_id: context.answer.question_id.clone(),
+            raw_score: (score * 1_000_000.0).round() / 1_000_000.0,
+            max_score,
+            scoring_points,
+            reason: Some(reason.to_owned()),
+            loss_reason,
+            reference_answer,
+            suggestions,
+            confidence,
+            provider_id: connection.provider_id.clone(),
+            model_id: connection.model_id.clone(),
+            provider_name: Some(connection.provider_name.clone()),
+            model_name: Some(connection.model_name.clone()),
+        };
+        if let Err(error) = self.repo.finalize_ai_grading(proposal).await {
+            if ctx.is_cancelled() {
+                return Ok(JobOutcome::cancelled());
+            }
+            let _ = ctx.log(JobLogLevel::Error, "评分结果写入失败", None).await;
+            return Err(JobFailure::permanent(
+                "grading_write_failed",
+                error.to_string(),
+            ));
+        }
+        Ok(JobOutcome::succeeded(Some(
+            json!({"grading_status": "pending_confirmation"}),
+        )))
+    }
+
+    pub async fn list_gradings(
+        &self,
+        filter: GradingFilter,
+    ) -> Result<Page<GradingListItem>, LearningError> {
+        Ok(self.repo.list_gradings(&filter).await?)
+    }
+
+    pub async fn get_grading(&self, grading_id: &str) -> Result<GradingDetail, LearningError> {
+        self.repo
+            .get_grading_detail(grading_id)
+            .await?
+            .ok_or_else(|| LearningError::not_found("评分记录不存在"))
+    }
+
+    pub async fn confirm_grading(
+        &self,
+        grading_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<GradingActionResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&json!({"action": "confirm"}))?;
+        let scope = format!("grading.confirm:{grading_id}");
+        let plan = GradingActionPlan {
+            grading_id: grading_id.to_owned(),
+            action: GradingAction::Confirm,
+            now: self.clock.now_ms(),
+            idempotency: key.map(|key| IdempotencyRequest {
+                scope,
+                key,
+                request_hash: hash,
+            }),
+        };
+        Ok(self.repo.apply_grading_action(plan).await?)
+    }
+
+    pub async fn adjust_grading(
+        &self,
+        grading_id: &str,
+        request: AdjustGradingRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<GradingActionResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&request)?;
+        let scope = format!("grading.adjust:{grading_id}");
+        let reason = normalize_grading_reason(&request.reason, "改分原因")?;
+        if !request.score.is_finite() || request.score < 0.0 {
+            return Err(LearningError::validation("改分必须在 0 到满分之间"));
+        }
+        let detail = self.get_grading(grading_id).await?;
+        if request.score > detail.max_score {
+            return Err(LearningError::validation_with_data(
+                "改分必须在 0 到满分之间",
+                json!({"max_score": detail.max_score, "score": request.score}),
+            ));
+        }
+        let plan = GradingActionPlan {
+            grading_id: grading_id.to_owned(),
+            action: GradingAction::Adjust {
+                score: request.score,
+                reason,
+            },
+            now: self.clock.now_ms(),
+            idempotency: key.map(|key| IdempotencyRequest {
+                scope,
+                key,
+                request_hash: hash,
+            }),
+        };
+        Ok(self.repo.apply_grading_action(plan).await?)
+    }
+
+    pub async fn reject_grading(
+        &self,
+        grading_id: &str,
+        request: RejectGradingRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<GradingActionResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&request)?;
+        let scope = format!("grading.reject:{grading_id}");
+        let reason = normalize_grading_reason(&request.reason, "驳回原因")?;
+        let plan = GradingActionPlan {
+            grading_id: grading_id.to_owned(),
+            action: GradingAction::Reject { reason },
+            now: self.clock.now_ms(),
+            idempotency: key.map(|key| IdempotencyRequest {
+                scope,
+                key,
+                request_hash: hash,
+            }),
+        };
+        Ok(self.repo.apply_grading_action(plan).await?)
+    }
+
+    pub async fn regrade_grading(
+        &self,
+        grading_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<RegradeGradingResult, LearningError> {
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let hash = hash_request(&json!({"action": "regrade"}))?;
+        let scope = format!("grading.regrade:{grading_id}");
+        if let Some(key) = key.as_deref() {
+            if let Some(result) = self
+                .find_replay::<RegradeGradingResult>(&scope, key, &hash)
+                .await?
+            {
+                return Ok(result);
+            }
+        }
+        let detail = self.get_grading(grading_id).await?;
+        if !detail.is_current {
+            return Err(LearningError::conflict("评分记录不是当前记录"));
+        }
+        if detail.method != "ai" {
+            return Err(LearningError::conflict("规则评分不能重判"));
+        }
+        if !matches!(
+            detail.status.as_str(),
+            "pending_confirmation" | "rejected" | "failed"
+        ) {
+            return Err(LearningError::conflict("当前评分状态不能重判"));
+        }
+        let has_text = detail
+            .answer
+            .answer_text
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty());
+        if !has_text {
+            if !detail.attachments.is_empty() {
+                return Err(LearningError::conflict("图片评分尚未接入"));
+            }
+            return Err(LearningError::conflict("主观题缺少可评分文本"));
+        }
+        let ai_service = self
+            .ai_service
+            .as_ref()
+            .ok_or_else(|| LearningError::conflict("AI 评分服务不可用"))?;
+        let connection = ai_service
+            .resolve_connection(AiPurpose::TextGrading, None)
+            .await
+            .map_err(|error| LearningError::conflict(format!("AI 评分不可用: {error}")))?;
+        let payload = json!({
+            "answer_id": detail.answer_id,
+            "question_id": detail.question_id,
+            "question_version_id": detail.question_version_id,
+            "session_id": detail.session_id,
+            "attempt_no": detail.attempt_no,
+            "max_score": detail.max_score,
+            "model_id": connection.model_id,
+            "purpose": "text_grading",
+        });
+        let plan = RegradeGradingPlan {
+            grading_id: grading_id.to_owned(),
+            job_kind: "text_grading".to_owned(),
+            job_payload: payload,
+            now: self.clock.now_ms(),
+            idempotency: key.map(|key| IdempotencyRequest {
+                scope,
+                key,
+                request_hash: hash,
+            }),
+        };
+        Ok(self.repo.regrade_grading(plan).await?)
+    }
+
+    pub async fn batch_confirm_gradings(
+        &self,
+        request: BatchConfirmRequest,
+    ) -> Result<BatchConfirmResult, LearningError> {
+        let mut seen = HashSet::new();
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+        for grading_id in request.grading_ids {
+            if !seen.insert(grading_id.clone()) {
+                continue;
+            }
+            match self.confirm_grading(&grading_id, None).await {
+                Ok(_) => succeeded.push(grading_id),
+                Err(error) => failed.push(BatchConfirmFailure {
+                    grading_id,
+                    message: error.to_string(),
+                }),
+            }
+        }
+        Ok(BatchConfirmResult { succeeded, failed })
+    }
+}
+
+async fn build_submission_plans(
+    service: &LearningService,
     context: &PracticeContext,
     requested_question_ids: Option<&[String]>,
     _now: i64,
@@ -520,11 +950,9 @@ fn build_submission_plans(
             continue;
         }
         let outcome = if snapshot.question_type.is_subjective() {
-            GradingOutcome::Failed {
-                method: "ai".to_owned(),
-                code: Some("ai_binding_unavailable".to_owned()),
-                message: "该主观题暂未接入 AI 评分，请人工评分".to_owned(),
-            }
+            service
+                .plan_ai_grading(context, reference, answer, active)
+                .await
         } else {
             match rule_grade(snapshot, answer.answer_json.as_ref(), reference.score) {
                 Ok(score) => GradingOutcome::Rule { score },
@@ -569,6 +997,17 @@ fn hash_request<T: Serialize>(request: &T) -> Result<String, LearningError> {
     let bytes = serde_json::to_vec(request)
         .map_err(|error| LearningError::internal(format!("请求无法序列化: {error}")))?;
     Ok(hex::encode(Sha256::digest(&bytes)))
+}
+
+fn normalize_grading_reason(raw: &str, label: &str) -> Result<String, LearningError> {
+    let reason = raw.trim();
+    if reason.is_empty() {
+        return Err(LearningError::validation(format!("{label}不能为空")));
+    }
+    if reason.chars().count() > 1_000 {
+        return Err(LearningError::validation(format!("{label}过长")));
+    }
+    Ok(reason.to_owned())
 }
 
 fn generate_seed() -> u64 {

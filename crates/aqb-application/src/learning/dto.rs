@@ -1,4 +1,4 @@
-use aqb_domain::content::{QuestionOption, ScoringPoint};
+use aqb_domain::content::{QuestionOption, QuestionVersionSnapshot, ScoringPoint};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -220,4 +220,164 @@ impl Default for PracticeSessionFilter {
             page_size: 20,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradingFilter {
+    pub status: Option<String>,
+    pub method: Option<String>,
+    pub session_id: Option<String>,
+    pub session_type: Option<String>,
+    pub exam_id: Option<String>,
+    pub question_id: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for GradingFilter {
+    fn default() -> Self {
+        Self {
+            status: None,
+            method: None,
+            session_id: None,
+            session_type: None,
+            exam_id: None,
+            question_id: None,
+            page: 1,
+            page_size: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradingListItem {
+    pub grading_id: Option<String>,
+    pub answer_id: String,
+    pub question_id: String,
+    pub session_id: String,
+    pub session_type: String,
+    pub exam_id: Option<String>,
+    pub method: Option<String>,
+    pub status: String,
+    pub raw_score: Option<f64>,
+    pub final_score: Option<f64>,
+    pub max_score: Option<f64>,
+    pub failure_code: Option<String>,
+    pub failure_message: Option<String>,
+    pub grading_job_id: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradingAttachmentView {
+    pub id: String,
+    pub original_filename: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub rotation_degrees: i64,
+    pub recognition_status: String,
+    pub sort_order: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradingAdjustmentView {
+    pub id: String,
+    pub sequence: i64,
+    pub before_score: f64,
+    pub after_score: f64,
+    pub reason: String,
+    pub adjusted_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradingDetail {
+    pub id: String,
+    pub answer_id: String,
+    pub question_id: String,
+    pub question_version_id: String,
+    pub session_id: String,
+    pub session_type: String,
+    pub exam_id: Option<String>,
+    pub attempt_no: i64,
+    pub is_current: bool,
+    pub method: String,
+    pub status: String,
+    pub raw_score: Option<f64>,
+    pub final_score: Option<f64>,
+    pub max_score: f64,
+    pub scoring_points: Option<Value>,
+    pub reason: Option<String>,
+    pub loss_reason: Option<String>,
+    pub reference_answer: Option<String>,
+    pub suggestions: Option<String>,
+    pub confidence: Option<f64>,
+    pub provider_id: Option<String>,
+    pub model_id: Option<String>,
+    pub provider_name: Option<String>,
+    pub model_name: Option<String>,
+    pub job_id: Option<String>,
+    pub decision_version: i64,
+    pub confirmed_at: Option<i64>,
+    pub rejected_at: Option<i64>,
+    pub reject_reason: Option<String>,
+    pub failure_code: Option<String>,
+    pub failure_message: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub answer: AnswerView,
+    pub question: QuestionVersionSnapshot,
+    pub attachments: Vec<GradingAttachmentView>,
+    pub adjustments: Vec<GradingAdjustmentView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AdjustGradingRequest {
+    pub score: f64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RejectGradingRequest {
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BatchConfirmRequest {
+    #[serde(default)]
+    pub grading_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchConfirmFailure {
+    pub grading_id: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchConfirmResult {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<BatchConfirmFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradingActionResult {
+    pub grading_id: String,
+    pub answer_id: String,
+    pub status: String,
+    pub final_score: Option<f64>,
+    pub max_score: f64,
+    pub decision_version: i64,
+    pub review_eligible: bool,
+    pub confirmed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RegradeGradingResult {
+    pub grading_id: String,
+    pub answer_id: String,
+    pub job_id: String,
+    pub grading_status: String,
+    pub superseded_grading_id: String,
 }

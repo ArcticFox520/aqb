@@ -2,15 +2,20 @@ use std::collections::{HashMap, HashSet};
 
 use aqb_application::content::Page;
 use aqb_application::learning::{
-    AnswerSubmissionPlan, CreatePracticeOutcome, CreatePracticePlan, FinishPracticePlan,
+    AiGradingProposal, AnswerGradingContext, AnswerSubmissionPlan, CreatePracticeOutcome,
+    CreatePracticePlan, FinishPracticePlan, GradingAction, GradingActionPlan, GradingActionResult,
+    GradingAdjustmentView, GradingAttachmentView, GradingDetail, GradingFilter, GradingListItem,
     GradingOutcome, IdempotencyRecord, LearningRepository, PracticeAnswerRecord, PracticeContext,
     PracticeSessionDetail, PracticeSessionFilter, PracticeSessionQuestion, PracticeSessionSummary,
-    PracticeSummary, QuestionReveal, SaveAnswerPlan, SubmitPracticeOutcome, SubmitPracticePlan,
-    SubmitPracticeResult, SubmittedAnswerView,
+    PracticeSummary, QuestionReveal, RegradeGradingPlan, RegradeGradingResult, SaveAnswerPlan,
+    SubmitPracticeOutcome, SubmitPracticePlan, SubmitPracticeResult, SubmittedAnswerView,
 };
 use aqb_application::repositories::RepositoryError;
 use aqb_domain::content::QuestionVersionSnapshot;
-use aqb_domain::{AnswerMode, Difficulty, QuestionCandidate, QuestionRef, QuestionType};
+use aqb_domain::{
+    quality_for_ratio, recompute_review, AnswerMode, Difficulty, QuestionCandidate, QuestionRef,
+    QuestionType, ReviewInput,
+};
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{FromRow, SqliteConnection};
@@ -107,6 +112,94 @@ struct ConfirmedRow {
 struct LatestStatusRow {
     submission_status: String,
     grading_status: String,
+}
+
+#[derive(FromRow)]
+struct GradingRecordRow {
+    id: String,
+    answer_id: String,
+    question_id: String,
+    attempt_no: i64,
+    is_current: i64,
+    method: String,
+    status: String,
+    raw_score: Option<f64>,
+    final_score: Option<f64>,
+    max_score: f64,
+    scoring_points_json: Option<String>,
+    reason: Option<String>,
+    loss_reason: Option<String>,
+    reference_answer: Option<String>,
+    suggestions: Option<String>,
+    confidence: Option<f64>,
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    provider_name: Option<String>,
+    model_name: Option<String>,
+    job_id: Option<String>,
+    decision_version: i64,
+    confirmed_at: Option<i64>,
+    rejected_at: Option<i64>,
+    reject_reason: Option<String>,
+    failure_code: Option<String>,
+    failure_message: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(FromRow)]
+struct GradingListRow {
+    grading_id: String,
+    answer_id: String,
+    question_id: String,
+    session_id: String,
+    session_type: String,
+    exam_id: Option<String>,
+    method: String,
+    status: String,
+    raw_score: Option<f64>,
+    final_score: Option<f64>,
+    max_score: f64,
+    failure_code: Option<String>,
+    failure_message: Option<String>,
+    job_id: Option<String>,
+    updated_at: i64,
+}
+
+#[derive(FromRow)]
+struct QueuedGradingRow {
+    answer_id: String,
+    session_id: String,
+    question_id: String,
+    session_type: String,
+    exam_id: Option<String>,
+    grading_status: String,
+    grading_job_id: Option<String>,
+    updated_at: i64,
+    question_refs_json: String,
+}
+
+#[derive(FromRow)]
+struct GradingAttachmentRow {
+    id: String,
+    original_filename: String,
+    mime_type: String,
+    size_bytes: i64,
+    width: Option<i64>,
+    height: Option<i64>,
+    rotation_degrees: i64,
+    recognition_status: String,
+    sort_order: i64,
+}
+
+#[derive(FromRow)]
+struct GradingAdjustmentRow {
+    id: String,
+    sequence: i64,
+    before_score: f64,
+    after_score: f64,
+    reason: String,
+    adjusted_at: i64,
 }
 
 async fn load_idempotency(
@@ -220,6 +313,32 @@ async fn latest_answer_rows(
     .fetch_all(&mut *conn)
     .await
     .map_err(database_error)
+}
+
+fn practice_answer_record(row: &AnswerRow) -> Result<PracticeAnswerRecord, RepositoryError> {
+    let view = answer_view(row)?;
+    Ok(PracticeAnswerRecord {
+        id: view.id,
+        session_id: row.session_id.clone(),
+        question_id: view.question_id,
+        question_version_id: view.question_version_id,
+        question_index: row.question_index,
+        attempt_no: view.attempt_no,
+        submission_status: view.submission_status,
+        grading_status: view.grading_status,
+        answer_mode: view.answer_mode,
+        answer_text: view.answer_text,
+        answer_json: view.answer_json,
+        recognition_status: view.recognition_status,
+        recognized_text: view.recognized_text,
+        recognition_job_id: view.recognition_job_id,
+        grading_job_id: view.grading_job_id,
+        is_latest: view.is_latest,
+        time_spent_ms: view.time_spent_ms,
+        submitted_at: view.submitted_at,
+        created_at: view.created_at,
+        updated_at: view.updated_at,
+    })
 }
 
 fn answer_view(row: &AnswerRow) -> Result<PracticeAnswerRecordView, RepositoryError> {
@@ -686,6 +805,27 @@ async fn apply_submissions(
                 .execute(&mut *conn)
                 .await
                 .map_err(database_error)?;
+                recompute_mistakes(conn, &plan.question_id, now, false).await?;
+                if eligible {
+                    let ratio = if plan.max_score > 0.0 {
+                        *score / plan.max_score
+                    } else {
+                        0.0
+                    };
+                    recompute_review_schedule(
+                        conn,
+                        &plan.question_id,
+                        &plan.answer_id,
+                        &plan.question_version_id,
+                        &grading_id,
+                        "confirm",
+                        quality_for_ratio(ratio),
+                        1,
+                        now,
+                        false,
+                    )
+                    .await?;
+                }
                 submitted.push(SubmittedAnswerView {
                     answer_id: plan.answer_id.clone(),
                     question_id: plan.question_id.clone(),
@@ -729,6 +869,46 @@ async fn apply_submissions(
                     grading_status: "failed".to_owned(),
                     final_score: None,
                     failure_code: code.clone(),
+                });
+            }
+            GradingOutcome::AiQueued {
+                job_kind,
+                job_payload,
+            } => {
+                let job_id = Uuid::new_v4().to_string();
+                let payload_json = serde_json::to_string(job_payload)
+                    .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+                sqlx::query(
+                    "INSERT INTO jobs \
+                     (id, kind, status, priority, payload_json, max_attempts, \
+                      related_entity_type, related_entity_id, created_at, updated_at) \
+                     VALUES (?, ?, 'pending', 0, ?, 3, 'practice_answer', ?, ?, ?)",
+                )
+                .bind(&job_id)
+                .bind(job_kind)
+                .bind(payload_json)
+                .bind(&plan.answer_id)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *conn)
+                .await
+                .map_err(database_error)?;
+                sqlx::query(
+                    "UPDATE practice_answers SET grading_status = 'queued', grading_job_id = ?, \
+                     updated_at = ? WHERE id = ?",
+                )
+                .bind(&job_id)
+                .bind(now)
+                .bind(&plan.answer_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(database_error)?;
+                submitted.push(SubmittedAnswerView {
+                    answer_id: plan.answer_id.clone(),
+                    question_id: plan.question_id.clone(),
+                    grading_status: "queued".to_owned(),
+                    final_score: None,
+                    failure_code: None,
                 });
             }
         }
@@ -1404,4 +1584,1226 @@ impl LearningRepository for SqliteLearningRepository {
         tx.commit().await.map_err(database_error)?;
         Ok(detail)
     }
+
+    async fn load_answer_grading_context(
+        &self,
+        answer_id: &str,
+    ) -> Result<Option<AnswerGradingContext>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let row = sqlx::query_as::<_, AnswerRow>(
+            "SELECT id, session_id, question_id, question_version_id, question_index, \
+                    attempt_no, submission_status, grading_status, answer_mode, answer_text, \
+                    answer_json, recognition_status, recognized_text, recognition_job_id, \
+                    grading_job_id, is_latest, time_spent_ms, submitted_at, created_at, \
+                    updated_at \
+             FROM practice_answers WHERE id = ?",
+        )
+        .bind(answer_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let session_type: Option<(String,)> =
+            sqlx::query_as("SELECT session_type FROM practice_sessions WHERE id = ?")
+                .bind(&row.session_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+        let Some((session_type,)) = session_type else {
+            return Err(RepositoryError::InvalidData("作答所属会话缺失".to_owned()));
+        };
+        let raw: Option<(String,)> =
+            sqlx::query_as("SELECT snapshot_json FROM question_versions WHERE id = ?")
+                .bind(&row.question_version_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+        let Some((raw,)) = raw else {
+            return Err(RepositoryError::InvalidData("题目版本快照缺失".to_owned()));
+        };
+        let snapshot: QuestionVersionSnapshot = serde_json::from_str(&raw)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let answer = practice_answer_record(&row)?;
+        Ok(Some(AnswerGradingContext {
+            answer,
+            snapshot,
+            session_id: row.session_id.clone(),
+            session_type,
+        }))
+    }
+
+    async fn finalize_ai_grading(
+        &self,
+        proposal: AiGradingProposal,
+    ) -> Result<(), RepositoryError> {
+        let now = aqb_common::now_ms();
+        let mut tx = self.database.pool().begin().await.map_err(database_error)?;
+        let fence: Option<(String,)> = sqlx::query_as(
+            "SELECT id FROM jobs WHERE id = ? AND status = 'running' AND worker_id = ? \
+             AND attempt = ? AND cancel_requested = 0",
+        )
+        .bind(&proposal.fence.job_id)
+        .bind(&proposal.fence.worker_id)
+        .bind(proposal.fence.attempt)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if fence.is_none() {
+            return Err(RepositoryError::Conflict("评分任务租约已失效".to_owned()));
+        }
+        let row: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT submission_status, grading_job_id FROM practice_answers WHERE id = ?",
+        )
+        .bind(&proposal.answer_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some((submission_status, grading_job_id)) = row else {
+            return Err(RepositoryError::NotFound("作答不存在".to_owned()));
+        };
+        if submission_status != "submitted" {
+            return Err(RepositoryError::Conflict("作答尚未提交".to_owned()));
+        }
+        if grading_job_id.as_deref() != Some(proposal.fence.job_id.as_str()) {
+            return Err(RepositoryError::Conflict(
+                "评分任务与当前作答不匹配".to_owned(),
+            ));
+        }
+        let current: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT id, job_id FROM grading_records WHERE answer_id = ? AND is_current = 1",
+        )
+        .bind(&proposal.answer_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if let Some((_, existing_job)) = current {
+            if existing_job.as_deref() == Some(proposal.fence.job_id.as_str()) {
+                tx.commit().await.map_err(database_error)?;
+                return Ok(());
+            }
+            return Err(RepositoryError::Conflict("作答已有当前评分".to_owned()));
+        }
+        let attempt_no: Option<(i64,)> = sqlx::query_as(
+            "SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM grading_records WHERE answer_id = ?",
+        )
+        .bind(&proposal.answer_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let attempt_no = attempt_no.map(|(value,)| value).unwrap_or(1);
+        let scoring_points_json = proposal
+            .scoring_points
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query(
+            "INSERT INTO grading_records \
+             (id, answer_id, question_id, attempt_no, is_current, method, status, raw_score, \
+              max_score, final_score, scoring_points_json, reason, loss_reason, reference_answer, \
+              suggestions, confidence, provider_id, model_id, provider_name, model_name, job_id, \
+              decision_version, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, 1, 'ai', 'pending_confirmation', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&proposal.answer_id)
+        .bind(&proposal.question_id)
+        .bind(attempt_no)
+        .bind(proposal.raw_score)
+        .bind(proposal.max_score)
+        .bind(scoring_points_json)
+        .bind(proposal.reason)
+        .bind(proposal.loss_reason)
+        .bind(proposal.reference_answer)
+        .bind(proposal.suggestions)
+        .bind(proposal.confidence)
+        .bind(proposal.provider_id)
+        .bind(proposal.model_id)
+        .bind(proposal.provider_name)
+        .bind(proposal.model_name)
+        .bind(proposal.fence.job_id)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE practice_answers SET grading_status = 'pending_confirmation', updated_at = ? \
+             WHERE id = ?",
+        )
+        .bind(now)
+        .bind(&proposal.answer_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(())
+    }
+
+    async fn list_gradings(
+        &self,
+        filter: &GradingFilter,
+    ) -> Result<Page<GradingListItem>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let records = sqlx::query_as::<_, GradingListRow>(
+            "SELECT g.id AS grading_id, g.answer_id, g.question_id, a.session_id, \
+                    s.session_type, s.exam_id, g.method, g.status, g.raw_score, g.final_score, \
+                    g.max_score, g.failure_code, g.failure_message, g.job_id, g.updated_at \
+             FROM grading_records g \
+             JOIN practice_answers a ON a.id = g.answer_id \
+             JOIN practice_sessions s ON s.id = a.session_id \
+             LEFT JOIN exams e ON e.id = s.exam_id \
+             WHERE g.is_current = 1 AND a.submission_status = 'submitted' \
+               AND (s.session_type <> 'exam' OR e.deleted_at IS NULL) \
+               AND (?1 IS NULL OR g.status = ?1) \
+               AND (?2 IS NULL OR g.method = ?2) \
+               AND (?3 IS NULL OR a.session_id = ?3) \
+               AND (?4 IS NULL OR s.session_type = ?4) \
+               AND (?5 IS NULL OR s.exam_id = ?5) \
+               AND (?6 IS NULL OR a.question_id = ?6)",
+        )
+        .bind(filter.status.as_deref())
+        .bind(filter.method.as_deref())
+        .bind(filter.session_id.as_deref())
+        .bind(filter.session_type.as_deref())
+        .bind(filter.exam_id.as_deref())
+        .bind(filter.question_id.as_deref())
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        let mut items = records
+            .into_iter()
+            .map(|row| GradingListItem {
+                grading_id: Some(row.grading_id),
+                answer_id: row.answer_id,
+                question_id: row.question_id,
+                session_id: row.session_id,
+                session_type: row.session_type,
+                exam_id: row.exam_id,
+                method: Some(row.method),
+                status: row.status,
+                raw_score: row.raw_score,
+                final_score: row.final_score,
+                max_score: Some(row.max_score),
+                failure_code: row.failure_code,
+                failure_message: row.failure_message,
+                grading_job_id: row.job_id,
+                updated_at: row.updated_at,
+            })
+            .collect::<Vec<_>>();
+        let include_queued = filter.method.as_deref().is_none_or(|method| method == "ai");
+        if include_queued {
+            let queued = sqlx::query_as::<_, QueuedGradingRow>(
+                "SELECT a.id AS answer_id, a.session_id, a.question_id, s.session_type, \
+                        s.exam_id, a.grading_status, a.grading_job_id, a.updated_at, \
+                        s.question_refs_json \
+                 FROM practice_answers a \
+                 JOIN practice_sessions s ON s.id = a.session_id \
+                 LEFT JOIN exams e ON e.id = s.exam_id \
+                 WHERE a.submission_status = 'submitted' \
+                   AND a.grading_status IN ('queued', 'grading') \
+                   AND NOT EXISTS ( \
+                       SELECT 1 FROM grading_records g \
+                       WHERE g.answer_id = a.id AND g.is_current = 1 \
+                   ) \
+                   AND (s.session_type <> 'exam' OR e.deleted_at IS NULL) \
+                   AND (?1 IS NULL OR a.grading_status = ?1) \
+                   AND (?2 IS NULL OR a.session_id = ?2) \
+                   AND (?3 IS NULL OR s.session_type = ?3) \
+                   AND (?4 IS NULL OR s.exam_id = ?4) \
+                   AND (?5 IS NULL OR a.question_id = ?5)",
+            )
+            .bind(filter.status.as_deref())
+            .bind(filter.session_id.as_deref())
+            .bind(filter.session_type.as_deref())
+            .bind(filter.exam_id.as_deref())
+            .bind(filter.question_id.as_deref())
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(database_error)?;
+            for row in queued {
+                let refs = parse_refs(&row.question_refs_json)?;
+                let max_score = refs
+                    .iter()
+                    .find(|reference| reference.question_id == row.question_id)
+                    .map(|reference| reference.score);
+                items.push(GradingListItem {
+                    grading_id: None,
+                    answer_id: row.answer_id,
+                    question_id: row.question_id,
+                    session_id: row.session_id,
+                    session_type: row.session_type,
+                    exam_id: row.exam_id,
+                    method: None,
+                    status: row.grading_status,
+                    raw_score: None,
+                    final_score: None,
+                    max_score,
+                    failure_code: None,
+                    failure_message: None,
+                    grading_job_id: row.grading_job_id,
+                    updated_at: row.updated_at,
+                });
+            }
+        }
+        items.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| right.answer_id.cmp(&left.answer_id))
+        });
+        let total = items.len() as i64;
+        let page = filter.page.max(1);
+        let page_size = filter.page_size.clamp(1, 100);
+        let start = ((page - 1) * page_size) as usize;
+        let items = items
+            .into_iter()
+            .skip(start)
+            .take(page_size as usize)
+            .collect();
+        Ok(Page {
+            items,
+            total,
+            page,
+            page_size,
+        })
+    }
+
+    async fn get_grading_detail(
+        &self,
+        grading_id: &str,
+    ) -> Result<Option<GradingDetail>, RepositoryError> {
+        let mut conn = self
+            .database
+            .pool()
+            .acquire()
+            .await
+            .map_err(database_error)?;
+        let Some(row) = sqlx::query_as::<_, GradingRecordRow>(
+            "SELECT id, answer_id, question_id, attempt_no, is_current, method, status, \
+                    raw_score, final_score, max_score, scoring_points_json, reason, loss_reason, \
+                    reference_answer, suggestions, confidence, provider_id, model_id, \
+                    provider_name, model_name, job_id, decision_version, confirmed_at, \
+                    rejected_at, reject_reason, failure_code, failure_message, created_at, \
+                    updated_at \
+             FROM grading_records WHERE id = ?",
+        )
+        .bind(grading_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?
+        else {
+            return Ok(None);
+        };
+        let answer_row = sqlx::query_as::<_, AnswerRow>(
+            "SELECT id, session_id, question_id, question_version_id, question_index, \
+                    attempt_no, submission_status, grading_status, answer_mode, answer_text, \
+                    answer_json, recognition_status, recognized_text, recognition_job_id, \
+                    grading_job_id, is_latest, time_spent_ms, submitted_at, created_at, \
+                    updated_at \
+             FROM practice_answers WHERE id = ?",
+        )
+        .bind(&row.answer_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| RepositoryError::InvalidData("评分所属作答缺失".to_owned()))?;
+        let session = session_row(&mut conn, &answer_row.session_id)
+            .await?
+            .ok_or_else(|| RepositoryError::InvalidData("评分所属会话缺失".to_owned()))?;
+        let raw_snapshot: Option<(String,)> =
+            sqlx::query_as("SELECT snapshot_json FROM question_versions WHERE id = ?")
+                .bind(&answer_row.question_version_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(database_error)?;
+        let Some((raw_snapshot,)) = raw_snapshot else {
+            return Err(RepositoryError::InvalidData("题目版本快照缺失".to_owned()));
+        };
+        let question: QuestionVersionSnapshot = serde_json::from_str(&raw_snapshot)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let attachments = sqlx::query_as::<_, GradingAttachmentRow>(
+            "SELECT id, original_filename, mime_type, size_bytes, width, height, \
+                    rotation_degrees, recognition_status, sort_order \
+             FROM answer_attachments WHERE answer_id = ? AND deleted_at IS NULL \
+             ORDER BY sort_order ASC, id ASC",
+        )
+        .bind(&row.answer_id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?
+        .into_iter()
+        .map(|attachment| GradingAttachmentView {
+            id: attachment.id,
+            original_filename: attachment.original_filename,
+            mime_type: attachment.mime_type,
+            size_bytes: attachment.size_bytes,
+            width: attachment.width,
+            height: attachment.height,
+            rotation_degrees: attachment.rotation_degrees,
+            recognition_status: attachment.recognition_status,
+            sort_order: attachment.sort_order,
+        })
+        .collect();
+        let adjustments = sqlx::query_as::<_, GradingAdjustmentRow>(
+            "SELECT id, sequence, before_score, after_score, reason, adjusted_at \
+             FROM grading_adjustments WHERE grading_id = ? ORDER BY sequence ASC",
+        )
+        .bind(&row.id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(database_error)?
+        .into_iter()
+        .map(|adjustment| GradingAdjustmentView {
+            id: adjustment.id,
+            sequence: adjustment.sequence,
+            before_score: adjustment.before_score,
+            after_score: adjustment.after_score,
+            reason: adjustment.reason,
+            adjusted_at: adjustment.adjusted_at,
+        })
+        .collect();
+        let scoring_points = row
+            .scoring_points_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        let answer = answer_view(&answer_row)?;
+        Ok(Some(GradingDetail {
+            id: row.id,
+            answer_id: row.answer_id,
+            question_id: row.question_id,
+            question_version_id: answer_row.question_version_id.clone(),
+            session_id: session.id,
+            session_type: session.session_type,
+            exam_id: session.exam_id,
+            attempt_no: row.attempt_no,
+            is_current: row.is_current != 0,
+            method: row.method,
+            status: row.status,
+            raw_score: row.raw_score,
+            final_score: row.final_score,
+            max_score: row.max_score,
+            scoring_points,
+            reason: row.reason,
+            loss_reason: row.loss_reason,
+            reference_answer: row.reference_answer,
+            suggestions: row.suggestions,
+            confidence: row.confidence,
+            provider_id: row.provider_id,
+            model_id: row.model_id,
+            provider_name: row.provider_name,
+            model_name: row.model_name,
+            job_id: row.job_id,
+            decision_version: row.decision_version,
+            confirmed_at: row.confirmed_at,
+            rejected_at: row.rejected_at,
+            reject_reason: row.reject_reason,
+            failure_code: row.failure_code,
+            failure_message: row.failure_message,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            answer: answer.into(),
+            question,
+            attachments,
+            adjustments,
+        }))
+    }
+
+    async fn apply_grading_action(
+        &self,
+        plan: GradingActionPlan,
+    ) -> Result<GradingActionResult, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        if let Some(idempotency) = &plan.idempotency {
+            if let Some(existing) =
+                load_idempotency(&mut *tx, &idempotency.scope, &idempotency.key).await?
+            {
+                if existing.request_hash != idempotency.request_hash {
+                    return Err(RepositoryError::Conflict("幂等键已用于不同请求".to_owned()));
+                }
+                let result: GradingActionResult = serde_json::from_str(&existing.response_json)
+                    .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+                tx.commit().await.map_err(database_error)?;
+                return Ok(result);
+            }
+        }
+        let record = sqlx::query_as::<_, GradingRecordRow>(
+            "SELECT id, answer_id, question_id, attempt_no, is_current, method, status, \
+                    raw_score, final_score, max_score, scoring_points_json, reason, loss_reason, \
+                    reference_answer, suggestions, confidence, provider_id, model_id, \
+                    provider_name, model_name, job_id, decision_version, confirmed_at, \
+                    rejected_at, reject_reason, failure_code, failure_message, created_at, \
+                    updated_at \
+             FROM grading_records WHERE id = ? AND is_current = 1",
+        )
+        .bind(&plan.grading_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some(record) = record else {
+            let exists: Option<(String,)> =
+                sqlx::query_as("SELECT id FROM grading_records WHERE id = ?")
+                    .bind(&plan.grading_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+            if exists.is_some() {
+                return Err(RepositoryError::Conflict("评分记录不是当前记录".to_owned()));
+            }
+            return Err(RepositoryError::NotFound("评分记录不存在".to_owned()));
+        };
+        let answer: Option<(String, String, String, String)> = sqlx::query_as(
+            "SELECT submission_status, session_id, question_id, question_version_id \
+             FROM practice_answers WHERE id = ?",
+        )
+        .bind(&record.answer_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some((submission_status, session_id, question_id, question_version_id)) = answer else {
+            return Err(RepositoryError::InvalidData("评分所属作答缺失".to_owned()));
+        };
+        if submission_status != "submitted" {
+            return Err(RepositoryError::Conflict("作答尚未提交".to_owned()));
+        }
+        if question_id != record.question_id {
+            return Err(RepositoryError::InvalidData(
+                "评分题目与作答不一致".to_owned(),
+            ));
+        }
+        let session_type: Option<(String,)> =
+            sqlx::query_as("SELECT session_type FROM practice_sessions WHERE id = ?")
+                .bind(&session_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        let Some((session_type,)) = session_type else {
+            return Err(RepositoryError::InvalidData("评分所属会话缺失".to_owned()));
+        };
+        let exam_attempt_id = exam_attempt_id(&mut tx, &session_type, &session_id).await?;
+
+        let final_score: Option<f64>;
+        let mut confirmed_at = record.confirmed_at;
+        let mut rejected_at = record.rejected_at;
+        let mut reject_reason = record.reject_reason.clone();
+        let mut failure_code = record.failure_code.clone();
+        let mut failure_message = record.failure_message.clone();
+        let mut adjustment: Option<(f64, f64, String)> = None;
+        let (new_status, event_type, event_action, formal, payload) = match &plan.action {
+            GradingAction::Confirm => {
+                if record.status != "pending_confirmation" || record.raw_score.is_none() {
+                    return Err(RepositoryError::Conflict(
+                        "只有待确认且存在原始分的评分可以确认".to_owned(),
+                    ));
+                }
+                final_score = record.raw_score;
+                confirmed_at = Some(plan.now);
+                (
+                    "confirmed",
+                    "grading_confirmed",
+                    "confirm",
+                    true,
+                    serde_json::json!({"method": record.method}),
+                )
+            }
+            GradingAction::Adjust { score, reason } => {
+                if !record.status.as_str().is_empty()
+                    && !matches!(
+                        record.status.as_str(),
+                        "pending_confirmation" | "rejected" | "failed" | "confirmed"
+                    )
+                {
+                    return Err(RepositoryError::Conflict("当前评分状态不能改分".to_owned()));
+                }
+                if !score.is_finite() || *score < 0.0 || *score > record.max_score {
+                    return Err(RepositoryError::InvalidData(
+                        "改分必须在 0 到满分之间".to_owned(),
+                    ));
+                }
+                let reason = reason.trim();
+                if reason.is_empty() {
+                    return Err(RepositoryError::InvalidData("改分原因不能为空".to_owned()));
+                }
+                let score = (*score * 1_000_000.0).round() / 1_000_000.0;
+                let before = record.final_score.or(record.raw_score).unwrap_or(0.0);
+                adjustment = Some((before, score, reason.to_owned()));
+                final_score = Some(score);
+                confirmed_at = Some(record.confirmed_at.unwrap_or(plan.now));
+                rejected_at = None;
+                reject_reason = None;
+                failure_code = None;
+                failure_message = None;
+                (
+                    "confirmed",
+                    "grading_adjusted",
+                    "adjust",
+                    true,
+                    serde_json::json!({
+                        "method": record.method,
+                        "before_score": before,
+                        "after_score": score,
+                        "reason": reason,
+                    }),
+                )
+            }
+            GradingAction::Reject { reason } => {
+                if record.status != "pending_confirmation" {
+                    return Err(RepositoryError::Conflict(
+                        "只有待确认的评分可以驳回".to_owned(),
+                    ));
+                }
+                let reason = reason.trim();
+                if reason.is_empty() {
+                    return Err(RepositoryError::InvalidData("驳回原因不能为空".to_owned()));
+                }
+                final_score = None;
+                rejected_at = Some(plan.now);
+                reject_reason = Some(reason.to_owned());
+                (
+                    "rejected",
+                    "grading_rejected",
+                    "reject",
+                    false,
+                    serde_json::json!({"method": record.method, "reason": reason}),
+                )
+            }
+        };
+        let decision_version = record.decision_version + 1;
+        let review_eligible = if !formal {
+            false
+        } else if session_type == "exam" {
+            if matches!(plan.action, GradingAction::Adjust { .. }) && record.status == "confirmed" {
+                let previous: Option<(i64,)> = sqlx::query_as(
+                    "SELECT review_eligible FROM learning_events WHERE grading_id = ? \
+                     ORDER BY decision_version DESC LIMIT 1",
+                )
+                .bind(&record.id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                previous.map(|(value,)| value != 0).unwrap_or(false)
+            } else {
+                review_eligible(&mut *tx, "exam").await?
+            }
+        } else {
+            true
+        };
+        let updated = sqlx::query(
+            "UPDATE grading_records SET status = ?, final_score = ?, confirmed_at = ?, \
+                    rejected_at = ?, reject_reason = ?, failure_code = ?, failure_message = ?, \
+                    decision_version = ?, updated_at = ? \
+             WHERE id = ? AND is_current = 1 AND decision_version = ?",
+        )
+        .bind(new_status)
+        .bind(final_score)
+        .bind(confirmed_at)
+        .bind(rejected_at)
+        .bind(&reject_reason)
+        .bind(&failure_code)
+        .bind(&failure_message)
+        .bind(decision_version)
+        .bind(plan.now)
+        .bind(&record.id)
+        .bind(record.decision_version)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if updated.rows_affected() != 1 {
+            return Err(RepositoryError::Conflict("评分记录已被并发修改".to_owned()));
+        }
+        if let Some((before_score, after_score, reason)) = &adjustment {
+            let sequence: Option<(i64,)> = sqlx::query_as(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM grading_adjustments \
+                 WHERE grading_id = ?",
+            )
+            .bind(&record.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            let sequence = sequence.map(|(value,)| value).unwrap_or(1);
+            sqlx::query(
+                "INSERT INTO grading_adjustments \
+                 (id, grading_id, answer_id, sequence, before_score, after_score, reason, \
+                  adjusted_at, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&record.id)
+            .bind(&record.answer_id)
+            .bind(sequence)
+            .bind(before_score)
+            .bind(after_score)
+            .bind(reason)
+            .bind(plan.now)
+            .bind(plan.now)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        }
+        let mut payload = payload;
+        if let Some((before_score, after_score, reason)) = &adjustment {
+            payload["before_score"] = serde_json::json!(before_score);
+            payload["after_score"] = serde_json::json!(after_score);
+            payload["reason"] = serde_json::json!(reason);
+            payload["action"] = serde_json::json!(event_action);
+        }
+        sqlx::query(
+            "INSERT INTO learning_events \
+             (id, event_type, grading_id, answer_id, question_id, session_id, exam_attempt_id, \
+              decision_version, final_score, max_score, review_eligible, payload_json, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(event_type)
+        .bind(&record.id)
+        .bind(&record.answer_id)
+        .bind(&record.question_id)
+        .bind(&session_id)
+        .bind(exam_attempt_id.as_deref())
+        .bind(decision_version)
+        .bind(final_score)
+        .bind(record.max_score)
+        .bind(if review_eligible { 1 } else { 0 })
+        .bind(
+            serde_json::to_string(&payload)
+                .map_err(|error| RepositoryError::InvalidData(error.to_string()))?,
+        )
+        .bind(plan.now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query("UPDATE practice_answers SET grading_status = ?, updated_at = ? WHERE id = ?")
+            .bind(new_status)
+            .bind(plan.now)
+            .bind(&record.answer_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        let force_clear_manual = matches!(plan.action, GradingAction::Adjust { .. });
+        if formal {
+            recompute_mistakes(&mut tx, &record.question_id, plan.now, force_clear_manual).await?;
+            if review_eligible {
+                let quality = quality_for_ratio(
+                    final_score.unwrap_or(0.0) / record.max_score.max(f64::EPSILON),
+                );
+                recompute_review_schedule(
+                    &mut tx,
+                    &record.question_id,
+                    &record.answer_id,
+                    &question_version_id,
+                    &record.id,
+                    event_action,
+                    quality,
+                    decision_version,
+                    plan.now,
+                    force_clear_manual,
+                )
+                .await?;
+            }
+        }
+        refresh_finished_session_summary(&mut tx, &session_id, plan.now).await?;
+        let result = GradingActionResult {
+            grading_id: record.id.clone(),
+            answer_id: record.answer_id.clone(),
+            status: new_status.to_owned(),
+            final_score,
+            max_score: record.max_score,
+            decision_version,
+            review_eligible,
+            confirmed_at,
+        };
+        if let Some(idempotency) = &plan.idempotency {
+            let response_json = serde_json::to_string(&result)
+                .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+            insert_idempotency(
+                &mut tx,
+                &idempotency.scope,
+                &idempotency.key,
+                &idempotency.request_hash,
+                &response_json,
+                plan.now,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(result)
+    }
+
+    async fn regrade_grading(
+        &self,
+        plan: RegradeGradingPlan,
+    ) -> Result<RegradeGradingResult, RepositoryError> {
+        let mut tx = self
+            .database
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_error)?;
+        if let Some(idempotency) = &plan.idempotency {
+            if let Some(existing) =
+                load_idempotency(&mut *tx, &idempotency.scope, &idempotency.key).await?
+            {
+                if existing.request_hash != idempotency.request_hash {
+                    return Err(RepositoryError::Conflict("幂等键已用于不同请求".to_owned()));
+                }
+                let result: RegradeGradingResult = serde_json::from_str(&existing.response_json)
+                    .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+                tx.commit().await.map_err(database_error)?;
+                return Ok(result);
+            }
+        }
+        let record = sqlx::query_as::<_, GradingRecordRow>(
+            "SELECT id, answer_id, question_id, attempt_no, is_current, method, status, \
+                    raw_score, final_score, max_score, scoring_points_json, reason, loss_reason, \
+                    reference_answer, suggestions, confidence, provider_id, model_id, \
+                    provider_name, model_name, job_id, decision_version, confirmed_at, \
+                    rejected_at, reject_reason, failure_code, failure_message, created_at, \
+                    updated_at \
+             FROM grading_records WHERE id = ? AND is_current = 1",
+        )
+        .bind(&plan.grading_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some(record) = record else {
+            let exists: Option<(String,)> =
+                sqlx::query_as("SELECT id FROM grading_records WHERE id = ?")
+                    .bind(&plan.grading_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+            if exists.is_some() {
+                return Err(RepositoryError::Conflict("评分记录不是当前记录".to_owned()));
+            }
+            return Err(RepositoryError::NotFound("评分记录不存在".to_owned()));
+        };
+        if record.method != "ai" {
+            return Err(RepositoryError::Conflict("规则评分不能重判".to_owned()));
+        }
+        if !matches!(
+            record.status.as_str(),
+            "pending_confirmation" | "rejected" | "failed"
+        ) {
+            return Err(RepositoryError::Conflict("当前评分状态不能重判".to_owned()));
+        }
+        let answer: Option<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT submission_status, session_id, grading_job_id \
+             FROM practice_answers WHERE id = ?",
+        )
+        .bind(&record.answer_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some((submission_status, session_id, _)) = answer else {
+            return Err(RepositoryError::InvalidData("评分所属作答缺失".to_owned()));
+        };
+        if submission_status != "submitted" {
+            return Err(RepositoryError::Conflict("作答尚未提交".to_owned()));
+        }
+        let superseded = sqlx::query(
+            "UPDATE grading_records SET is_current = 0, status = 'superseded', updated_at = ? \
+             WHERE id = ? AND is_current = 1 AND decision_version = ?",
+        )
+        .bind(plan.now)
+        .bind(&record.id)
+        .bind(record.decision_version)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if superseded.rows_affected() != 1 {
+            return Err(RepositoryError::Conflict("评分记录已被并发修改".to_owned()));
+        }
+        let job_id = Uuid::new_v4().to_string();
+        let payload_json = serde_json::to_string(&plan.job_payload)
+            .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+        sqlx::query(
+            "INSERT INTO jobs \
+             (id, kind, status, priority, payload_json, max_attempts, related_entity_type, \
+              related_entity_id, created_at, updated_at) \
+             VALUES (?, ?, 'pending', 0, ?, 3, 'practice_answer', ?, ?, ?)",
+        )
+        .bind(&job_id)
+        .bind(&plan.job_kind)
+        .bind(payload_json)
+        .bind(&record.answer_id)
+        .bind(plan.now)
+        .bind(plan.now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE practice_answers SET grading_status = 'queued', grading_job_id = ?, \
+             updated_at = ? WHERE id = ?",
+        )
+        .bind(&job_id)
+        .bind(plan.now)
+        .bind(&record.answer_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        refresh_finished_session_summary(&mut tx, &session_id, plan.now).await?;
+        let result = RegradeGradingResult {
+            grading_id: record.id.clone(),
+            answer_id: record.answer_id.clone(),
+            job_id,
+            grading_status: "queued".to_owned(),
+            superseded_grading_id: record.id.clone(),
+        };
+        if let Some(idempotency) = &plan.idempotency {
+            let response_json = serde_json::to_string(&result)
+                .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+            insert_idempotency(
+                &mut tx,
+                &idempotency.scope,
+                &idempotency.key,
+                &idempotency.request_hash,
+                &response_json,
+                plan.now,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(result)
+    }
+}
+
+async fn recompute_mistakes(
+    conn: &mut SqliteConnection,
+    question_id: &str,
+    now: i64,
+    force_clear_manual: bool,
+) -> Result<(), RepositoryError> {
+    let rows: Vec<(String, f64, f64, i64, String, String, String)> = sqlx::query_as(
+        "SELECT g.id, g.final_score, g.max_score, g.confirmed_at, g.answer_id, a.session_id, \
+                a.question_version_id \
+         FROM grading_records g JOIN practice_answers a ON a.id = g.answer_id \
+         WHERE g.question_id = ? AND g.is_current = 1 AND g.status = 'confirmed' \
+           AND g.max_score > 0 AND g.final_score IS NOT NULL \
+           AND g.final_score + 1e-9 < g.max_score \
+         ORDER BY g.confirmed_at ASC, g.id ASC",
+    )
+    .bind(question_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    if rows.is_empty() {
+        sqlx::query("DELETE FROM mistakes WHERE question_id = ?")
+            .bind(question_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(database_error)?;
+        return Ok(());
+    }
+    let wrong_count = rows.len() as i64;
+    let first_wrong_at = rows.first().map(|row| row.3).unwrap_or(now);
+    let last = rows.last().expect("non-empty rows");
+    let last_wrong_at = last.3;
+    let existing: Option<(String, Option<String>, i64, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT id, user_note, mastered, mastered_at, created_at FROM mistakes \
+         WHERE question_id = ?",
+    )
+    .bind(question_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let clear_manual = existing.as_ref().is_some_and(|existing| {
+        existing.2 == 1 && (force_clear_manual || last_wrong_at > existing.3.unwrap_or(0))
+    });
+    let mastered = existing
+        .as_ref()
+        .map(|existing| {
+            if existing.2 == 1 && !clear_manual {
+                1
+            } else {
+                0
+            }
+        })
+        .unwrap_or(0);
+    let mastered_at = existing
+        .as_ref()
+        .filter(|_| mastered == 1)
+        .and_then(|existing| existing.3);
+    if let Some((id, _, _, _, _)) = existing {
+        sqlx::query(
+            "UPDATE mistakes SET question_version_id = ?, wrong_count = ?, first_wrong_at = ?, \
+                    last_wrong_at = ?, last_answer_id = ?, last_grading_id = ?, last_session_id = ?, \
+                    mastered = ?, mastered_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&last.6)
+        .bind(wrong_count)
+        .bind(first_wrong_at)
+        .bind(last_wrong_at)
+        .bind(&last.4)
+        .bind(&last.0)
+        .bind(&last.5)
+        .bind(mastered)
+        .bind(mastered_at)
+        .bind(now)
+        .bind(id)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    } else {
+        sqlx::query(
+            "INSERT INTO mistakes \
+             (id, question_id, question_version_id, wrong_count, first_wrong_at, last_wrong_at, \
+              last_answer_id, last_grading_id, last_session_id, mastered, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(question_id)
+        .bind(&last.6)
+        .bind(wrong_count)
+        .bind(first_wrong_at)
+        .bind(last_wrong_at)
+        .bind(&last.4)
+        .bind(&last.0)
+        .bind(&last.5)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn recompute_review_schedule(
+    conn: &mut SqliteConnection,
+    question_id: &str,
+    answer_id: &str,
+    question_version_id: &str,
+    grading_id: &str,
+    event_kind: &str,
+    quality: i64,
+    decision_version: i64,
+    now: i64,
+    force_clear_manual: bool,
+) -> Result<(), RepositoryError> {
+    let rows: Vec<(String, f64, f64, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT g.id, g.final_score, g.max_score, g.confirmed_at, \
+                COALESCE((SELECT le.review_eligible FROM learning_events le \
+                          WHERE le.grading_id = g.id \
+                          ORDER BY le.decision_version DESC LIMIT 1), 0) \
+         FROM grading_records g JOIN practice_answers a ON a.id = g.answer_id \
+         WHERE g.question_id = ? AND g.is_current = 1 AND g.status = 'confirmed' \
+           AND g.max_score > 0 AND g.final_score IS NOT NULL \
+         ORDER BY g.confirmed_at ASC, g.id ASC",
+    )
+    .bind(question_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let existing: Option<(String, String, f64, f64, i64, i64, i64, i64, Option<i64>)> =
+        sqlx::query_as(
+            "SELECT id, status, interval_days, ease_factor, repetitions, lapses, mastery_level, \
+                    manual_mastered, manual_mastered_at \
+             FROM review_schedules WHERE question_id = ?",
+        )
+        .bind(question_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    let paused = existing.as_ref().is_some_and(|value| value.1 == "paused");
+    let manual_before = existing.as_ref().is_some_and(|value| value.7 == 1);
+    let any_nonfull = rows.iter().any(|row| row.1 + 1e-9 < row.2);
+    let clear_manual = manual_before
+        && (force_clear_manual && any_nonfull
+            || existing.as_ref().is_some_and(|value| {
+                value.8.is_some_and(|mastered_at| {
+                    rows.iter().any(|row| {
+                        row.1 + 1e-9 < row.2
+                            && row.3.is_some_and(|confirmed_at| confirmed_at > mastered_at)
+                    })
+                })
+            })
+            || (!force_clear_manual && existing.as_ref().is_some_and(|value| value.8.is_none())));
+    let manual = manual_before && !clear_manual;
+    let mut inputs = Vec::new();
+    for (_, final_score, max_score, confirmed_at, eligible) in &rows {
+        if *eligible == 0 {
+            continue;
+        }
+        let Some(confirmed_at) = confirmed_at else {
+            continue;
+        };
+        inputs.push(ReviewInput {
+            quality: quality_for_ratio(final_score / max_score.max(f64::EPSILON)),
+            confirmed_at: *confirmed_at,
+            review_eligible: true,
+        });
+    }
+    let result = recompute_review(&inputs, paused, manual, now);
+    let (
+        interval_before,
+        ease_before,
+        repetitions_before,
+        lapses_before,
+        mastery_before,
+        status_before,
+    ) = match &existing {
+        Some(value) => (
+            Some(value.2),
+            Some(value.3),
+            Some(value.4),
+            Some(value.5),
+            Some(value.6),
+            Some(value.1.clone()),
+        ),
+        None => (None, None, None, None, None, None),
+    };
+    let schedule_id = match &existing {
+        Some(value) => value.0.clone(),
+        None => Uuid::new_v4().to_string(),
+    };
+    let manual_mastered = if result.manual_mastered { 1 } else { 0 };
+    let manual_mastered_at = if result.manual_mastered {
+        existing.as_ref().and_then(|value| value.8)
+    } else {
+        None
+    };
+    if existing.is_some() {
+        sqlx::query(
+            "UPDATE review_schedules SET question_version_id = ?, due_at = ?, interval_days = ?, \
+                    ease_factor = ?, repetitions = ?, lapses = ?, mastery_level = ?, \
+                    last_reviewed_at = ?, last_quality = ?, last_answer_id = ?, \
+                    last_grading_id = ?, status = ?, manual_mastered = ?, manual_mastered_at = ?, \
+                    updated_at = ? WHERE id = ?",
+        )
+        .bind(question_version_id)
+        .bind(result.due_at)
+        .bind(result.interval_days)
+        .bind(result.ease_factor)
+        .bind(result.repetitions)
+        .bind(result.lapses)
+        .bind(result.mastery_level)
+        .bind(now)
+        .bind(quality)
+        .bind(answer_id)
+        .bind(grading_id)
+        .bind(result.status.as_str())
+        .bind(manual_mastered)
+        .bind(manual_mastered_at)
+        .bind(now)
+        .bind(&schedule_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    } else {
+        sqlx::query(
+            "INSERT INTO review_schedules \
+             (id, question_id, question_version_id, due_at, interval_days, ease_factor, \
+              repetitions, lapses, mastery_level, last_reviewed_at, last_quality, last_answer_id, \
+              last_grading_id, strategy, status, manual_mastered, manual_mastered_at, \
+              created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sm2', ?, ?, ?, ?, ?)",
+        )
+        .bind(&schedule_id)
+        .bind(question_id)
+        .bind(question_version_id)
+        .bind(result.due_at)
+        .bind(result.interval_days)
+        .bind(result.ease_factor)
+        .bind(result.repetitions)
+        .bind(result.lapses)
+        .bind(result.mastery_level)
+        .bind(now)
+        .bind(quality)
+        .bind(answer_id)
+        .bind(grading_id)
+        .bind(result.status.as_str())
+        .bind(manual_mastered)
+        .bind(manual_mastered_at)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    }
+    let event_key = format!("grading:{grading_id}:v{decision_version}");
+    sqlx::query(
+        "INSERT OR IGNORE INTO review_events \
+         (id, schedule_id, question_id, question_version_id, answer_id, grading_id, event_kind, \
+          event_key, quality, interval_before, ease_before, repetitions_before, lapses_before, \
+          mastery_before, status_before, interval_after, ease_after, repetitions_after, \
+          lapses_after, mastery_after, status_after, due_after, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&schedule_id)
+    .bind(question_id)
+    .bind(question_version_id)
+    .bind(answer_id)
+    .bind(grading_id)
+    .bind(event_kind)
+    .bind(&event_key)
+    .bind(quality)
+    .bind(interval_before)
+    .bind(ease_before)
+    .bind(repetitions_before)
+    .bind(lapses_before)
+    .bind(mastery_before)
+    .bind(status_before)
+    .bind(result.interval_days)
+    .bind(result.ease_factor)
+    .bind(result.repetitions)
+    .bind(result.lapses)
+    .bind(result.mastery_level)
+    .bind(result.status.as_str())
+    .bind(result.due_at)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+async fn refresh_finished_session_summary(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    now: i64,
+) -> Result<(), RepositoryError> {
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT status, question_count FROM practice_sessions WHERE id = ?")
+            .bind(session_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    let Some((status, question_count)) = row else {
+        return Ok(());
+    };
+    if status != "finished" {
+        return Ok(());
+    }
+    let summary = practice_summary(conn, session_id, question_count).await?;
+    let summary_json = serde_json::to_string(&summary)
+        .map_err(|error| RepositoryError::InvalidData(error.to_string()))?;
+    sqlx::query("UPDATE practice_sessions SET summary_json = ?, updated_at = ? WHERE id = ?")
+        .bind(summary_json)
+        .bind(now)
+        .bind(session_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }

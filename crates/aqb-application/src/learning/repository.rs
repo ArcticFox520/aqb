@@ -6,10 +6,12 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::content::Page;
+use crate::jobs::JobFence;
 use crate::repositories::RepositoryError;
 
 use super::dto::{
-    PracticeSessionDetail, PracticeSessionFilter, PracticeSessionSummary, SubmitPracticeResult,
+    GradingActionResult, GradingDetail, GradingFilter, GradingListItem, PracticeSessionDetail,
+    PracticeSessionFilter, PracticeSessionSummary, RegradeGradingResult, SubmitPracticeResult,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +121,10 @@ pub enum GradingOutcome {
         code: Option<String>,
         message: String,
     },
+    AiQueued {
+        job_kind: String,
+        job_payload: Value,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +155,57 @@ pub struct FinishPracticePlan {
     pub session_id: String,
     pub answers: Vec<AnswerSubmissionPlan>,
     pub now: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnswerGradingContext {
+    pub answer: PracticeAnswerRecord,
+    pub snapshot: QuestionVersionSnapshot,
+    pub session_id: String,
+    pub session_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GradingAction {
+    Confirm,
+    Adjust { score: f64, reason: String },
+    Reject { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GradingActionPlan {
+    pub grading_id: String,
+    pub action: GradingAction,
+    pub now: i64,
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegradeGradingPlan {
+    pub grading_id: String,
+    pub job_kind: String,
+    pub job_payload: Value,
+    pub now: i64,
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiGradingProposal {
+    pub fence: JobFence,
+    pub answer_id: String,
+    pub question_id: String,
+    pub raw_score: f64,
+    pub max_score: f64,
+    pub scoring_points: Option<Value>,
+    pub reason: Option<String>,
+    pub loss_reason: Option<String>,
+    pub reference_answer: Option<String>,
+    pub suggestions: Option<String>,
+    pub confidence: Option<f64>,
+    pub provider_id: Option<String>,
+    pub model_id: Option<String>,
+    pub provider_name: Option<String>,
+    pub model_name: Option<String>,
 }
 
 #[async_trait]
@@ -202,4 +259,26 @@ pub trait LearningRepository: Send + Sync {
         &self,
         plan: FinishPracticePlan,
     ) -> Result<PracticeSessionDetail, RepositoryError>;
+    async fn load_answer_grading_context(
+        &self,
+        answer_id: &str,
+    ) -> Result<Option<AnswerGradingContext>, RepositoryError>;
+    async fn finalize_ai_grading(&self, proposal: AiGradingProposal)
+        -> Result<(), RepositoryError>;
+    async fn list_gradings(
+        &self,
+        filter: &GradingFilter,
+    ) -> Result<Page<GradingListItem>, RepositoryError>;
+    async fn get_grading_detail(
+        &self,
+        grading_id: &str,
+    ) -> Result<Option<GradingDetail>, RepositoryError>;
+    async fn apply_grading_action(
+        &self,
+        plan: GradingActionPlan,
+    ) -> Result<GradingActionResult, RepositoryError>;
+    async fn regrade_grading(
+        &self,
+        plan: RegradeGradingPlan,
+    ) -> Result<RegradeGradingResult, RepositoryError>;
 }
