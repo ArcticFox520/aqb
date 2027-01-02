@@ -24,7 +24,7 @@ fn default_policy_accepts_ipv6_loopback() {
 fn default_policy_rejects_private_lan_addresses() {
     let error = BindPolicy::default()
         .validate("192.168.1.20")
-        .expect_err("LAN binding must stay disabled in Phase 1");
+        .expect_err("LAN binding must stay disabled by default");
 
     assert!(matches!(error, BindError::LanDisabled(_)));
 }

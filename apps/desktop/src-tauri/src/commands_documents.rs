@@ -1,4 +1,4 @@
-//! Thin Tauri command adapter for Phase 4 document operations.
+//! Thin Tauri command adapter for document operations.
 
 use aqb_application::content::Page;
 use aqb_application::document::{

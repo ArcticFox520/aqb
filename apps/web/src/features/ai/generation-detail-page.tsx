@@ -296,7 +296,7 @@ export function GenerationDetailPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-            Phase 4 · AI Generation
+            AI Generation
           </p>
           <h1 className="text-3xl font-semibold tracking-tight">生成详情</h1>
         </div>

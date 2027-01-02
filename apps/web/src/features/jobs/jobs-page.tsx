@@ -150,7 +150,7 @@ export function JobsPage() {
     <div className="mx-auto flex max-w-[1500px] flex-col gap-5">
       <header className="space-y-1">
         <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-          Phase 4 · Jobs
+          Jobs
         </p>
         <h1 className="text-3xl font-semibold tracking-tight">任务</h1>
         <p className="max-w-3xl text-sm leading-6 text-muted-foreground">

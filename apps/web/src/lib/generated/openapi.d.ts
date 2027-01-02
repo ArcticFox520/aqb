@@ -3159,7 +3159,7 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
-        /** @description Minimal health report for the Phase 1 skeleton. */
+        /** @description Health report returned by the health endpoint. */
         HealthReport: {
             status: components["schemas"]["HealthStatus"];
             version: string;

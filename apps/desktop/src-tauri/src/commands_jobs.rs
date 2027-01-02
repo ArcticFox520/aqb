@@ -1,4 +1,4 @@
-//! Thin Tauri command adapter for Phase 4 job operations.
+//! Thin Tauri command adapter for job operations.
 
 use aqb_application::content::Page;
 use aqb_application::jobs::{JobFilter, JobLogView, JobService, JobView};

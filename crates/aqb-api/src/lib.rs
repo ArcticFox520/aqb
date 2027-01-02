@@ -1,4 +1,4 @@
-//! HTTP adapter. Phase 1 exposes only health and application information.
+//! HTTP adapter exposing the `/api/v1` routes, OpenAPI and optional static Web.
 
 use std::path::PathBuf;
 use std::sync::Arc;

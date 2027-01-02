@@ -71,7 +71,7 @@ pub enum HealthStatus {
     Degraded,
 }
 
-/// Minimal health report for the Phase 1 skeleton.
+/// Health report returned by the health endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct HealthReport {
     pub status: HealthStatus,

@@ -1,4 +1,4 @@
-//! Local OCR adapter reusing the Phase 4 document parser.
+//! Local OCR adapter reusing the document parser.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

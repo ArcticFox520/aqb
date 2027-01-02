@@ -19473,7 +19473,7 @@
       },
       "HealthReport": {
         "type": "object",
-        "description": "Minimal health report for the Phase 1 skeleton.",
+        "description": "Health report returned by the health endpoint.",
         "required": [
           "status",
           "version"

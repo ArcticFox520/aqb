@@ -1,4 +1,4 @@
-//! Thin Tauri command adapter for Phase 3 content operations.
+//! Thin Tauri command adapter for content operations.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;

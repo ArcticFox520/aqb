@@ -89,7 +89,7 @@ export function QuestionBanksPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-            Phase 3 · Question Bank Core
+            Content
           </p>
           <h1 className="text-3xl font-semibold tracking-tight">题库</h1>
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">

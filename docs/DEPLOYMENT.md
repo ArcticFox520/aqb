@@ -8,7 +8,7 @@
 | Windows x64 | `dist/aqb-next-windows-x64.zip` | CI workflow + `release/build-windows-portable.ps1`（Task 14） | 否，仅 CI/脚本，未在 Windows 实机运行 |
 | macOS | 不提供 | — | 不纳入本轮 |
 
-不制作 Linux/Windows 安装器（MSI/NSIS/Inno/deb/rpm），不签名，不自动更新。旧 `backend/`、`frontend/`、`desktop/`、`packaging/`、`scripts/` 不参与新构建，也不归档或删除。
+不制作 Linux/Windows 安装器（MSI/NSIS/Inno/deb/rpm），不签名，不自动更新。仓库仅保留新实现，旧 Python/桌面/打包代码与旧规划文档已清理移除。
 
 ## Linux 便携构建
 

@@ -161,7 +161,7 @@ pub async fn bootstrap_runtime_with_runtime_info(
     build_application_locked(paths, database, data_root_lock, entry_mode, security_mode).await
 }
 
-/// Build all Phase 4 services, job handlers and the worker from shared storage.
+/// Build services, job handlers and the worker from shared storage.
 /// This test/embedding entrypoint acquires the data-root lock for the runtime.
 pub async fn build_application(
     paths: DataPaths,

@@ -1,4 +1,4 @@
-//! Thin Tauri command adapter for Phase 4 AI provider, generation and review operations.
+//! Thin Tauri command adapter for AI provider, generation and review operations.
 
 use std::collections::BTreeMap;
 

@@ -1,82 +1,110 @@
-# AI 智能题库系统
+<p align="center">
+  <img src="docs/logo.png" width="96" height="96" alt="AQB Next logo" />
+</p>
 
-面向可信局域网的本地 AI 题库与学习系统。它把资料解析、AI 出题与人工审核、题库管理、练习、图片作答、AI 阅卷确认、错题与间隔复习、模拟考试、学习统计、备份恢复整合在一个本地运行的 Web 应用中。
+<h1 align="center">AQB Next</h1>
 
-系统使用 FastAPI + SQLite + 独立 Worker，前端为原生 HTML/CSS/ES Modules。数据、上传文件、备份和日志都保存在本机，不依赖外部账号或在线服务；AI 通过 OpenAI-compatible 接口接入，API Key 使用 Fernet 加密。设计以可信局域网、单学习域运行为边界，适合个人或小团队在自己的电脑或私有服务器上部署。
+<p align="center">本地优先的 AI 题库与学习系统 · Rust + Axum + Tauri 2 + React</p>
 
-主要能力：
+## 项目介绍
 
-- 资料上传与 PDF/DOCX/PPTX/XLSX/图片解析，支持 OCR 和 AI 知识点提取、题目生成；所有 AI 题目先进入人工审核，再进入正式题库。
-- 题库、分类、知识点、标签、题目版本、审核、导入导出；题目修改生成版本，历史可追溯。
-- 八种练习模式、草稿保存、图片答案上传与识别确认、规则/AI 判分、人工确认/改分/驳回/重判。
-- 确认评分后的错题收集、收藏、SM-2 间隔复习、手动/随机组卷模拟考试、超时交卷和正式成绩。
-- 仅统计已确认成绩的学习趋势、知识点掌握、错题分布；统计图使用本地原生 SVG，不依赖外部图表库。
-- 白名单系统设置、在线 SQLite 备份、自动/手动备份、保留策略、恢复前安全备份、维护模式和失败回滚。
+AQB Next 是一个单机/私有局域网运行的题库与学习系统，桌面端与服务器共享同一套 Rust Application 和 SQLite 数据模型：
+
+- **题库与资料**：题库、分类、知识点、标签、7 种题型、版本历史与来源；PDF/Office/图片解析、OCR 与 AI 知识点提取/出题/人工审核。
+- **学习闭环**：八种练习模式、图片作答与识别、规则/AI 评分与人工确认、错题、收藏、SM-2 复习、组卷考试、统计与设置审计。
+- **系统能力**：统一设置与白名单校验、设置审计、异步导入导出、任务队列与 SSE 事件流、备份/恢复（重启式状态机与失败回滚）、OpenAPI 与类型同步。
+- **双入口**：Tauri 桌面通过 Commands 调用共享 Application；Axum 服务器提供 `/api/v1` 与静态 Web SPA，支持显式开启的 LAN Token/CIDR/Origin/限流。
+- **本地优先**：数据、文件、备份与密钥都在本机；核心功能离线可用，AI 通过 OpenAI-compatible 服务接入。
 
 ## 功能截图
 
-### 总览与题库
+### 总览与设置
 
-![总览](docs/screenshots/dashboard.png)
+![总览](docs/screenshots/phase7-desktop-portable.png)
 
-![资料管理](docs/screenshots/documents.png)
+![设置与统一配置](docs/screenshots/phase7-desktop-settings.png)
 
-![题库管理](docs/screenshots/banks.png)
+![统一设置与审计](docs/screenshots/phase6-settings-unified.png)
 
-### AI 生成与审核
+![LAN 访问控制](docs/screenshots/phase6-settings-lan.png)
 
-![AI 题目生成](docs/screenshots/generate.png)
+### 内容、资料与 AI
 
-### 练习与阅卷
+![资料管理](docs/screenshots/phase4-documents.png)
 
-![练习中心](docs/screenshots/practice.png)
+![AI 题目生成](docs/screenshots/phase4-generate.png)
 
-![阅卷确认](docs/screenshots/grading.png)
+![AI 服务商](docs/screenshots/phase5-ai-providers.png)
 
-### 错题、收藏与复习
+### 练习、阅卷与复习
 
-![错题本](docs/screenshots/wrong.png)
+![练习中心](docs/screenshots/phase5-practice.png)
 
-![收藏夹](docs/screenshots/favorites.png)
+![阅卷确认](docs/screenshots/phase5-grading.png)
 
-![间隔复习](docs/screenshots/review.png)
+![间隔复习](docs/screenshots/phase5-reviews.png)
 
 ### 考试与统计
 
-![模拟考试](docs/screenshots/exams.png)
+![模拟考试](docs/screenshots/phase5-exams.png)
 
-![学习统计](docs/screenshots/statistics.png)
+![学习统计](docs/screenshots/phase5-statistics.png)
 
-### 系统设置与备份
+### 任务与备份
 
-![系统设置](docs/screenshots/settings.png)
+![任务列表](docs/screenshots/phase6-jobs.png)
 
-![数据备份](docs/screenshots/backups.png)
+![备份管理](docs/screenshots/phase6-backups.png)
 
 ## 部署方式
 
-环境要求：Python 3.14、Windows 10/11 或 Linux。OCR 默认使用依赖中的 `tesserocr` 与 `docfgp-languages`；如需系统 Tesseract，可通过 `AQB_TESSERACT_CMD` 指定。
+### 环境要求
 
-```powershell
-# 项目根目录
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
-Copy-Item .env.example .env
+- Rust 1.94+（本机以 Rust 1.101 验证）、Node 24、pnpm 12.23.0
+- Linux 桌面运行时：glibc ≥ 2.34、WebKitGTK 4.1、GTK3、libsoup3、JavaScriptCoreGTK 4.1
+- 可选文档/OCR 引擎：Poppler（`poppler-utils`）与 Tesseract（含所需语言包）；DOCX/PPTX/XLSX 为 Rust 内置解析
+- Windows 便携包需 WebView2 Runtime 与 VC++ Runtime（由 Windows CI/脚本构建，未在 Linux 本机实测）
 
-# 启动（自动迁移并启动 API 与独立 Worker）
-.\scripts\start.ps1
+### 从源码运行
+
+```bash
+pnpm install --frozen-lockfile
+
+# Web 开发（Vite 代理 /api 到 http://127.0.0.1:8787）
+pnpm --dir apps/web dev
+
+# 桌面开发
+pnpm --dir apps/desktop dev
+
+# 服务器（构建前端后托管静态 Web）
+pnpm --dir apps/web build
+cargo run -p aqb-server -- --port 8787 --web-dir apps/web/dist
 ```
 
-Linux 使用相同的 Python 步骤，并把 `.venv\Scripts\python.exe` 换成 `.venv/bin/python`；也可从 `backend/` 手动启动：
+服务器默认仅监听 `127.0.0.1:8787`；桌面端只通过 Tauri Commands 调用本地 Application，不启动 localhost HTTP。LAN 模式需显式启用（`--lan` 或 `AQB_NEXT_LAN_ENABLED=true`）并配置/生成 Token。
 
-```powershell
-cd backend
-$env:AQB_AUTO_MIGRATE = "true"
-..\.venv\Scripts\python.exe -m app.run --host 127.0.0.1 --port 8000
+### 便携版构建
+
+Linux（本机实测，产出 `dist/aqb-next-linux-x86_64.tar.gz` 与 `SHA256SUMS`）：
+
+```bash
+./release/build-linux-portable.sh
+./release/verify-portable.sh
 ```
 
-默认 `AQB_HOST=auto` 会探测私有 IPv4；本机调试可用 `--host 127.0.0.1`。启动后打开终端输出的地址。局域网其他设备访问时，需放行对应端口并在 `/settings` 确认允许的网段；**不要把服务暴露到公网**。
+Windows（在 Windows 或 CI 运行）：
 
-`.env` 中的 `AQB_DATA_DIR` 控制数据库、上传文件、备份、日志和密钥目录。`data/keys/master.key`（或 `AQB_ENCRYPTION_KEY`）是主密钥，必须单独保管，不能与备份放在一起；备份不包含主密钥。
+```powershell
+pnpm install --frozen-lockfile
+./release/build-windows-portable.ps1
+```
 
-完整的安装、配置、使用、备份恢复和故障排查见 [部署、使用与运维指南](docs/guide.md)。
+便携包内含 `aqb-desktop`/`AQB Next.exe`、`aqb-server`、`web/`、启动脚本、`portable.flag`、`docs/`、`licenses/`。默认数据根为包内 `aqb-data/{desktop,server}`；删除 `portable.flag` 或设置 `AQB_NEXT_DATA_DIR`/`--data-dir` 可切换；备份恢复、离线引擎、安全边界与故障排查见：
+
+- [部署与便携运行](docs/DEPLOYMENT.md)
+- [用户指南](docs/USER_GUIDE.md)
+- [离线使用与原生引擎](docs/OFFLINE.md)
+- [安全说明](docs/SECURITY.md)
+- [备份与恢复](docs/BACKUP_RESTORE.md)
+- [发布说明](docs/RELEASE.md)
+- API 契约：[docs/openapi-next.json](docs/openapi-next.json)；运行时 `GET /api/v1/openapi.json`

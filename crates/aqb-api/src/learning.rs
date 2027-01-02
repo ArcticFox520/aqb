@@ -1,4 +1,4 @@
-//! Phase 5 learning HTTP routes (thin adapters over LearningService).
+//! Learning HTTP routes (thin adapters over `LearningService`).
 
 use aqb_application::learning::*;
 use axum::extract::rejection::{JsonRejection, QueryRejection};

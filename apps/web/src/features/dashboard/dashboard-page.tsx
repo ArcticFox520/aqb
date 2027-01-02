@@ -54,7 +54,7 @@ export function DashboardPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-            Phase 7 · Local First
+            Local First
           </p>
           <h1 className="text-3xl font-semibold tracking-tight text-balance">
             学习与系统
@@ -165,12 +165,12 @@ export function DashboardPage() {
             <CardDescription>当前阶段</CardDescription>
             <CardTitle className="flex items-center gap-2">
               <Activity className="size-4" />
-              Phase 7 · v1.0.0
+              v1.0.0
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <p>Phase 3–6：内容、资料/AI、学习与系统集成已接入</p>
-            <p>Phase 7：Linux 便携包已验证；Windows 由 CI 构建</p>
+            <p>内容、资料/AI、学习与系统集成已接入</p>
+            <p>Linux 便携包已验证；Windows 由 CI 构建</p>
             <p>旧项目数据不会被新实例自动打开</p>
           </CardContent>
         </Card>
@@ -180,7 +180,7 @@ export function DashboardPage() {
         <CardHeader>
           <CardTitle>已接入能力</CardTitle>
           <CardDescription>
-            Phase 3–7 交付范围；外部引擎缺失或未实现能力会在导航与设置中明确标记。
+            外部引擎缺失或未实现能力会在导航与设置中明确标记。
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">

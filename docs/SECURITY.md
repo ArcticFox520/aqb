@@ -41,7 +41,7 @@
 - 归档/目录限制：拒绝绝对路径、`..`、符号链接、未知/受保护区域；校验数据库 SHA-256、大小、压缩条目上限；未来 schema 拒绝；旧 v1 manifest 兼容。
 - 恢复不会替换/覆盖当前 `secrets/master.key`；不同/缺失指纹或旧归档含 AI 密文时返回 `ai_keys_require_reentry`。
 - 恢复准备超时返回 409 且不创建 `pre_restore`，并清理临时维护状态；排队/运行中任务协作取消，超时上限默认 30 秒（`BackupService::with_restore_quiet_timeout` 可调）。
-- 已发现的剩余限制见 `docs/PHASE_6_REPORT.md` 第 9 节（如 pending 导入取消文件清理依赖启动对账）。
+- 备份/恢复相关限制见 [BACKUP_RESTORE.md](BACKUP_RESTORE.md)（如 pending 导入取消文件清理依赖启动对账）。
 
 ## 操作建议
 

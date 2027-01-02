@@ -1,4 +1,4 @@
-# 发布说明（Phase 7 / v1.0.0）
+# 发布说明（v1.0.0）
 
 ## 版本与产物
 
@@ -11,7 +11,7 @@
 | Windows 便携包 | `dist/aqb-next-windows-x64.zip` | `.github/workflows/release-portable.yml`（windows-latest） + `release/build-windows-portable.ps1` | **未在本 Linux 环境实测**；仅 CI/脚本路径 |
 | Windows 校验和 | `dist/SHA256SUMS` | PowerShell 构建脚本生成 | CI 校验（本机无法运行） |
 
-不提供安装器（无 MSI/NSIS/Inno/deb/rpm/AppImage）、不签名、不自动更新；不包含 macOS。旧 `backend/`、`frontend/`、`desktop/`、`packaging/`、`scripts/` 不参与构建、不被归档或删除。
+不提供安装器（无 MSI/NSIS/Inno/deb/rpm/AppImage）、不签名、不自动更新；不包含 macOS。仓库仅保留新实现，旧 Python/桌面/打包代码与旧规划文档已清理移除。
 
 ## Linux 便携包布局
 
@@ -108,4 +108,4 @@ Rust/JS 依赖的完整版本（Cargo.lock / pnpm-lock.yaml）与许可证文本
 2. `pnpm --dir apps/web lint && typecheck && test`、`pnpm --dir apps/web run openapi:check`、`pnpm --dir apps/web build`。
 3. `./release/build-linux-portable.sh` 后 `./release/verify-portable.sh`，确认 checksum、截图与 SQLite 检查。
 4. Windows：在 Windows/CI 运行 `build-windows-portable.ps1` 并检查 zip/SHA/文件；记录未实机验证范围。
-5. 更新 `docs/PHASE_7_REPORT.md`、`NEXT_README.md` 与已知限制；不自动 push/merge。
+5. 更新 `README.md` 与相关文档、已知限制；不自动 push/merge。

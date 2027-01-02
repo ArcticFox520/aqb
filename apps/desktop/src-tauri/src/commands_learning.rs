@@ -1,4 +1,4 @@
-//! Thin Tauri command adapter for Phase 5 learning operations.
+//! Thin Tauri command adapter for learning operations.
 
 use aqb_application::content::Page;
 use aqb_application::learning::*;
