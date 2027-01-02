@@ -28,7 +28,6 @@ export interface NavItem {
   description: string
   icon: LucideIcon
   status: NavStatus
-  phase: string
   to?: string
   aliases?: string[]
 }
@@ -48,7 +47,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '学习与系统状态',
         icon: LayoutDashboard,
         status: 'ready',
-        phase: 'Phase 1',
         to: '/',
       },
     ],
@@ -62,7 +60,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '题库与归档',
         icon: Library,
         status: 'ready',
-        phase: 'Phase 3',
         to: '/banks',
       },
       {
@@ -71,7 +68,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '题目、版本与审核',
         icon: ListChecks,
         status: 'ready',
-        phase: 'Phase 3',
         to: '/questions',
       },
       {
@@ -80,7 +76,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '分类树管理',
         icon: FolderTree,
         status: 'ready',
-        phase: 'Phase 3',
         to: '/categories',
       },
       {
@@ -89,7 +84,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '知识点树与合并',
         icon: Lightbulb,
         status: 'ready',
-        phase: 'Phase 3',
         to: '/knowledge-points',
       },
       {
@@ -98,7 +92,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '解析、OCR 与分块',
         icon: Files,
         status: 'ready',
-        phase: 'Phase 4',
         to: '/documents',
       },
     ],
@@ -112,7 +105,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '出题与人工审核',
         icon: Sparkles,
         status: 'ready',
-        phase: 'Phase 4',
         to: '/generations',
         aliases: ['/generate'],
       },
@@ -122,7 +114,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '模型、能力与用途绑定',
         icon: Bot,
         status: 'ready',
-        phase: 'Phase 4',
         to: '/ai/providers',
       },
     ],
@@ -136,7 +127,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '八种模式与草稿作答',
         icon: Pencil,
         status: 'ready',
-        phase: 'Phase 5',
         to: '/practice',
       },
       {
@@ -145,7 +135,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '确认、改分与重判',
         icon: BadgeCheck,
         status: 'ready',
-        phase: 'Phase 5',
         to: '/grading',
       },
       {
@@ -154,7 +143,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '错题与掌握状态',
         icon: Notebook,
         status: 'ready',
-        phase: 'Phase 5',
         to: '/mistakes',
       },
       {
@@ -163,7 +151,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '收藏题目与备注',
         icon: Star,
         status: 'ready',
-        phase: 'Phase 5',
         to: '/favorites',
       },
       {
@@ -172,7 +159,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: 'SM-2 与复习事件',
         icon: CalendarClock,
         status: 'ready',
-        phase: 'Phase 5',
         to: '/reviews',
       },
       {
@@ -181,7 +167,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '组卷、快照与成绩',
         icon: ClipboardList,
         status: 'ready',
-        phase: 'Phase 5',
         to: '/exams',
       },
       {
@@ -190,7 +175,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '确认成绩与趋势',
         icon: BarChart3,
         status: 'ready',
-        phase: 'Phase 5',
         to: '/statistics',
       },
     ],
@@ -204,7 +188,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '持久化任务与日志',
         icon: ListTodo,
         status: 'ready',
-        phase: 'Phase 2',
         to: '/jobs',
       },
       {
@@ -213,7 +196,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '系统健康与配置',
         icon: Settings,
         status: 'ready',
-        phase: 'Phase 1',
         to: '/settings',
       },
       {
@@ -222,7 +204,6 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '备份、恢复与校验',
         icon: DatabaseBackup,
         status: 'ready',
-        phase: 'Phase 6',
         to: '/backups',
       },
     ],

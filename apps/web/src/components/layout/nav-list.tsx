@@ -37,7 +37,7 @@ export function NavList({ onNavigate }: { onNavigate?: () => void }) {
               <div
                 key={item.id}
                 aria-disabled="true"
-                title={`${item.description} · ${item.phase} 实现`}
+                title={`${item.description} · 未实现`}
                 className="flex cursor-not-allowed items-center gap-2 rounded-lg px-2 py-2 text-sm text-sidebar-foreground/40"
               >
                 <Icon className="size-4 shrink-0" />
