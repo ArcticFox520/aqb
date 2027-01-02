@@ -34,6 +34,7 @@ pub struct ApiState {
     application: Arc<Application>,
     security: Arc<security::LanSecurity>,
     web_dir: Option<Arc<PathBuf>>,
+    shutdown: tokio::sync::watch::Sender<bool>,
 }
 
 impl ApiState {
@@ -50,10 +51,21 @@ impl ApiState {
         security: Arc<security::LanSecurity>,
         web_dir: Option<PathBuf>,
     ) -> Self {
+        let (shutdown, _) = tokio::sync::watch::channel(false);
+        Self::with_security_and_shutdown(application, security, web_dir, shutdown)
+    }
+
+    pub(crate) fn with_security_and_shutdown(
+        application: Arc<Application>,
+        security: Arc<security::LanSecurity>,
+        web_dir: Option<PathBuf>,
+        shutdown: tokio::sync::watch::Sender<bool>,
+    ) -> Self {
         Self {
             application,
             security,
             web_dir: web_dir.map(Arc::new),
+            shutdown,
         }
     }
 
@@ -67,6 +79,10 @@ impl ApiState {
 
     pub(crate) fn web_dir(&self) -> Option<&std::path::Path> {
         self.web_dir.as_deref().map(PathBuf::as_path)
+    }
+
+    pub(crate) fn shutdown_receiver(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.shutdown.subscribe()
     }
 }
 
@@ -118,7 +134,19 @@ pub fn router_with_security(
     security: Arc<security::LanSecurity>,
     web_dir: Option<PathBuf>,
 ) -> Router {
-    let state = ApiState::with_security(application, security, web_dir);
+    let (shutdown, _) = tokio::sync::watch::channel(false);
+    router_with_security_and_shutdown(application, security, web_dir, shutdown)
+}
+
+/// Build the full API/static router with explicit LAN security, optional
+/// static web root and a server shutdown channel used to close SSE streams.
+pub fn router_with_security_and_shutdown(
+    application: Arc<Application>,
+    security: Arc<security::LanSecurity>,
+    web_dir: Option<PathBuf>,
+    shutdown: tokio::sync::watch::Sender<bool>,
+) -> Router {
+    let state = ApiState::with_security_and_shutdown(application, security, web_dir, shutdown);
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/info", get(info))

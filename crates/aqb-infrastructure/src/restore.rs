@@ -6,21 +6,23 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use aqb_application::backup::{RestorePrepareResult, RestoreStatus};
-use aqb_application::repositories::BackupRepository;
+use aqb_application::jobs::JobFilter;
+use aqb_application::repositories::{BackupRepository, JobRepository};
 use aqb_common::now_ms;
-use aqb_domain::{BackupStatus, BackupType};
+use aqb_domain::{BackupStatus, BackupType, JobStatus};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zip::ZipArchive;
 
 use crate::backup::{
-    BackupError, BackupManifest, BackupOptions, BackupService, BACKUP_DATABASE_FILE, BACKUP_FORMAT,
-    BACKUP_FORMAT_VERSION, BACKUP_MANIFEST_FILE, CONTENT_AREAS,
+    master_key_fingerprint, BackupError, BackupManifest, BackupOptions, BackupService,
+    BACKUP_DATABASE_FILE, BACKUP_FORMAT, BACKUP_FORMAT_VERSION, BACKUP_MANIFEST_FILE,
+    CONTENT_AREAS,
 };
 use crate::database::Database;
 use crate::paths::DataPaths;
-use crate::repositories::SqliteBackupRepository;
+use crate::repositories::{SqliteBackupRepository, SqliteJobRepository};
 use crate::runtime_lock::MaintenanceLock;
 use crate::StorageError;
 
@@ -771,11 +773,6 @@ fn append_security_event(paths: &DataPaths, event: &str, detail: &str) {
     }
 }
 
-fn master_key_fingerprint(paths: &DataPaths) -> Option<String> {
-    let bytes = fs::read(paths.master_key_path()).ok()?;
-    Some(hex::encode(Sha256::digest(&bytes)))
-}
-
 pub async fn read_restore_status(paths: &DataPaths) -> Result<RestoreStatus, BackupError> {
     if let Some(journal) = read_journal(paths)? {
         return Ok(RestoreStatus {
@@ -836,6 +833,25 @@ pub async fn read_restore_status(paths: &DataPaths) -> Result<RestoreStatus, Bac
     })
 }
 
+async fn cancel_running_jobs(database: &Database) -> Result<(), BackupError> {
+    let repository = SqliteJobRepository::new(database.clone());
+    let page = repository
+        .list(&JobFilter {
+            status: Some(JobStatus::Running),
+            page: 1,
+            page_size: 200,
+            ..JobFilter::default()
+        })
+        .await?;
+    let now = now_ms();
+    for job in page.items {
+        if !job.cancel_requested {
+            let _ = repository.cancel(&job.id, now).await?;
+        }
+    }
+    Ok(())
+}
+
 pub async fn prepare_restore(
     service: &BackupService,
     backup_id: &str,
@@ -863,65 +879,92 @@ pub async fn prepare_restore(
         StorageError::MaintenanceLocked => BackupError::Conflict("另一个恢复正在进行".to_owned()),
         _ => BackupError::Failed("无法获取维护锁".to_owned()),
     })?;
-    let _gate = match service.gate() {
-        Some(gate) => Some(gate.clone().acquire_exclusive().await),
-        None => None,
-    };
-    if read_journal(&paths)?.is_some() {
-        return Err(BackupError::Conflict("已有待完成的恢复".to_owned()));
+    if service.is_maintenance() {
+        return Err(BackupError::Conflict("维护模式中".to_owned()));
     }
-    let pre_restore = service
-        .create_inner(BackupOptions {
-            backup_type: BackupType::PreRestore,
-            ..BackupOptions::default()
+    service.set_maintenance(true);
+    let result = async {
+        cancel_running_jobs(service.database()).await?;
+        let _gate = match service.gate() {
+            Some(gate) => Some(
+                tokio::time::timeout(
+                    service.restore_quiet_timeout(),
+                    gate.clone().acquire_exclusive(),
+                )
+                .await
+                .map_err(|_| {
+                    BackupError::Conflict("等待写操作与任务结束超时，请稍后重试恢复".to_owned())
+                })?,
+            ),
+            None => None,
+        };
+        if read_journal(&paths)?.is_some() {
+            return Err(BackupError::Conflict("已有待完成的恢复".to_owned()));
+        }
+        let pre_restore = service
+            .create_inner(BackupOptions {
+                backup_type: BackupType::PreRestore,
+                ..BackupOptions::default()
+            })
+            .await?;
+        let preserved_audit = read_audit_rows(service.database()).await?;
+        let staging_rel = format!("data/.restore-staging/{}", Uuid::new_v4());
+        let staging_dir = paths.root().join(&staging_rel);
+        let staging_result = async {
+            extract_archive(&archive_path, &staging_dir, &manifest, &included_areas)?;
+            prepare_staging_database(&staging_dir.join(BACKUP_DATABASE_FILE), current_version).await
+        }
+        .await;
+        let has_ai_keys = match staging_result {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(error);
+            }
+        };
+        let warnings = if has_ai_keys {
+            let backup_fingerprint = manifest.master_key_fingerprint.as_deref();
+            let current_fingerprint = master_key_fingerprint(&paths);
+            if backup_fingerprint.is_some() && backup_fingerprint == current_fingerprint.as_deref()
+            {
+                Vec::new()
+            } else {
+                vec!["ai_keys_require_reentry".to_owned()]
+            }
+        } else {
+            Vec::new()
+        };
+        let journal = RestoreJournal {
+            phase: "ready".to_owned(),
+            backup_id: record.id.clone(),
+            target_filename: record.filename.clone(),
+            pre_restore_backup_id: Some(pre_restore.id.clone()),
+            pre_restore_filename: Some(pre_restore.filename.clone()),
+            staging_dir: staging_rel,
+            included_areas,
+            excluded_areas: manifest.excluded_areas.clone().unwrap_or_default(),
+            preserved_audit,
+            master_key_present: paths.master_key_path().is_file(),
+            master_key_fingerprint: master_key_fingerprint(&paths),
+            warnings: warnings.clone(),
+            error: None,
+            created_at: now_ms(),
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            schema_version: current_version,
+        };
+        write_journal(&paths, &journal)?;
+        Ok(RestorePrepareResult {
+            backup_id: record.id,
+            pre_restore_backup_id: Some(pre_restore.id),
+            restart_required: true,
+            warnings,
         })
-        .await?;
-    let preserved_audit = read_audit_rows(service.database()).await?;
-    let staging_rel = format!("data/.restore-staging/{}", Uuid::new_v4());
-    let staging_dir = paths.root().join(&staging_rel);
-    let staging_result = async {
-        extract_archive(&archive_path, &staging_dir, &manifest, &included_areas)?;
-        prepare_staging_database(&staging_dir.join(BACKUP_DATABASE_FILE), current_version).await
     }
     .await;
-    let has_ai_keys = match staging_result {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&staging_dir);
-            return Err(error);
-        }
-    };
-    let warnings = if has_ai_keys && !paths.master_key_path().is_file() {
-        vec!["ai_keys_require_reentry".to_owned()]
-    } else {
-        Vec::new()
-    };
-    let journal = RestoreJournal {
-        phase: "ready".to_owned(),
-        backup_id: record.id.clone(),
-        target_filename: record.filename.clone(),
-        pre_restore_backup_id: Some(pre_restore.id.clone()),
-        pre_restore_filename: Some(pre_restore.filename.clone()),
-        staging_dir: staging_rel,
-        included_areas,
-        excluded_areas: manifest.excluded_areas.clone().unwrap_or_default(),
-        preserved_audit,
-        master_key_present: paths.master_key_path().is_file(),
-        master_key_fingerprint: master_key_fingerprint(&paths),
-        warnings: warnings.clone(),
-        error: None,
-        created_at: now_ms(),
-        app_version: env!("CARGO_PKG_VERSION").to_owned(),
-        schema_version: current_version,
-    };
-    write_journal(&paths, &journal)?;
-    service.set_maintenance(true);
-    Ok(RestorePrepareResult {
-        backup_id: record.id,
-        pre_restore_backup_id: Some(pre_restore.id),
-        restart_required: true,
-        warnings,
-    })
+    if result.is_err() {
+        service.set_maintenance(false);
+    }
+    result
 }
 
 pub async fn complete_pending_restore(

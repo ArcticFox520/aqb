@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use aqb_api::router;
+use aqb_application::Application;
 use aqb_infrastructure::bootstrap::build_application;
 use aqb_infrastructure::{DataPaths, Database};
 use axum::body::Body;
@@ -13,6 +16,7 @@ struct ApiHarness {
     _temp: tempfile::TempDir,
     app: Router,
     paths: DataPaths,
+    application: Arc<Application>,
 }
 
 async fn setup() -> ApiHarness {
@@ -26,10 +30,12 @@ async fn setup() -> ApiHarness {
     let runtime = build_application(paths.clone(), database)
         .await
         .expect("runtime");
+    let application = runtime.application.clone();
     ApiHarness {
         _temp: temp,
         app: router(runtime.application),
         paths,
+        application,
     }
 }
 
@@ -183,6 +189,10 @@ async fn backup_api_manages_downloads_restore_and_sanitizes_paths() {
     assert_eq!(prepared["data"]["restart_required"], json!(true));
     assert!(prepared["data"]["pre_restore_backup_id"].is_string());
     assert!(!raw.contains(&root), "restore response leaked root path");
+    assert!(
+        harness.application.shutdown_requested(),
+        "restore prepare must request server shutdown"
+    );
 
     let (status, restore_status, _) =
         call(&app, Method::GET, "/api/v1/backups/restore/status", None).await;

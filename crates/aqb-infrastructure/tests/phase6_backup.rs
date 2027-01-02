@@ -5,15 +5,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aqb_application::ops::OperationGate;
-use aqb_application::repositories::{BackupRepository, SettingsRepository};
+use aqb_application::repositories::{BackupRepository, JobRepository, SettingsRepository};
 use aqb_common::now_ms;
-use aqb_domain::{BackupStatus, BackupType, NewBackupRecord};
+use aqb_domain::{BackupStatus, BackupType, JobKind, NewBackupRecord, NewJob};
 use aqb_infrastructure::backup::{
     BackupError, BackupManifest, BackupOptions, BackupScheduler, BackupService,
     BACKUP_DATABASE_FILE, BACKUP_FORMAT_VERSION, BACKUP_MANIFEST_FILE,
 };
-use aqb_infrastructure::repositories::{SqliteBackupRepository, SqliteSettingsRepository};
-use aqb_infrastructure::{DataPaths, Database};
+use aqb_infrastructure::bootstrap::bootstrap_runtime;
+use aqb_infrastructure::repositories::{
+    SqliteBackupRepository, SqliteJobRepository, SqliteSettingsRepository,
+};
+use aqb_infrastructure::runtime_lock::DataRootLock;
+use aqb_infrastructure::{DataPaths, Database, StorageError};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
@@ -46,6 +50,37 @@ fn read_archive_entry(path: &std::path::Path, name: &str) -> Vec<u8> {
 
 fn read_manifest(path: &std::path::Path) -> BackupManifest {
     serde_json::from_slice(&read_archive_entry(path, BACKUP_MANIFEST_FILE)).expect("manifest")
+}
+
+fn rewrite_archive_manifest(archive: &std::path::Path, mut mutate: impl FnMut(&mut Value)) {
+    let file = File::open(archive).expect("open archive");
+    let mut zip = ZipArchive::new(file).expect("zip");
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).expect("entry");
+        let name = entry.name().expect("name").to_string();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).expect("read");
+        entries.push((name, bytes));
+    }
+    drop(zip);
+    let temp = archive.with_extension("rewrite");
+    {
+        let out = File::create(&temp).expect("create");
+        let mut writer = ZipWriter::new(out);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, mut bytes) in entries {
+            if name == BACKUP_MANIFEST_FILE {
+                let mut manifest: Value = serde_json::from_slice(&bytes).expect("manifest");
+                mutate(&mut manifest);
+                bytes = serde_json::to_vec_pretty(&manifest).expect("manifest json");
+            }
+            writer.start_file(name, options).expect("entry");
+            writer.write_all(&bytes).expect("write");
+        }
+        writer.finish().expect("finish");
+    }
+    fs::rename(&temp, archive).expect("replace archive");
 }
 
 fn archive_names(path: &std::path::Path) -> Vec<String> {
@@ -853,6 +888,158 @@ async fn retention_and_scheduler_prune_regular_backups_and_keep_pre_restore() {
 }
 
 #[tokio::test]
+async fn restore_prepare_requests_cancellation_for_running_jobs() {
+    let (_temp, paths, database) = initialized().await;
+    let service = BackupService::new(database.clone(), paths.clone());
+    let record = service
+        .create(BackupOptions::default())
+        .await
+        .expect("backup");
+    let jobs = SqliteJobRepository::new(database);
+    let job = jobs
+        .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+        .await
+        .expect("enqueue");
+    let now = now_ms();
+    let claimed = jobs
+        .claim_next("worker-1", now + 10_000, now)
+        .await
+        .expect("claim")
+        .expect("claimed job");
+    assert_eq!(claimed.id, job.id);
+    let prepared = service
+        .restore_prepare(&record.id)
+        .await
+        .expect("prepare restore");
+    assert!(prepared.restart_required);
+    let updated = jobs
+        .get(&job.id)
+        .await
+        .expect("job")
+        .expect("running job still present");
+    assert!(updated.cancel_requested);
+}
+
+#[tokio::test]
+async fn restore_prepare_times_out_when_writers_do_not_quiet() {
+    let (_temp, paths, database) = initialized().await;
+    let gate = OperationGate::new();
+    let maintenance = Arc::new(AtomicBool::new(false));
+    let service = BackupService::new(database.clone(), paths.clone())
+        .with_gate(gate.clone())
+        .with_maintenance(maintenance.clone())
+        .with_restore_quiet_timeout(Duration::from_millis(50));
+    let record = service
+        .create(BackupOptions::default())
+        .await
+        .expect("backup");
+    let shared = gate.clone().acquire_shared().await;
+    let result = service.restore_prepare(&record.id).await;
+    assert!(
+        matches!(result, Err(BackupError::Conflict(_))),
+        "{result:?}"
+    );
+    assert!(!maintenance.load(Ordering::SeqCst));
+    assert!(!paths.restore_journal_path().exists());
+    let repo = SqliteBackupRepository::new(database);
+    let records = repo.list(50, false).await.expect("records");
+    assert!(records
+        .iter()
+        .all(|record| record.backup_type != BackupType::PreRestore));
+    drop(shared);
+    let prepared = service
+        .restore_prepare(&record.id)
+        .await
+        .expect("retry succeeds");
+    assert!(prepared.restart_required);
+    assert!(maintenance.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn restore_compares_master_key_fingerprints_and_handles_old_archives() {
+    let (_temp_a, paths_a, database_a) = initialized().await;
+    write_file(&paths_a, "secrets", "master.key", b"key-a");
+    sqlx::query(
+        "INSERT INTO ai_providers \
+         (id, name, base_url, api_key_ciphertext, api_key_hint, timeout_seconds, max_retries, \
+          created_at, updated_at) \
+         VALUES ('provider-1', 'Provider', 'http://127.0.0.1:1/v1', 'ciphertext', '1234', 5, 0, 1, 1)",
+    )
+    .execute(database_a.pool())
+    .await
+    .expect("provider");
+    let service_a = BackupService::new(database_a, paths_a.clone());
+    let record = service_a
+        .create(BackupOptions::default())
+        .await
+        .expect("backup");
+    let archive = paths_a.backups_dir().join(&record.filename);
+    let manifest = read_manifest(&archive);
+    assert!(manifest.master_key_fingerprint.is_some());
+    let _ = manifest;
+
+    let (_temp_same, paths_same, database_same) = initialized().await;
+    write_file(&paths_same, "secrets", "master.key", b"key-a");
+    let copied = paths_same.backups_dir().join(&record.filename);
+    fs::copy(&archive, &copied).expect("copy archive");
+    let bytes = fs::read(&copied).expect("read archive");
+    let id =
+        insert_backup_record(&database_same, &record.filename, &bytes, BackupType::Manual).await;
+    let service_same = BackupService::new(database_same, paths_same);
+    let prepared = service_same
+        .restore_prepare(&id)
+        .await
+        .expect("prepare same key");
+    assert!(prepared.warnings.is_empty(), "{:?}", prepared.warnings);
+
+    let (_temp_diff, paths_diff, database_diff) = initialized().await;
+    write_file(&paths_diff, "secrets", "master.key", b"key-b");
+    let copied = paths_diff.backups_dir().join(&record.filename);
+    fs::copy(&archive, &copied).expect("copy archive");
+    let bytes = fs::read(&copied).expect("read archive");
+    let id =
+        insert_backup_record(&database_diff, &record.filename, &bytes, BackupType::Manual).await;
+    let service_diff = BackupService::new(database_diff, paths_diff);
+    let prepared = service_diff
+        .restore_prepare(&id)
+        .await
+        .expect("prepare different key");
+    assert!(
+        prepared
+            .warnings
+            .contains(&"ai_keys_require_reentry".to_owned()),
+        "{:?}",
+        prepared.warnings
+    );
+
+    let (_temp_old, paths_old, database_old) = initialized().await;
+    write_file(&paths_old, "secrets", "master.key", b"key-a");
+    let copied = paths_old.backups_dir().join(&record.filename);
+    fs::copy(&archive, &copied).expect("copy archive");
+    rewrite_archive_manifest(&copied, |manifest| {
+        manifest
+            .as_object_mut()
+            .expect("manifest object")
+            .remove("master_key_fingerprint");
+    });
+    let bytes = fs::read(&copied).expect("read archive");
+    let id =
+        insert_backup_record(&database_old, &record.filename, &bytes, BackupType::Manual).await;
+    let service_old = BackupService::new(database_old, paths_old);
+    let prepared = service_old
+        .restore_prepare(&id)
+        .await
+        .expect("prepare old archive");
+    assert!(
+        prepared
+            .warnings
+            .contains(&"ai_keys_require_reentry".to_owned()),
+        "{:?}",
+        prepared.warnings
+    );
+}
+
+#[tokio::test]
 async fn cross_install_restore_warns_when_ai_keys_need_reentry() {
     let (_temp_a, paths_a, database_a) = initialized().await;
     write_file(&paths_a, "secrets", "master.key", b"key-a");
@@ -901,6 +1088,38 @@ async fn cross_install_restore_warns_when_ai_keys_need_reentry() {
         .expect("warnings")
         .contains(&json!("ai_keys_require_reentry")));
     let _ = manifest;
+}
+
+#[tokio::test]
+async fn pending_restore_waits_for_the_data_root_instance_lock() {
+    let (_temp, paths, database) = initialized().await;
+    let service = BackupService::new(database.clone(), paths.clone());
+    let record = service
+        .create(BackupOptions::default())
+        .await
+        .expect("target backup");
+    let prepared = service.restore_prepare(&record.id).await.expect("prepare");
+    assert!(prepared.restart_required);
+    assert!(paths.restore_journal_path().is_file());
+    database.pool().close().await;
+    drop(service);
+
+    let lock = DataRootLock::acquire(&paths).expect("hold instance lock");
+    let blocked = bootstrap_runtime(paths.clone()).await;
+    assert!(matches!(blocked, Err(StorageError::DataRootLocked)));
+    assert!(paths.restore_journal_path().is_file());
+    assert!(
+        !paths.restore_history_path().exists(),
+        "a locked bootstrap must not complete the restore"
+    );
+    drop(lock);
+
+    let runtime = bootstrap_runtime(paths.clone())
+        .await
+        .expect("bootstrap completes restore after lock release");
+    assert!(!paths.restore_journal_path().exists());
+    let status = runtime.backups.restore_status().await.expect("status");
+    assert_eq!(status.phase, "completed");
 }
 
 #[tokio::test]

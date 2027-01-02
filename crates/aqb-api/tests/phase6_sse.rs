@@ -334,3 +334,39 @@ async fn sse_replays_after_last_event_id_and_validates_requests() {
     let body = error_body(response).await;
     assert_eq!(body["code"], json!(40401));
 }
+
+#[tokio::test]
+async fn sse_resets_an_impossible_last_event_id_to_a_fresh_snapshot() {
+    let harness = setup().await;
+    let job_id = enqueue(&harness, json!({"path": "/tmp/secret-file"})).await;
+    let claimed = harness
+        .repository
+        .claim_next("worker-1", 10_000, 1_000)
+        .await
+        .unwrap()
+        .expect("claim");
+    harness
+        .repository
+        .complete(
+            &job_id,
+            "worker-1",
+            claimed.attempt,
+            JobStatus::Succeeded,
+            None,
+            1_300,
+        )
+        .await
+        .unwrap();
+    // Simulate a client reconnecting with a cursor from a newer database after
+    // restoring an older backup whose job_events ids are smaller.
+    let response = sse_request(&harness.app, &job_id, Some("999999"), "").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let snapshot = next_frame(&mut body, Duration::from_secs(2))
+        .await
+        .expect("snapshot after impossible cursor");
+    assert!(snapshot.contains("event: snapshot"), "{snapshot}");
+    assert!(snapshot.contains("\"status\":\"succeeded\""), "{snapshot}");
+    let (_, closed) = read_until_closed(&mut body, Duration::from_secs(5)).await;
+    assert!(closed, "terminal snapshot stream must close");
+}

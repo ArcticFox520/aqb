@@ -23,6 +23,7 @@ struct State {
 struct TestJobRepository {
     state: Arc<Mutex<State>>,
     heartbeats: Arc<AtomicUsize>,
+    reclaims: Arc<AtomicUsize>,
 }
 
 impl TestJobRepository {
@@ -43,6 +44,10 @@ impl TestJobRepository {
 
     fn heartbeat_count(&self) -> usize {
         self.heartbeats.load(Ordering::SeqCst)
+    }
+
+    fn reclaim_count(&self) -> usize {
+        self.reclaims.load(Ordering::SeqCst)
     }
 
     fn steal_job(&self, id: &str) {
@@ -352,6 +357,7 @@ impl JobRepository for TestJobRepository {
     }
 
     async fn reclaim_expired(&self, _now: i64) -> Result<Vec<Job>, RepositoryError> {
+        self.reclaims.fetch_add(1, Ordering::SeqCst);
         Ok(Vec::new())
     }
 
@@ -697,4 +703,33 @@ async fn worker_shutdown_waits_for_in_flight_job_and_stops_claiming() {
         .expect("worker task");
     assert_eq!(repo.job(&job.id).status, JobStatus::Succeeded);
     assert_eq!(repo.job(&second.id).status, JobStatus::Pending);
+}
+
+#[tokio::test]
+async fn worker_reclaim_skips_while_exclusive_permit_is_held() {
+    let repo = Arc::new(TestJobRepository::default());
+    let gate = OperationGate::new();
+    let mut dispatcher = JobDispatcher::new();
+    dispatcher.register(JobKind::Backup, Arc::new(SuccessHandler));
+    let mut worker_config = config();
+    worker_config.reclaim_interval = Duration::from_millis(20);
+    let worker = Arc::new(
+        JobWorker::new(repo.clone(), Arc::new(dispatcher), worker_config).with_gate(gate.clone()),
+    );
+    let guard = gate.clone().acquire_exclusive().await;
+    let (shutdown, receiver) = watch::channel(false);
+    let task = tokio::spawn({
+        let worker = worker.clone();
+        async move { worker.run_with_shutdown(receiver).await }
+    });
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(repo.reclaim_count(), 0);
+    drop(guard);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(repo.reclaim_count() > 0);
+    shutdown.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("worker stopped")
+        .expect("worker task");
 }

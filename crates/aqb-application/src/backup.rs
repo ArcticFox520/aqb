@@ -28,6 +28,7 @@ pub struct BackupView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default)]
 pub struct BackupFilter {
     pub backup_type: Option<String>,
     pub status: Option<String>,

@@ -10,9 +10,9 @@ use std::sync::RwLock;
 
 use aqb_common::{now_ms, AppError, ErrorCode};
 use aqb_security::{
-    constant_time_eq, is_loopback, is_origin_allowed, load_or_create_token, normalize_ip,
-    rotate_token, validate_allowed_origins, validate_token, CidrSet, RateLimitOutcome, RateLimiter,
-    TokenError, DEFAULT_LAN_CIDRS,
+    constant_time_eq, host_is_loopback, host_matches_allowed_origin, is_loopback,
+    is_origin_allowed, load_or_create_token, normalize_ip, rotate_token, validate_allowed_origins,
+    validate_token, CidrSet, RateLimitOutcome, RateLimiter, TokenError, DEFAULT_LAN_CIDRS,
 };
 use axum::extract::{ConnectInfo, Extension, Request as AxumRequest, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_LENGTH, HOST, ORIGIN, RETRY_AFTER};
@@ -114,6 +114,7 @@ impl LanSecurity {
         };
         let cidrs = CidrSet::parse(&lan_cidrs)
             .map_err(|error| SecuritySetupError::InvalidCidr(error.to_string()))?;
+        let explicit_token = config.token.is_some();
         let token = match config.token.as_deref() {
             Some(token) => {
                 let token = token.trim();
@@ -143,7 +144,9 @@ impl LanSecurity {
         Ok(Self {
             lan_enabled: config.lan_enabled,
             token: RwLock::new(token),
-            token_path,
+            // A token supplied by environment/CLI is fixed for the lifetime of
+            // the configuration; rotating a file could not survive a restart.
+            token_path: if explicit_token { None } else { token_path },
             allowed_origins,
             cidrs,
             lan_cidrs,
@@ -212,6 +215,10 @@ impl LanSecurity {
 
     pub fn origin_allowed(&self, origin: &str, host: Option<&str>) -> bool {
         is_origin_allowed(origin, host, &self.allowed_origins)
+    }
+
+    pub fn host_allowed(&self, host: &str) -> bool {
+        host_is_loopback(host) || host_matches_allowed_origin(host, &self.allowed_origins)
     }
 
     pub fn check_rate(&self, peer: IpAddr, upload: bool) -> RateLimitOutcome {
@@ -443,6 +450,19 @@ fn is_write_method(method: &Method) -> bool {
     )
 }
 
+fn is_public_static_request(method: &Method, path: &str) -> bool {
+    matches!(*method, Method::GET | Method::HEAD) && !path.starts_with("/api/") && path != "/api"
+}
+
+/// GET routes that may persist derived state (statistics cache repair and
+/// missing-export cleanup) are gated like writes while a backup/restore holds
+/// the exclusive permit or maintenance is active.
+fn is_gated_read(method: &Method, path: &str) -> bool {
+    method == Method::GET
+        && (path.starts_with("/api/v1/statistics")
+            || (path.starts_with("/api/v1/exports/") && path.ends_with("/download")))
+}
+
 fn is_restore_prepare_route(method: &Method, path: &str) -> bool {
     method == Method::POST && path.starts_with("/api/v1/backups/") && path.ends_with("/restore")
 }
@@ -597,6 +617,50 @@ pub(crate) async fn middleware(
         );
     }
 
+    let host = match request.headers().get(HOST) {
+        None => None,
+        Some(value) => match value.to_str() {
+            Ok(host) => Some(host.to_owned()),
+            Err(_) => {
+                return deny(
+                    &security,
+                    &RequestId(request_id),
+                    peer,
+                    &method,
+                    &path,
+                    StatusCode::FORBIDDEN,
+                    ErrorCode::Forbidden,
+                    "禁止访问",
+                    "host_denied",
+                    "invalid_host",
+                )
+            }
+        },
+    };
+    // Loopback requests must not trust an arbitrary Host header: otherwise a
+    // DNS-rebinding page could look same-origin with its own hostname and reach
+    // local-only management endpoints (including the LAN token).
+    if loopback {
+        if let Some(host) = host.as_deref() {
+            let trusted =
+                security.host_allowed(host) && (!is_local_only(&path) || host_is_loopback(host));
+            if !trusted {
+                return deny(
+                    &security,
+                    &RequestId(request_id),
+                    peer,
+                    &method,
+                    &path,
+                    StatusCode::FORBIDDEN,
+                    ErrorCode::Forbidden,
+                    "禁止访问",
+                    "host_denied",
+                    "host",
+                );
+            }
+        }
+    }
+
     let origin = request
         .headers()
         .get(ORIGIN)
@@ -620,11 +684,7 @@ pub(crate) async fn middleware(
         None => None,
     };
     if let Some(origin) = origin.as_deref() {
-        let host = request
-            .headers()
-            .get(HOST)
-            .and_then(|value| value.to_str().ok());
-        if !security.origin_allowed(origin, host) {
+        if !security.origin_allowed(origin, host.as_deref()) {
             return deny(
                 &security,
                 &RequestId(request_id),
@@ -643,7 +703,7 @@ pub(crate) async fn middleware(
         }
     }
 
-    if !loopback {
+    if !loopback && !is_public_static_request(&method, &path) {
         let candidate = bearer_token(request.headers());
         if !security.check_token(candidate) {
             let reason = if candidate.is_some() {
@@ -714,7 +774,7 @@ pub(crate) async fn middleware(
         }
     }
 
-    if is_write_method(&method)
+    if (is_write_method(&method) || is_gated_read(&method, &path))
         && state.application().is_maintenance()
         && !is_restore_prepare_route(&method, &path)
     {
@@ -732,7 +792,9 @@ pub(crate) async fn middleware(
         );
     }
 
-    let write_guard = if is_write_method(&method) && !is_exclusive_route(&method, &path) {
+    let write_guard = if (is_write_method(&method) && !is_exclusive_route(&method, &path))
+        || is_gated_read(&method, &path)
+    {
         match state.application().gate().try_shared() {
             Some(guard) => Some(guard),
             None => {

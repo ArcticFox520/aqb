@@ -52,6 +52,8 @@ pub struct Application {
     transfers: Option<Arc<dyn TransferApplication>>,
     gate: OperationGate,
     maintenance: Arc<AtomicBool>,
+    shutdown_requested: Arc<AtomicBool>,
+    shutdown_notify: Arc<tokio::sync::Notify>,
 }
 
 impl fmt::Debug for Application {
@@ -90,6 +92,8 @@ impl Application {
             transfers: None,
             gate: OperationGate::new(),
             maintenance: Arc::new(AtomicBool::new(false)),
+            shutdown_requested: Arc::new(AtomicBool::new(false)),
+            shutdown_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -160,6 +164,30 @@ impl Application {
 
     pub fn maintenance_flag(&self) -> Arc<AtomicBool> {
         self.maintenance.clone()
+    }
+
+    /// Request a coordinated server shutdown after the current response (used
+    /// after a restore has been prepared and the process must restart).
+    pub fn request_shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.shutdown_notify.notify_waiters();
+    }
+
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested.load(Ordering::SeqCst)
+    }
+
+    pub async fn wait_for_shutdown(&self) {
+        loop {
+            if self.shutdown_requested.load(Ordering::SeqCst) {
+                return;
+            }
+            let notified = self.shutdown_notify.notified();
+            if self.shutdown_requested.load(Ordering::SeqCst) {
+                return;
+            }
+            notified.await;
+        }
     }
 
     pub fn gate(&self) -> &OperationGate {

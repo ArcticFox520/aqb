@@ -53,13 +53,56 @@ pub fn validate_allowed_origins(values: &[String]) -> Result<Vec<String>, Origin
     Ok(origins)
 }
 
-fn host_origin(host: &str) -> Option<String> {
+fn host_url(host: &str) -> Option<Url> {
     let candidate = host.trim();
-    if candidate.is_empty() || candidate.contains('/') || candidate.contains('@') {
+    if candidate.is_empty()
+        || candidate.contains('/')
+        || candidate.contains('@')
+        || candidate.contains('\\')
+        || candidate.contains('?')
+        || candidate.contains('#')
+    {
         return None;
     }
     let url = Url::parse(&format!("http://{candidate}")).ok()?;
-    Some(url.origin().ascii_serialization())
+    if url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(url)
+}
+
+fn host_origin(host: &str) -> Option<String> {
+    Some(host_url(host)?.origin().ascii_serialization())
+}
+
+/// Return true when a Host header names a loopback host (`localhost`, a
+/// loopback IPv4 address or `::1`), optionally with a port.
+pub fn host_is_loopback(host: &str) -> bool {
+    let Some(url) = host_url(host) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    }
+}
+
+/// Return true when a Host header matches the host (and port) of one of the
+/// explicitly configured allowed origins.
+pub fn host_matches_allowed_origin(host: &str, allowed_origins: &[String]) -> bool {
+    let Some(origin) = host_origin(host) else {
+        return false;
+    };
+    allowed_origins
+        .iter()
+        .any(|allowed| normalize_origin(allowed).as_deref() == Some(origin.as_str()))
 }
 
 /// Return true when the `Origin` is same-origin with `host` or exactly matches

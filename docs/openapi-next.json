@@ -16224,34 +16224,34 @@
       },
       "BackupFilter": {
         "type": "object",
-        "required": [
-          "include_deleted",
-          "page",
-          "page_size"
-        ],
         "properties": {
           "backup_type": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "default": null
           },
           "include_deleted": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "page": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "default": 1
           },
           "page_size": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "default": 20
           },
           "status": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "default": null
           }
         }
       },

@@ -136,8 +136,15 @@ impl JobWorker {
             }
             let now = tokio::time::Instant::now();
             if now >= next_reclaim {
-                if let Err(error) = self.reclaim_expired().await {
-                    tracing::error!(%error, "reclaim expired jobs failed");
+                let reclaim_guard = match &self.gate {
+                    Some(gate) => gate.try_shared(),
+                    None => None,
+                };
+                let gate_available = self.gate.is_none() || reclaim_guard.is_some();
+                if gate_available && !self.is_maintenance() {
+                    if let Err(error) = self.reclaim_expired().await {
+                        tracing::error!(%error, "reclaim expired jobs failed");
+                    }
                 }
                 next_reclaim = now + self.config.reclaim_interval;
             }

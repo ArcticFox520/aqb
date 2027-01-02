@@ -13,7 +13,7 @@ pub mod commands_transfers;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use aqb_infrastructure::bootstrap::{bootstrap_runtime, AppRuntime};
+use aqb_infrastructure::bootstrap::{bootstrap_runtime_with_runtime_info, AppRuntime};
 use aqb_infrastructure::{DataPaths, Database, StorageError};
 use commands::DesktopState;
 use tauri::Manager;
@@ -21,7 +21,9 @@ use tauri::Manager;
 /// Bootstrap the desktop state from its own app-data directory.
 pub fn initialize_desktop_runtime(root: &Path) -> Result<AppRuntime, StorageError> {
     let paths = DataPaths::new(root);
-    tauri::async_runtime::block_on(bootstrap_runtime(paths))
+    tauri::async_runtime::block_on(bootstrap_runtime_with_runtime_info(
+        paths, "desktop", "loopback",
+    ))
 }
 
 /// Bootstrap only the desktop state (commands/tests that do not start a worker).

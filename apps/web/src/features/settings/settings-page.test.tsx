@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AqbClientProvider } from '@/components/aqb-client-provider'
-import type { AqbClient } from '@/lib/api-contract'
+import { AqbClientError, type AqbClient } from '@/lib/api-contract'
 import {
   makeMockClient,
   mockDocumentCapabilities,
@@ -196,4 +196,30 @@ describe('SettingsPage', () => {
     expect(screen.getByText('此浏览器未保存')).toBeInTheDocument()
     expect(window.localStorage.getItem('aqb-next.lan-token')).toBeNull()
     expect(screen.queryByTestId('lan-token-value')).not.toBeInTheDocument()
+  })
+
+
+  it('keeps the LAN client token input available when local-only status is forbidden', async () => {
+    renderSettings(
+      makeMockClient({
+        security: {
+          lanStatus: vi
+            .fn()
+            .mockRejectedValue(
+              new AqbClientError('禁止访问', { code: 40301, status: 403 }),
+            ),
+        },
+      }),
+    )
+
+    expect(
+      await screen.findByText(/无法获取本机 LAN 安全状态/),
+    ).toBeInTheDocument()
+    const tokenInput = screen.getByLabelText('LAN 客户端 Token')
+    await userEvent.type(tokenInput, 'lan-client-token')
+    await userEvent.click(screen.getByRole('button', { name: '保存 Token' }))
+    expect(screen.getByText('此浏览器已保存')).toBeInTheDocument()
+    expect(window.localStorage.getItem('aqb-next.lan-token')).toBe(
+      'lan-client-token',
+    )
   })

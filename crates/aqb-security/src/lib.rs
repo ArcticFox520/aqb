@@ -6,7 +6,10 @@ pub mod rate_limit;
 pub mod token;
 
 pub use cidr::{is_loopback, normalize_ip, Cidr, CidrError, CidrSet, DEFAULT_LAN_CIDRS};
-pub use origin::{is_origin_allowed, normalize_origin, validate_allowed_origins, OriginError};
+pub use origin::{
+    host_is_loopback, host_matches_allowed_origin, is_origin_allowed, normalize_origin,
+    validate_allowed_origins, OriginError,
+};
 pub use rate_limit::{RateLimitOutcome, RateLimiter};
 pub use token::{
     constant_time_eq, generate_token, load_or_create_token, load_token, rotate_token,

@@ -84,6 +84,8 @@ pub struct BackupManifest {
     pub includes_uploads: bool,
     pub includes_documents: bool,
     #[serde(default)]
+    pub master_key_fingerprint: Option<String>,
+    #[serde(default)]
     pub backup_id: Option<String>,
     #[serde(default)]
     pub backup_type: Option<String>,
@@ -130,6 +132,7 @@ pub struct BackupService {
     gate: Option<OperationGate>,
     settings: Option<Arc<dyn SettingsRepository>>,
     maintenance: Option<Arc<AtomicBool>>,
+    restore_quiet_timeout: Duration,
 }
 
 impl BackupService {
@@ -140,6 +143,7 @@ impl BackupService {
             gate: None,
             settings: None,
             maintenance: None,
+            restore_quiet_timeout: Duration::from_secs(30),
         }
     }
 
@@ -156,6 +160,16 @@ impl BackupService {
     pub fn with_maintenance(mut self, maintenance: Arc<AtomicBool>) -> Self {
         self.maintenance = Some(maintenance);
         self
+    }
+
+    /// Maximum time `restore_prepare` waits for active writers/jobs to finish.
+    pub fn with_restore_quiet_timeout(mut self, timeout: Duration) -> Self {
+        self.restore_quiet_timeout = timeout;
+        self
+    }
+
+    pub(crate) fn restore_quiet_timeout(&self) -> Duration {
+        self.restore_quiet_timeout
     }
 
     pub fn is_maintenance(&self) -> bool {
@@ -416,6 +430,7 @@ impl BackupService {
                 database_sha256,
                 includes_uploads: options.include_uploads,
                 includes_documents: options.include_documents,
+                master_key_fingerprint: master_key_fingerprint(&self.paths),
                 backup_id: Some(record.id.clone()),
                 backup_type: Some(options.backup_type.as_str().to_owned()),
                 included_areas: Some(included_areas),
@@ -1023,6 +1038,13 @@ fn file_size_and_hash(path: &Path) -> Result<(u64, String), BackupError> {
         size_bytes += read as u64;
     }
     Ok((size_bytes, hex::encode(hasher.finalize())))
+}
+
+/// SHA-256 fingerprint of the local master key, or `None` when no key exists.
+/// Only the digest enters backup manifests; the key itself is never included.
+pub(crate) fn master_key_fingerprint(paths: &DataPaths) -> Option<String> {
+    let bytes = fs::read(paths.master_key_path()).ok()?;
+    Some(hex::encode(Sha256::digest(&bytes)))
 }
 
 fn sync_directory(directory: &Path) -> Result<(), BackupError> {

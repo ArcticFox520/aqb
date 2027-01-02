@@ -92,6 +92,16 @@ impl ExamExpirySweeper {
     pub async fn sweep_once(
         &self,
     ) -> Result<aqb_application::learning::SweepExpiredExamsResult, aqb_common::AppError> {
+        if self.application.is_maintenance() {
+            return Ok(Default::default());
+        }
+        let _guard = match self.application.gate().try_shared() {
+            Some(guard) => guard,
+            None => return Ok(Default::default()),
+        };
+        if self.application.is_maintenance() {
+            return Ok(Default::default());
+        }
         let learning = self.application.learning()?;
         learning.sweep_expired_exams().await.map_err(Into::into)
     }
@@ -137,10 +147,12 @@ pub async fn bootstrap_runtime_with_runtime_info(
     security_mode: &str,
 ) -> Result<AppRuntime, StorageError> {
     paths.ensure()?;
+    // The instance lock must be held before any restore/reconciliation step so
+    // a second process cannot replace the database while the first is running.
+    let data_root_lock = Arc::new(DataRootLock::acquire(&paths)?);
     crate::restore::complete_pending_restore(&paths)
         .await
         .map_err(|error| StorageError::Restore(error.to_string()))?;
-    let data_root_lock = Arc::new(DataRootLock::acquire(&paths)?);
     let database = Database::connect(&paths.database_path()).await?;
     database.migrate().await?;
     crate::restore::reconcile_startup(&database, &paths)

@@ -129,7 +129,11 @@ async fn run_event_stream(
     sender: mpsc::Sender<Result<Event, Infallible>>,
     mut cursor: i64,
     snapshot: bool,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
+    if *shutdown.borrow() {
+        return;
+    }
     if snapshot {
         match build_snapshot(&service, &job_id).await {
             Ok((event, latest)) => {
@@ -146,6 +150,9 @@ async fn run_event_stream(
     }
 
     loop {
+        if *shutdown.borrow() {
+            return;
+        }
         if drain_events(&service, &job_id, &mut cursor, &sender)
             .await
             .is_err()
@@ -177,6 +184,11 @@ async fn run_event_stream(
         tokio::select! {
             _ = tokio::time::sleep(POLL_INTERVAL) => {}
             _ = sender.closed() => return,
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    return;
+                }
+            }
         }
     }
 }
@@ -226,7 +238,7 @@ pub(crate) async fn job_events(
         },
         None => None,
     };
-    let last_event_id = header_last.or(query_last);
+    let mut last_event_id = header_last.or(query_last);
     let force_snapshot = query
         .snapshot
         .as_deref()
@@ -239,11 +251,26 @@ pub(crate) async fn job_events(
     if let Err(error) = jobs.get(&id).await {
         return app_error_response(request_id, error.into());
     }
+    // A restored older database can have smaller event ids than a cursor held
+    // by a long-lived client. Never replay with an impossible future cursor:
+    // fall back to a fresh snapshot so the client receives the current state.
+    if let Some(cursor) = last_event_id {
+        let latest = match jobs.latest_event_id(&id).await {
+            Ok(value) => value.unwrap_or(0),
+            Err(error) => return app_error_response(request_id, error.into()),
+        };
+        if cursor > latest {
+            last_event_id = None;
+        }
+    }
 
     let snapshot = force_snapshot || last_event_id.is_none();
     let cursor = last_event_id.unwrap_or(0);
+    let shutdown = state.shutdown_receiver();
     let (sender, receiver) = mpsc::channel::<Result<Event, Infallible>>(64);
-    tokio::spawn(run_event_stream(jobs, id, sender, cursor, snapshot));
+    tokio::spawn(run_event_stream(
+        jobs, id, sender, cursor, snapshot, shutdown,
+    ));
 
     event_stream_response(receiver, HEARTBEAT_INTERVAL)
 }

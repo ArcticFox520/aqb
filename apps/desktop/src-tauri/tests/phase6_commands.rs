@@ -8,7 +8,7 @@ use aqb_desktop_lib::commands_backups::{
     backup_create_for, backup_delete_for, backup_get_for, backup_list_for, backup_restore_for,
     backup_restore_status_for,
 };
-use aqb_desktop_lib::commands_settings::settings_update_for;
+use aqb_desktop_lib::commands_settings::{settings_get_for, settings_update_for};
 use aqb_desktop_lib::{initialize_desktop_runtime, initialize_desktop_state, DesktopBackground};
 use serde_json::json;
 use tempfile::tempdir;
@@ -134,4 +134,24 @@ fn desktop_background_shutdown_stops_tasks_and_closes_database() {
     // A second shutdown is a no-op.
     tauri::async_runtime::block_on(background.shutdown());
     assert!(runtime.database.pool().is_closed());
+}
+
+#[test]
+fn partial_backup_filter_and_desktop_runtime_mode_are_supported() {
+    let temp = tempdir().expect("tempdir");
+    let root = temp.path().join("com.aqb.next-filter");
+    let state = initialize_desktop_state(&root).expect("desktop state");
+    let application = state.application();
+    let filter: BackupFilter = serde_json::from_value(json!({
+        "page": 1,
+        "page_size": 100
+    }))
+    .expect("partial backup filter");
+    let listed = tauri::async_runtime::block_on(backup_list_for(application, filter))
+        .expect("backup list accepts a partial filter");
+    assert_eq!(listed.total, 0);
+    let settings =
+        tauri::async_runtime::block_on(settings_get_for(application)).expect("settings view");
+    assert_eq!(settings.read_only.entry_mode, "desktop");
+    assert_eq!(settings.read_only.security_mode, "loopback");
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use aqb_api::router_with_security;
 use aqb_api::security::{LanSecurity, LanSecurityConfig};
 use aqb_application::Application;
-use aqb_security::{load_token, validate_token};
+use aqb_security::{generate_token, load_token, validate_token};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
@@ -608,4 +608,142 @@ async fn static_web_serves_spa_assets_with_safe_headers_and_protects_sensitive_p
         assert!(!String::from_utf8_lossy(&body).contains("should-not-leak"));
     }
     let _ = fixture.security;
+}
+
+#[tokio::test]
+async fn loopback_host_spoof_is_rejected_before_local_only_token_access() {
+    let fixture = fixture(lan_config(), None);
+    let token = fixture.security.token().expect("token");
+    let mut spoofed = request_with_header(
+        Method::GET,
+        "/api/v1/security/lan/token",
+        peer(LOOPBACK),
+        "origin",
+        "http://attacker.example:18990",
+    );
+    spoofed.headers_mut().insert(
+        header::HOST,
+        header::HeaderValue::from_static("attacker.example:18990"),
+    );
+    let rejected = send(&fixture.app, spoofed).await;
+    assert_eq!(rejected.0, StatusCode::FORBIDDEN);
+    let rejected_body = json_body(&rejected.2);
+    assert_eq!(rejected_body["code"], json!(40301));
+    assert!(!String::from_utf8_lossy(&rejected.2).contains(&token));
+
+    let mut trusted = request_with_header(
+        Method::GET,
+        "/api/v1/health",
+        peer(LOOPBACK),
+        "origin",
+        "http://127.0.0.1:8787",
+    );
+    trusted.headers_mut().insert(
+        header::HOST,
+        header::HeaderValue::from_static("127.0.0.1:8787"),
+    );
+    assert_eq!(send(&fixture.app, trusted).await.0, StatusCode::OK);
+    let log = read_security_log(&fixture.log_path);
+    assert!(log.iter().any(|entry| entry["event"] == "host_denied"));
+}
+
+#[tokio::test]
+async fn lan_static_assets_are_public_but_api_remains_token_protected() {
+    let temp = tempdir().expect("tempdir");
+    let web_dir = temp.path().join("web");
+    fs::create_dir_all(web_dir.join("assets")).expect("assets");
+    fs::write(
+        web_dir.join("index.html"),
+        b"<!doctype html><div id=root>AQB</div>",
+    )
+    .expect("index");
+    fs::write(web_dir.join("assets/app.js"), b"console.log('aqb')").expect("asset");
+    let fixture = fixture(lan_config(), Some(web_dir));
+    let token = fixture.security.token().expect("token");
+
+    let index = send(&fixture.app, request(Method::GET, "/", peer(LAN_PEER))).await;
+    assert_eq!(index.0, StatusCode::OK);
+    let asset = send(
+        &fixture.app,
+        request(Method::GET, "/assets/app.js", peer(LAN_PEER)),
+    )
+    .await;
+    assert_eq!(asset.0, StatusCode::OK);
+
+    let api_without = send(
+        &fixture.app,
+        request(Method::GET, "/api/v1/health", peer(LAN_PEER)),
+    )
+    .await;
+    assert_eq!(api_without.0, StatusCode::UNAUTHORIZED);
+    let api_with = send(
+        &fixture.app,
+        request_with_header(
+            Method::GET,
+            "/api/v1/health",
+            peer(LAN_PEER),
+            "authorization",
+            &format!("Bearer {token}"),
+        ),
+    )
+    .await;
+    assert_eq!(api_with.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn gated_reads_respect_exclusive_and_maintenance_modes() {
+    let fixture = fixture(LanSecurityConfig::default(), None);
+    let guard = fixture.application.gate().clone().acquire_exclusive().await;
+    for uri in [
+        "/api/v1/statistics/overview",
+        "/api/v1/exports/example/download",
+    ] {
+        let blocked = send(&fixture.app, request(Method::GET, uri, peer(LOOPBACK))).await;
+        assert_eq!(blocked.0, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert_eq!(json_body(&blocked.2)["code"], json!(50302), "{uri}");
+    }
+    drop(guard);
+    fixture
+        .application
+        .maintenance_flag()
+        .store(true, Ordering::SeqCst);
+    let blocked = send(
+        &fixture.app,
+        request(Method::GET, "/api/v1/statistics/overview", peer(LOOPBACK)),
+    )
+    .await;
+    assert_eq!(blocked.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json_body(&blocked.2)["code"], json!(50302));
+}
+
+#[tokio::test]
+async fn explicit_token_is_fixed_and_not_rotatable() {
+    let token = generate_token().expect("token");
+    let config = LanSecurityConfig {
+        lan_enabled: true,
+        token: Some(token.clone()),
+        ..LanSecurityConfig::default()
+    };
+    let fixture = fixture(config, None);
+    let status = send(
+        &fixture.app,
+        request(Method::GET, "/api/v1/security/lan/status", peer(LOOPBACK)),
+    )
+    .await;
+    assert_eq!(status.0, StatusCode::OK);
+    let status_body = json_body(&status.2);
+    assert_eq!(status_body["data"]["token_configured"], true);
+    assert_eq!(status_body["data"]["token_rotatable"], false);
+    let rotate = send(
+        &fixture.app,
+        request(
+            Method::POST,
+            "/api/v1/security/lan/token/rotate",
+            peer(LOOPBACK),
+        ),
+    )
+    .await;
+    assert_eq!(rotate.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(fixture.security.token().as_deref(), Some(token.as_str()));
+    assert!(!fixture.token_path.exists());
 }

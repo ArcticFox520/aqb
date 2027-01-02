@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aqb_api::router_with_security;
+use aqb_api::router_with_security_and_shutdown;
 use aqb_api::security::{LanSecurity, LanSecurityConfig};
 use aqb_infrastructure::bootstrap::{bootstrap_runtime_with_runtime_info, AppRuntime};
 use aqb_infrastructure::{DataPaths, ServerConfig};
@@ -85,6 +85,10 @@ async fn main() -> anyhow::Result<()> {
     let address = config.socket_addr()?;
     let paths = DataPaths::new(&config.data_dir);
     paths.ensure()?;
+    // Acquire the data-root instance lock (via runtime bootstrap) before
+    // loading/creating the LAN token so a second process cannot race token
+    // creation or pending restore completion.
+    let runtime = initialize_runtime(&config).await?;
     let security = initialize_security(&config, &paths)?;
     if !is_loopback(address.ip()) && !security.token_configured() {
         anyhow::bail!("LAN binding requires a configured bearer token");
@@ -102,8 +106,8 @@ async fn main() -> anyhow::Result<()> {
         }),
     );
 
-    let runtime = initialize_runtime(&config).await?;
     let application = runtime.application.clone();
+    let shutdown_application = application.clone();
     let worker = runtime.worker.clone();
     let worker_shutdown = runtime.shutdown_receiver();
     let worker_task = tokio::spawn(async move {
@@ -119,7 +123,12 @@ async fn main() -> anyhow::Result<()> {
     let scheduler_task = tokio::spawn(async move {
         scheduler.run_with_shutdown(scheduler_shutdown).await;
     });
-    let app = router_with_security(application, security, config.web_dir.clone());
+    let app = router_with_security_and_shutdown(
+        application,
+        security,
+        config.web_dir.clone(),
+        runtime.shutdown_sender(),
+    );
     let listener = TcpListener::bind(address).await?;
     info!(%address, "AQB Next server started");
 
@@ -129,7 +138,10 @@ async fn main() -> anyhow::Result<()> {
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
-        shutdown_signal().await;
+        tokio::select! {
+            _ = shutdown_signal() => {}
+            _ = shutdown_application.wait_for_shutdown() => {}
+        }
         let _ = shutdown_sender.send(true);
     })
     .await;
@@ -166,7 +178,7 @@ fn initialize_security(
     config: &ServerConfig,
     paths: &DataPaths,
 ) -> anyhow::Result<Arc<LanSecurity>> {
-    let token_path = if config.lan_enabled || config.lan_token.is_some() {
+    let token_path = if config.lan_enabled && config.lan_token.is_none() {
         Some(paths.secrets_dir().join(token_filename()))
     } else {
         None
@@ -232,9 +244,13 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
     use std::sync::atomic::Ordering;
+    use std::sync::Arc;
     use std::time::Duration;
 
+    use aqb_api::router_with_security_and_shutdown;
+    use aqb_api::security::LanSecurity;
     use aqb_application::repositories::JobRepository;
     use aqb_common::HealthStatus;
     use aqb_domain::{JobKind, JobStatus, NewJob};
@@ -243,8 +259,10 @@ mod tests {
     use aqb_infrastructure::{DataPaths, ServerConfig};
     use clap::Parser;
     use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
 
-    use super::{initialize_runtime, Args};
+    use super::{initialize_runtime, initialize_security, Args};
 
     #[test]
     fn cli_defaults_do_not_override_the_safe_configuration() {
@@ -307,6 +325,92 @@ mod tests {
             .expect("settings view");
         assert_eq!(settings.read_only.entry_mode, "server");
         assert_eq!(settings.read_only.security_mode, "lan");
+    }
+
+    #[tokio::test]
+    async fn active_sse_connection_does_not_block_graceful_shutdown() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = ServerConfig {
+            data_dir: temp.path().join("aqb-next-sse-shutdown"),
+            ..ServerConfig::default()
+        };
+        let runtime = initialize_runtime(&config).await.expect("runtime");
+        let jobs = SqliteJobRepository::new(runtime.database.clone());
+        let job = jobs
+            .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+            .await
+            .expect("enqueue");
+        let app = router_with_security_and_shutdown(
+            runtime.application.clone(),
+            Arc::new(LanSecurity::local_default()),
+            None,
+            runtime.shutdown_sender(),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let shutdown_application = runtime.application.clone();
+        let shutdown_sender = runtime.shutdown_sender();
+        let serve = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                shutdown_application.wait_for_shutdown().await;
+                let _ = shutdown_sender.send(true);
+            })
+            .await
+            .expect("serve");
+        });
+        let mut stream = TcpStream::connect(address).await.expect("connect");
+        let request = format!(
+            "GET /api/v1/jobs/{}/events HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n",
+            job.id
+        );
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("write request");
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 1024];
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let read = stream.read(&mut chunk).await.expect("read response");
+                assert!(read > 0, "connection closed before snapshot");
+                buffer.extend_from_slice(&chunk[..read]);
+                if String::from_utf8_lossy(&buffer).contains("event: snapshot") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("SSE snapshot before shutdown");
+        runtime.application.request_shutdown();
+        tokio::time::timeout(Duration::from_secs(3), serve)
+            .await
+            .expect("server stopped despite active SSE connection")
+            .expect("serve task");
+    }
+
+    #[test]
+    fn explicit_lan_token_is_fixed_and_does_not_create_a_token_file() {
+        let token = aqb_security::generate_token().expect("token");
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = ServerConfig {
+            data_dir: temp.path().join("aqb-next-explicit-token"),
+            lan_enabled: true,
+            lan_token: Some(token.clone()),
+            ..ServerConfig::default()
+        };
+        let paths = DataPaths::new(&config.data_dir);
+        paths.ensure().expect("paths");
+        let security = initialize_security(&config, &paths).expect("security");
+        assert!(security.token_configured());
+        assert!(!security.token_rotatable());
+        assert_eq!(security.token().as_deref(), Some(token.as_str()));
+        assert!(!paths.secrets_dir().join("lan.token").exists());
     }
 
     #[tokio::test]

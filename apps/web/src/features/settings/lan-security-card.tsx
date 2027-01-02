@@ -79,7 +79,8 @@ export function LanSecurityCard() {
     setStoredToken(trimmed)
     setTokenInput('')
     setActionError(null)
-    setActionMessage('已保存到当前浏览器。')
+    setActionMessage('已保存到当前浏览器，正在重新加载请求。')
+    void queryClient.invalidateQueries()
   }
 
   const clearToken = () => {
@@ -89,6 +90,7 @@ export function LanSecurityCard() {
     setTokenInput('')
     setActionError(null)
     setActionMessage('已清除当前浏览器保存的 Token。')
+    void queryClient.invalidateQueries()
   }
 
   const tauri = isTauriRuntime()
@@ -111,82 +113,90 @@ export function LanSecurityCard() {
             桌面端不运行局域网 HTTP 服务，因此不提供 LAN Token、Origin/CORS
             或限流配置。
           </p>
-        ) : statusQuery.isPending ? (
-          <Skeleton className="h-20 w-full" />
-        ) : statusQuery.isError ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-muted-foreground">
-              无法获取 LAN 安全状态：{messageOf(statusQuery.error)}
-            </p>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void statusQuery.refetch()}
-            >
-              重试
-            </Button>
-          </div>
-        ) : status ? (
+        ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={status.lan_enabled ? 'default' : 'outline'}>
-                LAN：{status.lan_enabled ? '已启用' : '未启用（仅回环）'}
-              </Badge>
-              <Badge
-                variant={status.token_configured ? 'default' : 'destructive'}
-              >
-                Token：{status.token_configured ? '已配置' : '未配置'}
-              </Badge>
-              <Badge variant="outline">
-                限流：{status.rate_limit_per_minute} 次/分钟
-              </Badge>
-              {status.local_only_management ? (
-                <Badge variant="outline">管理仅本机</Badge>
-              ) : null}
-            </div>
-            <dl className="grid gap-2 sm:grid-cols-2">
-              <div>
-                <dt className="text-muted-foreground">允许的 Origin</dt>
-                <dd>
-                  {status.allowed_origins.length > 0
-                    ? status.allowed_origins.join(', ')
-                    : '同源请求（同 Host）'}
-                </dd>
+            {statusQuery.isPending ? (
+              <Skeleton className="h-20 w-full" />
+            ) : statusQuery.isError ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-muted-foreground">
+                  无法获取本机 LAN 安全状态（LAN
+                  客户端无法访问本机管理接口；可先保存下方 Token 后重试）：
+                  {messageOf(statusQuery.error)}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void statusQuery.refetch()}
+                >
+                  重试
+                </Button>
               </div>
-              <div>
-                <dt className="text-muted-foreground">允许的 CIDR</dt>
-                <dd>
-                  {status.lan_cidrs.length > 0
-                    ? status.lan_cidrs.join(', ')
-                    : '默认私网范围'}
-                </dd>
-              </div>
-            </dl>
+            ) : status ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={status.lan_enabled ? 'default' : 'outline'}>
+                    LAN：{status.lan_enabled ? '已启用' : '未启用（仅回环）'}
+                  </Badge>
+                  <Badge
+                    variant={
+                      status.token_configured ? 'default' : 'destructive'
+                    }
+                  >
+                    Token：{status.token_configured ? '已配置' : '未配置'}
+                  </Badge>
+                  <Badge variant="outline">
+                    限流：{status.rate_limit_per_minute} 次/分钟
+                  </Badge>
+                  {status.local_only_management ? (
+                    <Badge variant="outline">管理仅本机</Badge>
+                  ) : null}
+                </div>
+                <dl className="grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <dt className="text-muted-foreground">允许的 Origin</dt>
+                    <dd>
+                      {status.allowed_origins.length > 0
+                        ? status.allowed_origins.join(', ')
+                        : '同源请求（同 Host）'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">允许的 CIDR</dt>
+                    <dd>
+                      {status.lan_cidrs.length > 0
+                        ? status.lan_cidrs.join(', ')
+                        : '默认私网范围'}
+                    </dd>
+                  </div>
+                </dl>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={
-                  !status.token_configured || tokenMutation.isPending
-                }
-                onClick={() => tokenMutation.mutate()}
-              >
-                <KeyRound className="size-4" />
-                查看当前 Token
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={
-                  !status.token_rotatable || rotateMutation.isPending
-                }
-                onClick={() => rotateMutation.mutate()}
-              >
-                <RefreshCw className="size-4" />
-                轮换 Token
-              </Button>
-            </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      !status.token_configured || tokenMutation.isPending
+                    }
+                    onClick={() => tokenMutation.mutate()}
+                  >
+                    <KeyRound className="size-4" />
+                    查看当前 Token
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      !status.token_rotatable || rotateMutation.isPending
+                    }
+                    onClick={() => rotateMutation.mutate()}
+                  >
+                    <RefreshCw className="size-4" />
+                    轮换 Token
+                  </Button>
+                </div>
+              </>
+            ) : null}
 
             {revealedToken && (
               <div className="space-y-1">
@@ -240,7 +250,7 @@ export function LanSecurityCard() {
               </p>
             )}
           </>
-        ) : null}
+        )}
       </CardContent>
     </Card>
   )

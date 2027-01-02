@@ -250,11 +250,11 @@ async fn restore_backup(
         Ok(service) => service,
         Err(response) => return response,
     };
-    respond_result(
-        request_id,
-        StatusCode::OK,
-        service.restore_prepare(&id).await,
-    )
+    let result = service.restore_prepare(&id).await;
+    if result.is_ok() {
+        state.application().request_shutdown();
+    }
+    respond_result(request_id, StatusCode::OK, result)
 }
 
 #[utoipa::path(

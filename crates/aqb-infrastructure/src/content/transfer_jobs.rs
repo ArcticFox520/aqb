@@ -113,6 +113,9 @@ impl JobHandler for QuestionImportHandler {
                 ));
             }
             Err(_) => {
+                if job.attempt >= job.max_attempts {
+                    remove_input(Some(&input_path));
+                }
                 return Err(JobFailure::retryable(
                     "import_read_failed",
                     "读取导入输入文件失败",
@@ -150,7 +153,7 @@ impl JobHandler for QuestionImportHandler {
             }
             Err(error) => {
                 let failure = import_failure(error);
-                if !failure.retryable {
+                if !failure.retryable || job.attempt >= job.max_attempts {
                     remove_input(Some(&input_path));
                 }
                 Err(failure)

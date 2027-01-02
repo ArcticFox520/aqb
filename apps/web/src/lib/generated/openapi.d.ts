@@ -2187,13 +2187,22 @@ export interface components {
             width?: number | null;
         };
         BackupFilter: {
-            backup_type?: string | null;
+            /** @default null */
+            backup_type: string | null;
+            /** @default false */
             include_deleted: boolean;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @default 1
+             */
             page: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @default 20
+             */
             page_size: number;
-            status?: string | null;
+            /** @default null */
+            status: string | null;
         };
         BackupView: {
             backup_type: string;
