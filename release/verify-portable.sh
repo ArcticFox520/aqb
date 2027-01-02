@@ -35,7 +35,9 @@ SCREENSHOT_DIR="$ROOT/docs/screenshots"
 mkdir -p "$SCREENSHOT_DIR"
 DISPLAY_NUM=":97"
 XDG_DATA_HOME="$WORK/xdg-desktop"
-export XDG_DATA_HOME
+XDG_CACHE_HOME="$WORK/xdg-desktop-cache"
+XDG_CONFIG_HOME="$WORK/xdg-desktop-config"
+export XDG_DATA_HOME XDG_CACHE_HOME XDG_CONFIG_HOME
 pkill -x aqb-desktop 2>/dev/null || true
 sleep 1
 Xvfb "$DISPLAY_NUM" -screen 0 1600x1200x24 -nolisten tcp >"$WORK/xvfb.log" 2>&1 &
@@ -48,6 +50,8 @@ sleep 1
   dbus-run-session -- bash -c "
     export DISPLAY=$DISPLAY_NUM
     export XDG_DATA_HOME=$XDG_DATA_HOME
+    export XDG_CACHE_HOME=$XDG_CACHE_HOME
+    export XDG_CONFIG_HOME=$XDG_CONFIG_HOME
     export GDK_BACKEND=x11
     unset WAYLAND_DISPLAY
     exec '$PKG/run-desktop.sh'
@@ -85,8 +89,14 @@ wait "$XVFB" 2>/dev/null || true
 
 DESKTOP_DB="$PKG/aqb-data/desktop/data/aqb.db"
 [ -f "$DESKTOP_DB" ] || { echo "portable desktop DB was not created" >&2; exit 1; }
-[ ! -f "$XDG_DATA_HOME/com.aqb.next/data/aqb.db" ] || {
-  echo "portable desktop wrote the system default data root" >&2
+for platform_dir in "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"; do
+  if [ -e "$platform_dir/com.aqb.next" ]; then
+    echo "portable desktop wrote WebView/app data under platform dir: $platform_dir/com.aqb.next" >&2
+    exit 1
+  fi
+done
+[ -d "$PKG/aqb-data/desktop/webview" ] || {
+  echo "portable desktop WebView data directory was not created under aqb-data/desktop/webview" >&2
   exit 1
 }
 python3 - "$DESKTOP_DB" <<'PY'

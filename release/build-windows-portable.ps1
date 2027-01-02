@@ -12,10 +12,16 @@ if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
     throw "build-windows-portable.ps1 must run on Windows (use release/build-linux-portable.sh on Linux)."
 }
 
-if (-not $Version) {
-    $versionLine = Select-String -Path (Join-Path $Root "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1
-    if (-not $versionLine) { throw "Unable to read workspace version from Cargo.toml" }
-    $Version = $versionLine.Matches[0].Groups[1].Value
+$versionLine = Select-String -Path (Join-Path $Root "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+if (-not $versionLine) { throw "Unable to read workspace version from Cargo.toml" }
+$workspaceVersion = $versionLine.Matches[0].Groups[1].Value
+if (-not $Version) { $Version = $workspaceVersion }
+if ($Version -ne $workspaceVersion) {
+    throw "Version parameter ($Version) does not match workspace version ($workspaceVersion)"
+}
+$tauriConfig = Get-Content (Join-Path $Root "apps\desktop\src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json
+if ($tauriConfig.version -ne $workspaceVersion) {
+    throw "tauri.conf.json version ($($tauriConfig.version)) does not match workspace version ($workspaceVersion)"
 }
 
 foreach ($command in @("cargo", "pnpm")) {
@@ -111,7 +117,7 @@ AQB Next $Version — Windows portable (x64)
 Quick start:
   run-desktop.cmd          # Tauri desktop; data in .\aqb-data\desktop
   run-server.cmd           # HTTP server + .\web; data in .\aqb-data\server
-  run-server.cmd --lan     # LAN mode; read .\secrets\lan.token on the server
+  run-server.cmd --lan     # LAN mode; read .\aqb-data\server\secrets\lan.token
 
 Requirements:
   - WebView2 Runtime (Evergreen) for the desktop WebView.

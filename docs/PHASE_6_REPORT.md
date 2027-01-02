@@ -6,6 +6,7 @@
 - 阶段起点：`91c6214`（Phase 5 报告收尾）；Phase 6 设计与计划提交 `cb53561`；Phase 6 Task 2 起 `0a99a03`
 - 依据：`AGENT_EXECUTION.md`；[PHASE_6_7_DESIGN.md](PHASE_6_7_DESIGN.md)；[PHASE_6_7_PLAN.md](PHASE_6_7_PLAN.md)；[PHASE_5_REPORT.md](PHASE_5_REPORT.md)
 - 当前状态：**Task 2–12 全部完成；全量门禁、真实 HTTP/桌面/数据库验证、独立整分支审查与修复均已完成；Phase 7 尚未开始；未 push/merge**
+- 历史说明：**本文档保留 Phase 6 完成时状态快照**；后续 Phase 7 已完成（Linux 便携包、版本 1.0.0、UI 阶段标签与截图更新），见 [PHASE_7_REPORT.md](PHASE_7_REPORT.md)。本报告中的版本号/截图属于 Phase 6 历史证据。
 - 任务提交：Task 2 `0a99a03`、Task 3 `8562de1`、Task 4 `f504b3c`、Task 5 `8584be9`、Task 6 `d2292b2`、Task 7 `cd651fe`、Task 8 `c054589`、Task 9 `f6c4715`、Task 10 `468dbd9`、Task 11 `ec431cf`、Task 12 验证与审查修复 `deda2ea`、本次文档收尾提交
 
 ---

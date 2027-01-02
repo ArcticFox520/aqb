@@ -22,8 +22,9 @@ aqb-next-linux-x86_64/
 ├── web/                        # 前端 SPA 静态资源
 ├── run-server.sh               # 启动服务器 + --web-dir web
 ├── run-desktop.sh              # 启动桌面
+├── docs/                       # OFFLINE/DEPLOYMENT/USER_GUIDE/SECURITY/BACKUP_RESTORE/RELEASE
 ├── portable.flag               # 便携数据模式开关
-├── licenses/                   # 许可证清单与文本
+├── licenses/                   # 许可证清单/文本与第三方清单
 └── README.txt
 ```
 
@@ -83,13 +84,13 @@ pnpm install --frozen-lockfile
 ## 数据与升级
 
 - 数据根优先级：显式 `--data-dir` > `AQB_NEXT_DATA_DIR` > `portable.flag`（`<exe_dir>/aqb-data/{desktop,server}`）> 平台默认。
-- 便携包自带 `portable.flag`；桌面与服务器在便携模式下使用各自独立的数据库与数据目录。删除 `portable.flag` 改用系统用户数据目录；删除便携文件夹不会删除系统默认数据。
+- 便携包自带 `portable.flag`；桌面与服务器在便携模式下使用各自独立的数据库与数据目录。桌面在便携模式下通过 Tauri `AppDirectoriesOverride` 将 local_data/config/cache/log 映射到 `aqb-data/desktop` 的 `webview/`、`config/`、`cache/`、`logs/` 子目录（Linux 已实测无平台默认目录写入，Windows 同一代码路径未实机验证）；不把广泛的 data 目录映射到含 secrets 的根。删除 `portable.flag` 改用系统用户数据目录；删除便携文件夹不会删除系统默认数据。
 - 升级 = 替换可执行文件/`web/`/脚本，保留 `aqb-data/`（便携）或平台默认数据目录；迁移在启动时自动执行（Migration 1–7）。升级前创建备份并保留 `secrets/master.key`（备份不包含它）。
 - 跨安装/不同主密钥恢复会提示 `ai_keys_require_reentry`；详见 `docs/BACKUP_RESTORE.md`。
 
 ## 原生引擎与离线
 
-Linux 便携包不复制系统库/引擎；需要系统安装 `poppler-utils`、`tesseract-ocr` 与语言包（见 `docs/OFFLINE.md`）。Windows 默认不绑定引擎，可通过 `engines/` 约定或系统安装提供；引擎解析优先级：`AQB_NEXT_TESSERACT_CMD`/`AQB_NEXT_POPPLER_DIR`/`AQB_NEXT_OCR_LANGUAGES` > `<exe_dir>/engines/` > 系统默认。能力接口与设置页会如实报告缺失。
+Linux 便携包不复制系统库/引擎；桌面运行依赖 WebKitGTK 4.1、GTK3、libsoup3、JavaScriptCoreGTK 4.1 等系统库与 glibc ≥ 2.34（实测环境 Linux；请用目标发行版验证）；文档/OCR 需要系统安装 `poppler-utils`、`tesseract-ocr` 与语言包（见 `docs/OFFLINE.md`）。Windows 默认不绑定引擎，可通过 `engines/` 约定或系统安装提供；引擎解析优先级：`AQB_NEXT_TESSERACT_CMD`/`AQB_NEXT_POPPLER_DIR`/`AQB_NEXT_OCR_LANGUAGES` > `<exe_dir>/engines/` > 系统默认。能力接口与设置页会如实报告缺失。
 
 ## 许可证
 

@@ -5,11 +5,13 @@ AQB Next 的核心学习能力（题库、分类、知识点、题目版本、�
 需要网络或外部程序的能力是例外：
 
 - AI 服务商/模型探测、题目生成、知识点提取、主观题/图片 AI 评分：需要用户配置可达的 OpenAI-compatible 服务；离线时可指向本地服务或暂不使用，相关 job 会记录失败/重试状态。
-- PDF/图片/Office 文档解析：由系统或便携 `engines/` 提供 Poppler/Tesseract；缺失时能力接口明确返回 `available:false`，不会伪装成功。
+- PDF/图片解析与 OCR：由系统或便携 `engines/` 提供 Poppler/Tesseract；缺失时能力接口明确返回 `available:false`，不会伪装成功。DOCX/PPTX/XLSX 的 Office 解析由 Rust 内置实现，不需要 Poppler/Tesseract。
 
 ## Linux 系统依赖
 
-便携包不复制系统库与引擎二进制。Debian/Ubuntu 示例：
+便携包不复制系统库与引擎二进制。桌面运行需要 glibc ≥ 2.34 与 WebKitGTK 4.1/GTK3/libsoup3/JavaScriptCoreGTK 4.1（通常由发行版桌面环境提供）；纯服务器只需 glibc 与基础运行库。实测环境为当前 Linux 工作区，其他发行版（尤其较老 glibc）请在目标机器验证。
+
+OCR/PDF 引擎 Debian/Ubuntu 示例：
 
 ```bash
 sudo apt-get install poppler-utils tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng

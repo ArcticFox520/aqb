@@ -81,8 +81,41 @@ impl DesktopBackground {
     }
 }
 
+/// Resolve the portable desktop root when `portable.flag` is present and no
+/// explicit `AQB_NEXT_DATA_DIR` override is configured.
+fn portable_desktop_root() -> Option<std::path::PathBuf> {
+    let explicit_data_dir = std::env::var("AQB_NEXT_DATA_DIR")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .is_some();
+    if explicit_data_dir {
+        return None;
+    }
+    let executable_dir = aqb_infrastructure::portable::executable_dir()?;
+    aqb_infrastructure::portable::portable_data_root(&executable_dir, "desktop")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    if let Some(root) = portable_desktop_root() {
+        // Keep Tauri/WebKit/WebView2 state (localStorage, caches, HSTS, etc.)
+        // inside the portable directory. AppDirectoriesOverride is honored by
+        // Tauri for app_local_data_dir on Windows and Linux; using a dedicated
+        // `webview` subdirectory keeps it separate from the app database.
+        let _ = std::fs::create_dir_all(&root);
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Directories(
+                tauri::utils::config::AppDirectoryOverrides {
+                    config: Some(root.join("config")),
+                    data: Some(root.clone()),
+                    local_data: Some(root.join("webview")),
+                    cache: Some(root.join("cache")),
+                    log: Some(root.join("logs")),
+                },
+            ));
+    }
     tauri::Builder::default()
         .setup(|app| {
             let default_root = app.path().app_data_dir()?;
@@ -244,7 +277,7 @@ pub fn run() {
             commands_transfers::delete_export,
             commands_transfers::download_export,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building AQB Next desktop")
         .run(|app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
