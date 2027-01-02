@@ -443,6 +443,10 @@ fn is_write_method(method: &Method) -> bool {
     )
 }
 
+fn is_restore_prepare_route(method: &Method, path: &str) -> bool {
+    method == Method::POST && path.starts_with("/api/v1/backups/") && path.ends_with("/restore")
+}
+
 fn max_body_bytes(method: &Method, path: &str) -> u64 {
     if method == Method::POST && path == "/api/v1/documents" {
         MAX_DOCUMENT_BODY_BYTES
@@ -708,6 +712,24 @@ pub(crate) async fn middleware(
                 );
             }
         }
+    }
+
+    if is_write_method(&method)
+        && state.application().is_maintenance()
+        && !is_restore_prepare_route(&method, &path)
+    {
+        return deny(
+            &security,
+            &RequestId(request_id),
+            peer,
+            &method,
+            &path,
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Maintenance,
+            "maintenance",
+            "maintenance_rejected",
+            "maintenance_mode",
+        );
     }
 
     let write_guard = if is_write_method(&method) && !is_exclusive_route(&method, &path) {

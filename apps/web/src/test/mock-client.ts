@@ -33,6 +33,123 @@ import type {
 import type { Job, JobLog } from '@/lib/contracts/jobs'
 import type { ExportFileView } from '@/lib/contracts/transfers'
 import type { BackupView } from '@/lib/contracts/backups'
+import type {
+  SettingEntry,
+  SettingsView,
+} from '@/lib/contracts/settings'
+
+function baseSettingEntries(): SettingEntry[] {
+  return [
+    {
+      key: 'review.include_exams',
+      value: false,
+      category: 'review',
+      description: '考试成绩是否更新复习调度',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'exam.auto_submit_on_timeout',
+      value: true,
+      category: 'exam',
+      description: '考试超时是否自动交卷',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'stats.timezone',
+      value: 'Asia/Shanghai',
+      category: 'stats',
+      description: '统计日期使用的 IANA 时区',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'stats.subjective_correct_ratio',
+      value: 0.6,
+      category: 'stats',
+      description: '主观题判定为正确的得分率阈值',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'backup.auto_interval_hours',
+      value: 0,
+      category: 'backup',
+      description: '自动备份间隔小时数（0 关闭）',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'backup.retention_count',
+      value: 20,
+      category: 'backup',
+      description: '手动/自动备份保留数量',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'generation.default_count',
+      value: 10,
+      category: 'generation',
+      description: '生成题目的默认数量',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'generation.default_types',
+      value: [
+        'single_choice',
+        'multiple_choice',
+        'true_false',
+        'short_answer',
+      ],
+      category: 'generation',
+      description: '默认题型列表',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'generation.default_difficulty',
+      value: 'medium',
+      category: 'generation',
+      description: '默认难度',
+      version: 0,
+      updated_at: 0,
+    },
+    {
+      key: 'document.ocr_languages',
+      value: 'chi_sim+eng',
+      category: 'document',
+      description: '默认 OCR 语言（如 chi_sim+eng）',
+      version: 0,
+      updated_at: 0,
+    },
+  ]
+}
+
+export function mockSettingsView(): SettingsView {
+  return {
+    entries: baseSettingEntries(),
+    read_only: {
+      sm2_policy: {
+        initial_interval_days: 1,
+        ease_default: 2.5,
+        min_ease: 1.3,
+        mastered_interval_days: 21,
+      },
+      stats_state: {
+        timezone: 'Asia/Shanghai',
+        subjective_correct_ratio: 0.6,
+        caliber_version: 1,
+        rebuilt_at: 0,
+      },
+      schema_version: 7,
+      entry_mode: 'server',
+      security_mode: 'loopback',
+    },
+  }
+}
 
 const emptySource: QuestionSource = {
   document_id: null,
@@ -602,6 +719,7 @@ export interface MockClientOverrides {
   exams?: Partial<AqbClient['exams']>
   statistics?: Partial<AqbClient['statistics']>
   settings?: Partial<AqbClient['settings']>
+  security?: Partial<AqbClient['security']>
   backups?: Partial<AqbClient['backups']>
   exports?: Partial<AqbClient['exports']>
 }
@@ -966,6 +1084,66 @@ export function makeMockClient(
         },
       })),
       update: vi.fn(async () => ({} as never)),
+      list: vi.fn(async () => mockSettingsView()),
+      updateOne: vi.fn(
+        async (key: string, request: { value: unknown; expected_version: number }) => ({
+          key,
+          value: request.value,
+          category: 'backup',
+          description: null,
+          version: request.expected_version + 1,
+          updated_at: 1,
+        }),
+      ),
+      updateBatch: vi.fn(
+        async (request: {
+          changes: Array<{
+            key: string
+            value: unknown
+            expected_version: number
+          }>
+        }) => {
+          const view = mockSettingsView()
+          for (const change of request.changes) {
+            const entry = view.entries.find((item) => item.key === change.key)
+            if (entry) {
+              entry.value = change.value
+              entry.version = change.expected_version + 1
+              entry.updated_at = 1
+            }
+          }
+          return view
+        },
+      ),
+      audit: vi.fn(async () => ({
+        items: [
+          {
+            id: 'audit-1',
+            setting_key: 'backup.retention_count',
+            old_value: 20,
+            new_value: 30,
+            actor: 'http',
+            version: 1,
+            created_at: 1,
+          },
+        ],
+        total: 1,
+        page: 1,
+        page_size: 10,
+      })),
+    },
+    security: {
+      lanStatus: vi.fn(async () => ({
+        lan_enabled: false,
+        token_configured: false,
+        token_rotatable: false,
+        allowed_origins: [],
+        lan_cidrs: ['127.0.0.0/8', '::1/128'],
+        rate_limit_per_minute: 300,
+        local_only_management: true,
+      })),
+      lanToken: vi.fn(async () => ({ token: 'mock-lan-token' })),
+      rotateLanToken: vi.fn(async () => ({ token: 'mock-rotated-token' })),
     },
     backups: {
       list: vi.fn(async () => ({
@@ -1065,6 +1243,7 @@ export function makeMockClient(
     exams: { ...client.exams, ...overrides.exams },
     statistics: { ...client.statistics, ...overrides.statistics },
     settings: { ...client.settings, ...overrides.settings },
+    security: { ...client.security, ...overrides.security },
     backups: { ...client.backups, ...overrides.backups },
     exports: { ...client.exports, ...overrides.exports },
   }

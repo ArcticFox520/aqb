@@ -19,4 +19,6 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 aqb-common.workspace = true
+aqb-domain.workspace = true
 tempfile.workspace = true
+serde_json.workspace = true

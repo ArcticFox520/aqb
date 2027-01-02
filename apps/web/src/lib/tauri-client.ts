@@ -91,7 +91,12 @@ import type {
   StatsQuery,
   StatsTrendsQuery,
 } from './contracts/statistics'
-import type { UpdateLearningSettingsRequest } from './contracts/settings'
+import type {
+  SettingsAuditEntry,
+  SettingsView,
+  SettingEntry,
+  UpdateLearningSettingsRequest,
+} from './contracts/settings'
 
 const TAURI_JOB_POLL_INTERVAL_MS = 1_000
 
@@ -639,6 +644,35 @@ export class TauriAqbClient implements AqbClient {
     get: () => this.invokeCommand('learning_settings_get'),
     update: (request: UpdateLearningSettingsRequest) =>
       this.invokeCommand('learning_settings_update', { request }),
+    list: () => this.invokeCommand<SettingsView>('settings_get'),
+    updateOne: (key: string, request) =>
+      this.invokeCommand<SettingEntry>('settings_update', { key, request }),
+    updateBatch: (request) =>
+      this.invokeCommand<SettingsView>('settings_update_batch', { request }),
+    audit: (query) =>
+      this.invokeCommand<Page<SettingsAuditEntry>>('settings_audit', {
+        key: query?.key ?? null,
+        page: query?.page ?? null,
+        page_size: query?.page_size ?? null,
+      }),
+  }
+
+  readonly security: AqbClient['security'] = {
+    lanStatus: async () => ({
+      lan_enabled: false,
+      token_configured: false,
+      token_rotatable: false,
+      allowed_origins: [],
+      lan_cidrs: [],
+      rate_limit_per_minute: 0,
+      local_only_management: false,
+    }),
+    lanToken: async () => {
+      throw new AqbClientError('桌面端不提供 LAN Token')
+    },
+    rotateLanToken: async () => {
+      throw new AqbClientError('桌面端不提供 LAN Token')
+    },
   }
 
   readonly backups: AqbClient['backups'] = {

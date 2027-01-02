@@ -12,7 +12,8 @@ import {
 import { useAqbClient } from '@/lib/client-context'
 import { isTauriRuntime } from '@/lib/client'
 import { useDocumentCapabilities } from '@/features/documents/content-hooks'
-import { LearningSettingsCard } from '@/features/learning/learning-settings-card'
+import { LanSecurityCard } from './lan-security-card'
+import { UnifiedSettingsCard } from './unified-settings-card'
 
 function formatBytes(value: number): string {
   if (value < 1024) {
@@ -41,7 +42,8 @@ export function SettingsPage() {
         </p>
         <h1 className="text-3xl font-semibold tracking-tight">设置</h1>
         <p className="text-sm leading-6 text-muted-foreground">
-          当前阶段仍不提供可编辑业务设置；这里只展示真实运行信息与解析引擎诊断，避免伪装已完成配置能力。
+          统一管理学习、统计、备份、生成与 OCR
+          设置，查看只读运行状态、设置审计与 LAN 访问控制。
         </p>
       </header>
 
@@ -60,7 +62,7 @@ export function SettingsPage() {
                 ? '桌面端通过 Tauri Commands 调用共享 Application。'
                 : '浏览器端通过 /api/v1 调用 Axum。'}
             </p>
-            <Badge variant="outline">127.0.0.1 only</Badge>
+            <Badge variant="outline">默认回环；LAN 需显式启用 Token</Badge>
           </CardContent>
         </Card>
 
@@ -81,7 +83,7 @@ export function SettingsPage() {
               ? '无法获取健康状态'
               : healthQuery.data?.status === 'degraded'
                 ? '存储检查失败，设置暂时无法持久化。'
-                : '设置白名单、持久化和审计将在后续阶段接入。'}
+                : '设置白名单、持久化、版本校验与审计均已启用。'}
           </CardContent>
         </Card>
       </div>
@@ -188,7 +190,7 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
-      <LearningSettingsCard />
+      <UnifiedSettingsCard />
 
       <Card>
         <CardHeader>
@@ -196,17 +198,19 @@ export function SettingsPage() {
             <LockKeyhole className="size-4" />
             安全边界
           </CardTitle>
-          <CardDescription>骨架阶段的访问策略</CardDescription>
+          <CardDescription>默认回环、显式 LAN 与实例隔离</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 text-sm text-muted-foreground">
-          <p>服务器默认只绑定回环地址，非回环地址会被拒绝。</p>
+          <p>服务器默认只绑定回环地址；非回环地址需显式启用 LAN 并配置 Token。</p>
           <p>
-            LAN Token / 配对、Origin/CORS 与限流策略在 Phase 6 与真实 LAN
-            模式一起实现。
+            LAN 模式使用 Bearer Token、CIDR/Origin 白名单与每客户端限流，Token
+            不会出现在响应或日志中。
           </p>
           <p>新实例不读取旧 AQB 数据目录、旧 .env 或旧主密钥。</p>
         </CardContent>
       </Card>
+
+      <LanSecurityCard />
     </div>
   )
 }

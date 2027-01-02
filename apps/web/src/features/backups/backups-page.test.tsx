@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { AqbClientError } from '@/lib/api-contract'
 import { renderWithClient } from '@/test/render'
 import { makeMockClient, mockBackupView } from '@/test/mock-client'
 import { BackupsPage } from '@/features/backups/backups-page'
@@ -98,3 +99,20 @@ describe('BackupsPage', () => {
     expect(screen.getByText(/staging failed/)).toBeInTheDocument()
   })
 })
+
+
+  it('maps maintenance write rejection to a clear message', async () => {
+    const client = makeMockClient({
+      backups: {
+        list: vi.fn(async () => emptyPage) as never,
+        create: vi.fn(async () => {
+          throw new AqbClientError('maintenance', { code: 50302, status: 503 })
+        }) as never,
+      },
+    })
+    renderWithClient(<BackupsPage />, client)
+    fireEvent.click(await screen.findByRole('button', { name: '创建备份' }))
+    expect(
+      await screen.findByText(/维护模式中：恢复待重启或正在执行/),
+    ).toBeInTheDocument()
+  })

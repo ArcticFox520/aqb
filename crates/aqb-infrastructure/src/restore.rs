@@ -915,6 +915,7 @@ pub async fn prepare_restore(
         schema_version: current_version,
     };
     write_journal(&paths, &journal)?;
+    service.set_maintenance(true);
     Ok(RestorePrepareResult {
         backup_id: record.id,
         pre_restore_backup_id: Some(pre_restore.id),

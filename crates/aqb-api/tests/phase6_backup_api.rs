@@ -129,6 +129,44 @@ async fn backup_api_manages_downloads_restore_and_sanitizes_paths() {
         .to_bytes();
     assert!(bytes.starts_with(b"PK"), "download must be a zip archive");
 
+    let (status, disposable, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/backups",
+        Some(json!({"note": "delete-me"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{disposable}");
+    let disposable_id = disposable["data"]["id"]
+        .as_str()
+        .expect("disposable id")
+        .to_owned();
+    let (status, deleted, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/backups/{disposable_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["data"]["deleted"], json!(true));
+    let (status, _, _) = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/backups/{disposable_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/backups/{disposable_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     let (status, initial, _) =
         call(&app, Method::GET, "/api/v1/backups/restore/status", None).await;
     assert_eq!(status, StatusCode::OK, "{initial}");
@@ -152,12 +190,22 @@ async fn backup_api_manages_downloads_restore_and_sanitizes_paths() {
     assert_eq!(restore_status["data"]["phase"], json!("ready"));
     assert_eq!(restore_status["data"]["restart_required"], json!(true));
 
-    let (status, deleted, _) =
+    // Once restore is prepared the process is in maintenance: other writes
+    // (including backup create/delete) are rejected until restart.
+    let (status, blocked, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/backups",
+        Some(json!({"note": "too-late"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{blocked}");
+    assert_eq!(blocked["code"], json!(50302));
+    let (status, blocked_delete, _) =
         call(&app, Method::DELETE, &format!("/api/v1/backups/{id}"), None).await;
-    assert_eq!(status, StatusCode::OK, "{deleted}");
-    assert_eq!(deleted["data"]["deleted"], json!(true));
-    let (status, _, _) = call(&app, Method::GET, &format!("/api/v1/backups/{id}"), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _, _) = call(&app, Method::DELETE, &format!("/api/v1/backups/{id}"), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{blocked_delete}");
+    assert_eq!(blocked_delete["code"], json!(50302));
+    let (status, still_there, _) =
+        call(&app, Method::GET, &format!("/api/v1/backups/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{still_there}");
 }

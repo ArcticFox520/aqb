@@ -229,6 +229,37 @@ describe('JobsPage', () => {
     expect(await screen.findByText('任务不存在')).toBeInTheDocument()
   })
 
+  it('maps maintenance cancellation failures to a clear message', async () => {
+    const job = mockJob({ id: 'job-1', status: 'pending' })
+    renderJobs(
+      makeMockClient({
+        jobs: {
+          list: vi.fn(async () => ({
+            items: [job],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          })),
+          cancel: vi
+            .fn()
+            .mockRejectedValue(
+              new AqbClientError('maintenance', {
+                code: 50302,
+                status: 503,
+              }),
+            ),
+        },
+      }),
+    )
+    await screen.findByText('job-1')
+    await userEvent.click(
+      screen.getByRole('button', { name: '取消任务 job-1' }),
+    )
+    expect(
+      await screen.findByText(/维护模式中：恢复待重启或正在执行/),
+    ).toBeInTheDocument()
+  })
+
   it('opens a detail dialog with safe result summary and logs only', async () => {
     const job = mockJob({
       id: 'job-1',

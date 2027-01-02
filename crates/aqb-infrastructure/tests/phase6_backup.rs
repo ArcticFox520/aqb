@@ -1,5 +1,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aqb_application::ops::OperationGate;
@@ -462,6 +464,51 @@ async fn old_v1_archive_preserves_areas_that_were_not_included() {
             format!("current-{area}").as_bytes()
         );
     }
+}
+
+#[tokio::test]
+async fn restore_prepare_enters_maintenance_and_blocks_backup_mutations() {
+    let (_temp, paths, database) = initialized().await;
+    let maintenance = Arc::new(AtomicBool::new(false));
+    let settings = Arc::new(SqliteSettingsRepository::new(database.clone()));
+    let service = BackupService::new(database.clone(), paths.clone())
+        .with_gate(OperationGate::new())
+        .with_settings(settings.clone())
+        .with_maintenance(maintenance.clone());
+    settings
+        .upsert_audited(
+            "backup.auto_interval_hours",
+            &json!(1),
+            "backup",
+            None,
+            None,
+            "test",
+            now_ms(),
+        )
+        .await
+        .expect("auto setting");
+    let record = service
+        .create(BackupOptions::default())
+        .await
+        .expect("target backup");
+    let prepared = service.restore_prepare(&record.id).await.expect("prepare");
+    assert!(prepared.restart_required);
+    assert!(maintenance.load(Ordering::SeqCst));
+    assert!(service.is_maintenance());
+    assert!(matches!(
+        service.create(BackupOptions::default()).await,
+        Err(BackupError::Conflict(_))
+    ));
+    assert!(matches!(
+        service.delete(&record.id).await,
+        Err(BackupError::Conflict(_))
+    ));
+    let scheduler = BackupScheduler::new(service.clone(), settings);
+    assert!(scheduler
+        .tick(now_ms() + 1_000_000_000)
+        .await
+        .expect("tick")
+        .is_none());
 }
 
 #[tokio::test]

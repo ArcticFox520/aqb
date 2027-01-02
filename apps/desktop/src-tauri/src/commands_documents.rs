@@ -40,6 +40,7 @@ pub async fn create_document_for(
     application: &Application,
     request: CreateDocument,
 ) -> Result<DocumentView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     documents(application)?
         .create_document(request)
         .await
@@ -50,6 +51,7 @@ pub async fn delete_document_for(
     application: &Application,
     id: &str,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     documents(application)?
         .delete_document(id)
         .await
@@ -62,6 +64,7 @@ pub async fn parse_document_for(
     id: &str,
     request: DocumentParseRequest,
 ) -> Result<DocumentJobView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     documents(application)?
         .trigger_parse(id, request)
         .await
@@ -73,6 +76,7 @@ pub async fn ocr_document_for(
     id: &str,
     request: DocumentOcrRequest,
 ) -> Result<DocumentJobView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     documents(application)?
         .trigger_ocr(id, request)
         .await

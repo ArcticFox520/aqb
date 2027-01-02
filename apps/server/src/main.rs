@@ -105,24 +105,46 @@ async fn main() -> anyhow::Result<()> {
     let runtime = initialize_runtime(&config).await?;
     let application = runtime.application.clone();
     let worker = runtime.worker.clone();
-    tokio::spawn(async move {
-        worker.run().await;
+    let worker_shutdown = runtime.shutdown_receiver();
+    let worker_task = tokio::spawn(async move {
+        worker.run_with_shutdown(worker_shutdown).await;
     });
     let sweeper = runtime.sweeper.clone();
-    tokio::spawn(async move {
-        sweeper.run().await;
+    let sweeper_shutdown = runtime.shutdown_receiver();
+    let sweeper_task = tokio::spawn(async move {
+        sweeper.run_with_shutdown(sweeper_shutdown).await;
+    });
+    let scheduler = runtime.backup_scheduler.as_ref().clone();
+    let scheduler_shutdown = runtime.shutdown_receiver();
+    let scheduler_task = tokio::spawn(async move {
+        scheduler.run_with_shutdown(scheduler_shutdown).await;
     });
     let app = router_with_security(application, security, config.web_dir.clone());
     let listener = TcpListener::bind(address).await?;
     info!(%address, "AQB Next server started");
 
-    if let Err(error) = axum::serve(
+    let shutdown_sender = runtime.shutdown_sender();
+    let serve_result = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    {
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        let _ = shutdown_sender.send(true);
+    })
+    .await;
+
+    // Ensure background tasks stop even when `serve` failed before a signal
+    // was delivered, then wait for in-flight work and close SQLite cleanly.
+    runtime.signal_shutdown();
+    for task in [worker_task, sweeper_task, scheduler_task] {
+        if let Err(error) = task.await {
+            error!(%error, "background task terminated abnormally");
+        }
+    }
+    runtime.database.pool().close().await;
+
+    if let Err(error) = serve_result {
         error!(%error, "server stopped with an error");
         return Err(error.into());
     }
@@ -210,9 +232,17 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    use aqb_application::repositories::JobRepository;
     use aqb_common::HealthStatus;
+    use aqb_domain::{JobKind, JobStatus, NewJob};
+    use aqb_infrastructure::backup::{BackupError, BackupOptions};
+    use aqb_infrastructure::repositories::SqliteJobRepository;
     use aqb_infrastructure::{DataPaths, ServerConfig};
     use clap::Parser;
+    use serde_json::json;
 
     use super::{initialize_runtime, Args};
 
@@ -277,6 +307,65 @@ mod tests {
             .expect("settings view");
         assert_eq!(settings.read_only.entry_mode, "server");
         assert_eq!(settings.read_only.security_mode, "lan");
+    }
+
+    #[tokio::test]
+    async fn runtime_maintenance_gates_work_and_shutdown_stops_tasks_and_closes_pool() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = ServerConfig {
+            data_dir: temp.path().join("aqb-next-shutdown"),
+            ..ServerConfig::default()
+        };
+        let runtime = initialize_runtime(&config).await.expect("runtime");
+        let jobs = SqliteJobRepository::new(runtime.database.clone());
+        let job = jobs
+            .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+            .await
+            .expect("enqueue");
+        runtime.maintenance_flag().store(true, Ordering::SeqCst);
+        assert!(runtime.is_maintenance());
+        assert!(runtime.application.is_maintenance());
+        assert!(runtime.backups.is_maintenance());
+        assert!(runtime.worker.run_once().await.expect("worker").is_none());
+        assert_eq!(
+            jobs.get(&job.id)
+                .await
+                .expect("job")
+                .expect("present")
+                .status,
+            JobStatus::Pending
+        );
+        assert!(matches!(
+            runtime.backups.create(BackupOptions::default()).await,
+            Err(BackupError::Conflict(_))
+        ));
+        runtime.maintenance_flag().store(false, Ordering::SeqCst);
+
+        let worker = runtime.worker.clone();
+        let worker_shutdown = runtime.shutdown_receiver();
+        let worker_task = tokio::spawn(async move {
+            worker.run_with_shutdown(worker_shutdown).await;
+        });
+        let sweeper = runtime.sweeper.clone();
+        let sweeper_shutdown = runtime.shutdown_receiver();
+        let sweeper_task = tokio::spawn(async move {
+            sweeper.run_with_shutdown(sweeper_shutdown).await;
+        });
+        let scheduler = runtime.backup_scheduler.as_ref().clone();
+        let scheduler_shutdown = runtime.shutdown_receiver();
+        let scheduler_task = tokio::spawn(async move {
+            scheduler.run_with_shutdown(scheduler_shutdown).await;
+        });
+        runtime.signal_shutdown();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            worker_task.await.expect("worker task");
+            sweeper_task.await.expect("sweeper task");
+            scheduler_task.await.expect("scheduler task");
+        })
+        .await
+        .expect("background tasks stop after shutdown");
+        runtime.database.pool().close().await;
+        assert!(runtime.database.pool().is_closed());
     }
 
     #[tokio::test]

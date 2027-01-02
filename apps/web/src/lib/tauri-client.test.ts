@@ -32,6 +32,47 @@ describe('TauriAqbClient', () => {
   })
 })
 
+describe('TauriAqbClient settings and security command mapping', () => {
+  it('maps unified settings commands and reports desktop LAN limits', async () => {
+    invokeMock.mockResolvedValue({})
+    const client = new TauriAqbClient()
+
+    await client.settings.list()
+    expect(invokeMock).toHaveBeenLastCalledWith('settings_get')
+    await client.settings.updateOne('backup.retention_count', {
+      value: 30,
+      expected_version: 1,
+    })
+    expect(invokeMock).toHaveBeenLastCalledWith('settings_update', {
+      key: 'backup.retention_count',
+      request: { value: 30, expected_version: 1 },
+    })
+    await client.settings.updateBatch({
+      changes: [{ key: 'backup.retention_count', value: 30, expected_version: 1 }],
+    })
+    expect(invokeMock).toHaveBeenLastCalledWith('settings_update_batch', {
+      request: {
+        changes: [{ key: 'backup.retention_count', value: 30, expected_version: 1 }],
+      },
+    })
+    await client.settings.audit({ key: 'backup.retention_count', page: 2 })
+    expect(invokeMock).toHaveBeenLastCalledWith('settings_audit', {
+      key: 'backup.retention_count',
+      page: 2,
+      page_size: null,
+    })
+
+    const status = await client.security.lanStatus()
+    expect(status.lan_enabled).toBe(false)
+    await expect(client.security.lanToken()).rejects.toMatchObject({
+      message: '桌面端不提供 LAN Token',
+    })
+    await expect(client.security.rotateLanToken()).rejects.toMatchObject({
+      message: '桌面端不提供 LAN Token',
+    })
+  })
+})
+
 describe('TauriAqbClient content command mapping', () => {
   const bankUpdate = {
     expected_revision: 2,

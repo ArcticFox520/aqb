@@ -1,15 +1,16 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aqb_application::jobs::{JobContext, JobFailure, JobFilter, JobHandler, JobOutcome};
+use aqb_application::ops::OperationGate;
 use aqb_application::repositories::{JobRepository, RepositoryError};
 use aqb_domain::{Job, JobEvent, JobKind, JobLog, JobLogLevel, JobStatus, NewJob};
 use aqb_jobs::{JobDispatcher, JobWorker, WorkerConfig};
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 #[derive(Default)]
 struct State {
@@ -351,7 +352,7 @@ impl JobRepository for TestJobRepository {
     }
 
     async fn reclaim_expired(&self, _now: i64) -> Result<Vec<Job>, RepositoryError> {
-        unimplemented!("not used by worker tests")
+        Ok(Vec::new())
     }
 
     async fn cancel(&self, id: &str, now: i64) -> Result<Option<Job>, RepositoryError> {
@@ -617,4 +618,83 @@ async fn worker_attempt_fence_rejects_stale_handler_writes() {
     assert_eq!(stolen.worker_id.as_deref(), Some("other-worker"));
     assert_eq!(stolen.attempt, 2);
     assert_eq!(processed.worker_id.as_deref(), Some("other-worker"));
+}
+
+struct StartedSleepHandler {
+    started: Arc<Notify>,
+    delay: Duration,
+}
+
+#[async_trait]
+impl JobHandler for StartedSleepHandler {
+    async fn handle(&self, _job: &Job, _ctx: &JobContext) -> Result<JobOutcome, JobFailure> {
+        self.started.notify_one();
+        tokio::time::sleep(self.delay).await;
+        Ok(JobOutcome::succeeded(None))
+    }
+}
+
+#[tokio::test]
+async fn worker_skips_claiming_during_maintenance_and_exclusive_gate() {
+    let repo = Arc::new(TestJobRepository::default());
+    let job = repo
+        .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+        .await
+        .unwrap();
+    let gate = OperationGate::new();
+    let maintenance = Arc::new(AtomicBool::new(false));
+    let mut dispatcher = JobDispatcher::new();
+    dispatcher.register(JobKind::Backup, Arc::new(SuccessHandler));
+    let worker = JobWorker::new(repo.clone(), Arc::new(dispatcher), config())
+        .with_gate(gate.clone())
+        .with_maintenance(maintenance.clone());
+
+    let guard = gate.clone().acquire_exclusive().await;
+    assert!(worker.run_once().await.unwrap().is_none());
+    assert_eq!(repo.job(&job.id).status, JobStatus::Pending);
+    drop(guard);
+
+    maintenance.store(true, Ordering::SeqCst);
+    assert!(worker.run_once().await.unwrap().is_none());
+    assert_eq!(repo.job(&job.id).status, JobStatus::Pending);
+    maintenance.store(false, Ordering::SeqCst);
+
+    let processed = worker.run_once().await.unwrap().expect("processed");
+    assert_eq!(processed.status, JobStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn worker_shutdown_waits_for_in_flight_job_and_stops_claiming() {
+    let repo = Arc::new(TestJobRepository::default());
+    let job = repo
+        .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+        .await
+        .unwrap();
+    let started = Arc::new(Notify::new());
+    let mut dispatcher = JobDispatcher::new();
+    dispatcher.register(
+        JobKind::Backup,
+        Arc::new(StartedSleepHandler {
+            started: started.clone(),
+            delay: Duration::from_millis(60),
+        }),
+    );
+    let worker = Arc::new(JobWorker::new(repo.clone(), Arc::new(dispatcher), config()));
+    let (shutdown, receiver) = watch::channel(false);
+    let task = tokio::spawn({
+        let worker = worker.clone();
+        async move { worker.run_with_shutdown(receiver).await }
+    });
+    started.notified().await;
+    shutdown.send(true).unwrap();
+    let second = repo
+        .enqueue(&NewJob::new(JobKind::Backup, json!({})))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("shutdown waits for in-flight job")
+        .expect("worker task");
+    assert_eq!(repo.job(&job.id).status, JobStatus::Succeeded);
+    assert_eq!(repo.job(&second.id).status, JobStatus::Pending);
 }

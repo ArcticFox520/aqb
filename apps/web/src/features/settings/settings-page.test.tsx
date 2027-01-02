@@ -1,10 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AqbClientProvider } from '@/components/aqb-client-provider'
 import type { AqbClient } from '@/lib/api-contract'
-import { makeMockClient, mockDocumentCapabilities } from '@/test/mock-client'
+import {
+  makeMockClient,
+  mockDocumentCapabilities,
+  mockSettingsView,
+} from '@/test/mock-client'
 import { SettingsPage } from './settings-page'
 
 function renderSettings(client: AqbClient) {
@@ -21,6 +25,10 @@ function renderSettings(client: AqbClient) {
 }
 
 describe('SettingsPage', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
   it('renders the live health version', async () => {
     renderSettings(makeMockClient())
 
@@ -88,3 +96,104 @@ describe('SettingsPage', () => {
     )
   })
 })
+
+
+  it('edits unified settings with optimistic versions and shows audit records', async () => {
+    const view = mockSettingsView()
+    const updateBatch = vi.fn(async (request: {
+      changes: Array<{ key: string; value: unknown; expected_version: number }>
+    }) => {
+      const next = mockSettingsView()
+      for (const change of request.changes) {
+        const entry = next.entries.find((item) => item.key === change.key)
+        if (entry) {
+          entry.value = change.value
+          entry.version = change.expected_version + 1
+          entry.updated_at = 1
+        }
+      }
+      return next
+    })
+    renderSettings(
+      makeMockClient({
+        settings: {
+          list: vi.fn(async () => view),
+          updateBatch,
+        },
+      }),
+    )
+
+    expect(await screen.findByText('Schema 版本')).toBeInTheDocument()
+    expect(screen.getByText('server')).toBeInTheDocument()
+    expect(screen.getByText('loopback')).toBeInTheDocument()
+    expect(screen.getByText(/版本 1，时区 Asia\/Shanghai/)).toBeInTheDocument()
+    expect(screen.getByText(/初始 1 天/)).toBeInTheDocument()
+
+    const input = await screen.findByLabelText('backup.retention_count')
+    await userEvent.clear(input)
+    await userEvent.type(input, '30')
+    await userEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    await waitFor(() =>
+      expect(updateBatch).toHaveBeenCalledWith({
+        changes: [
+          { key: 'backup.retention_count', value: 30, expected_version: 0 },
+        ],
+      }),
+    )
+    expect(
+      await screen.findByText('设置已保存并写入审计。'),
+    ).toBeInTheDocument()
+    expect(await screen.findByText('最近设置审计')).toBeInTheDocument()
+    expect(await screen.findByText(/http · v1/)).toBeInTheDocument()
+  })
+
+  it('shows LAN status, reveals/rotates tokens and stores the client token', async () => {
+    const lanStatus = vi.fn(async () => ({
+      lan_enabled: true,
+      token_configured: true,
+      token_rotatable: true,
+      allowed_origins: ['http://localhost:5173'],
+      lan_cidrs: ['192.168.0.0/16'],
+      rate_limit_per_minute: 60,
+      local_only_management: true,
+    }))
+    const lanToken = vi.fn(async () => ({ token: 'secret-token' }))
+    const rotateLanToken = vi.fn(async () => ({ token: 'rotated-token' }))
+    renderSettings(
+      makeMockClient({
+        security: { lanStatus, lanToken, rotateLanToken },
+      }),
+    )
+
+    expect(await screen.findByText('LAN：已启用')).toBeInTheDocument()
+    expect(screen.getByText('Token：已配置')).toBeInTheDocument()
+    expect(screen.getByText('http://localhost:5173')).toBeInTheDocument()
+    expect(screen.getByText('192.168.0.0/16')).toBeInTheDocument()
+    expect(screen.getByText('限流：60 次/分钟')).toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /查看当前 Token/ }),
+    )
+    expect(
+      await screen.findByTestId('lan-token-value'),
+    ).toHaveTextContent('secret-token')
+
+    const tokenInput = screen.getByLabelText('LAN 客户端 Token')
+    await userEvent.type(tokenInput, 'client-token')
+    await userEvent.click(screen.getByRole('button', { name: '保存 Token' }))
+    expect(screen.getByText('此浏览器已保存')).toBeInTheDocument()
+    expect(window.localStorage.getItem('aqb-next.lan-token')).toBe(
+      'client-token',
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: '轮换 Token' }))
+    await waitFor(() => expect(rotateLanToken).toHaveBeenCalledTimes(1))
+    expect(
+      await screen.findByTestId('lan-token-value'),
+    ).toHaveTextContent('rotated-token')
+
+    await userEvent.click(screen.getByRole('button', { name: '清除 Token' }))
+    expect(screen.getByText('此浏览器未保存')).toBeInTheDocument()
+    expect(window.localStorage.getItem('aqb-next.lan-token')).toBeNull()
+    expect(screen.queryByTestId('lan-token-value')).not.toBeInTheDocument()
+  })

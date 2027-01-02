@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AqbClientError } from '@/lib/api-contract'
 import { useAqbClient } from '@/lib/client-context'
 import type {
   BankStatus,
@@ -117,6 +118,9 @@ export function useContentInvalidation() {
 }
 
 export function contentErrorMessage(error: unknown): string {
+  if (error instanceof AqbClientError && error.code === 50302) {
+    return '维护模式中：恢复待重启或正在执行，写操作已暂停。'
+  }
   if (error instanceof Error && error.message.trim() !== '') {
     return error.message
   }

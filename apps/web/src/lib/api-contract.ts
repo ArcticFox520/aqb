@@ -139,9 +139,16 @@ import type {
   StatsTrendsQuery,
 } from './contracts/statistics'
 import type {
+  BatchUpdateSettingsRequest,
   LearningSettingsView,
+  SettingEntry,
+  SettingsAuditEntry,
+  SettingsAuditQuery,
+  SettingsView,
   UpdateLearningSettingsRequest,
+  UpdateSettingRequest,
 } from './contracts/settings'
+import type { LanStatusView, LanTokenView } from './contracts/security'
 
 export interface AppInfo {
   name: string
@@ -454,6 +461,19 @@ export interface LearningSettingsClient {
   update(request: UpdateLearningSettingsRequest): Promise<LearningSettingsView>
 }
 
+export interface SettingsClient extends LearningSettingsClient {
+  list(): Promise<SettingsView>
+  updateOne(key: string, request: UpdateSettingRequest): Promise<SettingEntry>
+  updateBatch(request: BatchUpdateSettingsRequest): Promise<SettingsView>
+  audit(query?: SettingsAuditQuery): Promise<import('./contracts/content').Page<SettingsAuditEntry>>
+}
+
+export interface SecurityClient {
+  lanStatus(): Promise<LanStatusView>
+  lanToken(): Promise<LanTokenView>
+  rotateLanToken(): Promise<LanTokenView>
+}
+
 
 import type {
   BackupDownloadResult,
@@ -493,7 +513,8 @@ export interface AqbClient {
   reviews: ReviewsClient
   exams: ExamsClient
   statistics: StatisticsClient
-  settings: LearningSettingsClient
+  settings: SettingsClient
+  security: SecurityClient
   backups: BackupsClient
 }
 

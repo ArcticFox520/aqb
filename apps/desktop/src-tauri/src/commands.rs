@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use aqb_application::Application;
-use aqb_common::{AppError, AppInfo, CommandError, HealthReport};
+use aqb_common::{AppError, AppInfo, CommandError, ErrorCode, HealthReport};
 use aqb_infrastructure::DataRootLock;
 use tauri::State;
+use tokio::sync::OwnedRwLockReadGuard;
 
 /// State managed by the Tauri application.
 #[derive(Clone)]
@@ -44,6 +45,26 @@ pub async fn health_for(application: &Application) -> HealthReport {
 
 pub fn command_error<E: Into<AppError>>(error: E) -> CommandError {
     CommandError::from(error.into())
+}
+
+/// Reject mutations while the process is in restore/pre-restore maintenance.
+pub fn ensure_not_maintenance(application: &Application) -> Result<(), CommandError> {
+    if application.is_maintenance() {
+        return Err(CommandError::new(ErrorCode::Maintenance, "maintenance"));
+    }
+    Ok(())
+}
+
+/// Shared write permit for desktop mutations. Keeps the gate held for the whole
+/// command so backup/restore can wait for writers before taking it exclusively.
+pub async fn write_guard(
+    application: &Application,
+) -> Result<OwnedRwLockReadGuard<()>, CommandError> {
+    ensure_not_maintenance(application)?;
+    let guard = application.gate().clone().acquire_shared().await;
+    // Maintenance may start while the shared permit is waiting.
+    ensure_not_maintenance(application)?;
+    Ok(guard)
 }
 
 #[tauri::command]

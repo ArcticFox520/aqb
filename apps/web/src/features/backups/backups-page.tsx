@@ -7,9 +7,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AqbClientError } from '@/lib/api-contract'
 import { useAqbClient } from '@/lib/client-context'
 import { formatDateTime } from '@/features/learning/shared'
 import type { BackupDownloadResult } from '@/lib/contracts/backups'
+
+function backupErrorMessage(value: unknown): string {
+  if (value instanceof AqbClientError && value.code === 50302) {
+    return '维护模式中：恢复待重启或正在执行，写操作已暂停。'
+  }
+  if (value instanceof Error) {
+    return value.message
+  }
+  return String(value)
+}
 
 function formatBytes(value: number | null): string {
   if (value === null) return '—'
@@ -75,7 +86,7 @@ export function BackupsPage() {
       setNote('')
       invalidate()
     },
-    onError: (value) => setError(String(value)),
+    onError: (value) => setError(backupErrorMessage(value)),
   })
   const deleteMutation = useMutation({
     mutationFn: (id: string) => client.backups.delete(id),
@@ -84,7 +95,7 @@ export function BackupsPage() {
       setNotice('备份已删除')
       invalidate()
     },
-    onError: (value) => setError(String(value)),
+    onError: (value) => setError(backupErrorMessage(value)),
   })
   const restoreMutation = useMutation({
     mutationFn: (id: string) => client.backups.restore(id),
@@ -97,7 +108,7 @@ export function BackupsPage() {
       )
       invalidate()
     },
-    onError: (value) => setError(String(value)),
+    onError: (value) => setError(backupErrorMessage(value)),
   })
   const downloadMutation = useMutation({
     mutationFn: (id: string) => client.backups.download(id),
@@ -105,7 +116,7 @@ export function BackupsPage() {
       setError(null)
       triggerDownload(result, setNotice)
     },
-    onError: (value) => setError(String(value)),
+    onError: (value) => setError(backupErrorMessage(value)),
   })
 
   const status = statusQuery.data
@@ -205,7 +216,7 @@ export function BackupsPage() {
             <Skeleton className="h-24 w-full" />
           ) : backupsQuery.isError ? (
             <p role="alert" className="text-sm text-destructive">
-              无法加载备份：{String(backupsQuery.error)}
+              无法加载备份：{backupErrorMessage(backupsQuery.error)}
             </p>
           ) : backupsQuery.data.items.length === 0 ? (
             <p className="text-sm text-muted-foreground">暂无备份。</p>

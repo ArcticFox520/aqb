@@ -59,6 +59,62 @@ describe('HttpAqbClient phase 5 mapping', () => {
   })
 })
 
+describe('HttpAqbClient unified settings and security mapping', () => {
+  it('targets unified settings, audit and LAN security endpoints', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(envelope({})))
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new HttpAqbClient('http://test/api/v1')
+
+    await client.settings.list()
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://test/api/v1/settings',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    await client.settings.updateOne('backup.retention_count', {
+      value: 30,
+      expected_version: 1,
+    })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://test/api/v1/settings/backup.retention_count',
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ value: 30, expected_version: 1 }),
+      }),
+    )
+    await client.settings.updateBatch({
+      changes: [{ key: 'backup.retention_count', value: 30, expected_version: 1 }],
+    })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://test/api/v1/settings',
+      expect.objectContaining({ method: 'PUT' }),
+    )
+    await client.settings.audit({
+      key: 'backup.retention_count',
+      page: 2,
+      page_size: 5,
+    })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://test/api/v1/settings/audit?key=backup.retention_count&page=2&page_size=5',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    await client.security.lanStatus()
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://test/api/v1/security/lan/status',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    await client.security.lanToken()
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://test/api/v1/security/lan/token',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    await client.security.rotateLanToken()
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://test/api/v1/security/lan/token/rotate',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+})
+
 describe('learning query keys', () => {
   it('keeps keys stable and namespaced', () => {
     expect(learningKeys.practice.detail('s1')).toEqual(['learning', 'practice', 'detail', 's1'])

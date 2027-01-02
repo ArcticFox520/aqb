@@ -67,6 +67,7 @@ pub async fn create_question_bank_for(
     application: &Application,
     request: CreateBank,
 ) -> Result<QuestionBank, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .create_bank(request)
         .await
@@ -78,6 +79,7 @@ pub async fn update_question_bank_for(
     id: &str,
     request: UpdateBank,
 ) -> Result<QuestionBank, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .update_bank(id, request)
         .await
@@ -89,6 +91,7 @@ pub async fn delete_question_bank_for(
     id: &str,
     expected_revision: i64,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .delete_bank(id, expected_revision)
         .await
@@ -120,6 +123,7 @@ pub async fn create_category_for(
     application: &Application,
     request: CreateCategory,
 ) -> Result<Category, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .create_category(request)
         .await
@@ -131,6 +135,7 @@ pub async fn update_category_for(
     id: &str,
     request: UpdateCategory,
 ) -> Result<Category, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .update_category(id, request)
         .await
@@ -142,6 +147,7 @@ pub async fn delete_category_for(
     id: &str,
     expected_revision: i64,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .delete_category(id, expected_revision)
         .await
@@ -173,6 +179,7 @@ pub async fn create_knowledge_point_for(
     application: &Application,
     request: CreateKnowledgePoint,
 ) -> Result<KnowledgePoint, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .create_knowledge_point(request)
         .await
@@ -184,6 +191,7 @@ pub async fn update_knowledge_point_for(
     id: &str,
     request: UpdateKnowledgePoint,
 ) -> Result<KnowledgePoint, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .update_knowledge_point(id, request)
         .await
@@ -195,6 +203,7 @@ pub async fn delete_knowledge_point_for(
     id: &str,
     expected_revision: i64,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .delete_knowledge_point(id, expected_revision)
         .await
@@ -207,6 +216,7 @@ pub async fn merge_knowledge_points_for(
     source_id: &str,
     request: MergeKnowledgePoints,
 ) -> Result<KnowledgePoint, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .merge_knowledge_points(source_id, request)
         .await
@@ -231,6 +241,7 @@ pub async fn create_tag_for(
     application: &Application,
     request: CreateTag,
 ) -> Result<QuestionTag, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .create_tag(request)
         .await
@@ -242,6 +253,7 @@ pub async fn update_tag_for(
     id: &str,
     request: UpdateTag,
 ) -> Result<QuestionTag, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .update_tag(id, request)
         .await
@@ -253,6 +265,7 @@ pub async fn delete_tag_for(
     id: &str,
     expected_revision: i64,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .delete_tag(id, expected_revision)
         .await
@@ -284,6 +297,7 @@ pub async fn create_question_for(
     application: &Application,
     request: CreateQuestion,
 ) -> Result<Question, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .create_question(request)
         .await
@@ -295,6 +309,7 @@ pub async fn update_question_for(
     id: &str,
     request: UpdateQuestion,
 ) -> Result<Question, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .update_question(id, request)
         .await
@@ -306,6 +321,7 @@ pub async fn delete_question_for(
     id: &str,
     expected_revision: i64,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .delete_question(id, expected_revision)
         .await
@@ -318,6 +334,7 @@ pub async fn restore_question_for(
     id: &str,
     expected_revision: i64,
 ) -> Result<Question, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .restore_question(id, expected_revision)
         .await
@@ -351,6 +368,7 @@ pub async fn restore_question_version_for(
     version_no: i64,
     expected_revision: i64,
 ) -> Result<Question, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .restore_question_version(id, version_no, expected_revision)
         .await
@@ -361,6 +379,7 @@ pub async fn import_questions_for(
     application: &Application,
     request: ImportQuestions,
 ) -> Result<ImportReport, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .import_questions(request)
         .await

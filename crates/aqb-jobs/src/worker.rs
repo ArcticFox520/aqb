@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aqb_application::jobs::{JobContext, JobFence, JobOutcomeStatus};
+use aqb_application::ops::OperationGate;
 use aqb_application::repositories::{JobRepository, RepositoryError};
 use aqb_common::now_ms;
 use aqb_domain::{Job, JobLogLevel, JobStatus};
 use serde_json::json;
 use thiserror::Error;
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
 use crate::dispatcher::JobDispatcher;
@@ -46,6 +47,8 @@ pub struct JobWorker {
     repository: Arc<dyn JobRepository>,
     dispatcher: Arc<JobDispatcher>,
     config: WorkerConfig,
+    gate: Option<OperationGate>,
+    maintenance: Option<Arc<AtomicBool>>,
 }
 
 impl JobWorker {
@@ -58,7 +61,25 @@ impl JobWorker {
             repository,
             dispatcher,
             config,
+            gate: None,
+            maintenance: None,
         }
+    }
+
+    pub fn with_gate(mut self, gate: OperationGate) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    pub fn with_maintenance(mut self, maintenance: Arc<AtomicBool>) -> Self {
+        self.maintenance = Some(maintenance);
+        self
+    }
+
+    fn is_maintenance(&self) -> bool {
+        self.maintenance
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
     }
 
     pub async fn reclaim_expired(&self) -> Result<Vec<Job>, WorkerError> {
@@ -66,6 +87,19 @@ impl JobWorker {
     }
 
     pub async fn run_once(&self) -> Result<Option<Job>, WorkerError> {
+        if self.is_maintenance() {
+            return Ok(None);
+        }
+        let _gate_guard = match &self.gate {
+            Some(gate) => match gate.try_shared() {
+                Some(guard) => Some(guard),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        if self.is_maintenance() {
+            return Ok(None);
+        }
         let now = now_ms();
         let Some(job) = self
             .repository
@@ -84,8 +118,22 @@ impl JobWorker {
     }
 
     pub async fn run(&self) {
+        let (_shutdown_sender, shutdown_receiver) = watch::channel(false);
+        self.run_with_shutdown(shutdown_receiver).await;
+    }
+
+    pub async fn run_with_shutdown(&self, mut shutdown: watch::Receiver<bool>) {
         let mut next_reclaim = tokio::time::Instant::now();
         loop {
+            if *shutdown.borrow() {
+                break;
+            }
+            if self.is_maintenance() {
+                if wait_for_shutdown(&mut shutdown, self.config.poll_interval).await {
+                    break;
+                }
+                continue;
+            }
             let now = tokio::time::Instant::now();
             if now >= next_reclaim {
                 if let Err(error) = self.reclaim_expired().await {
@@ -95,10 +143,16 @@ impl JobWorker {
             }
             match self.run_once().await {
                 Ok(Some(_)) => {}
-                Ok(None) => tokio::time::sleep(self.config.poll_interval).await,
+                Ok(None) => {
+                    if wait_for_shutdown(&mut shutdown, self.config.poll_interval).await {
+                        break;
+                    }
+                }
                 Err(error) => {
                     tracing::error!(%error, "job worker iteration failed");
-                    tokio::time::sleep(self.config.poll_interval).await;
+                    if wait_for_shutdown(&mut shutdown, self.config.poll_interval).await {
+                        break;
+                    }
                 }
             }
         }
@@ -276,5 +330,15 @@ fn non_zero(duration: Duration) -> Duration {
         Duration::from_millis(1)
     } else {
         duration
+    }
+}
+
+async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>, duration: Duration) -> bool {
+    if *shutdown.borrow() {
+        return true;
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(duration) => false,
+        changed = shutdown.changed() => changed.is_err() || *shutdown.borrow(),
     }
 }

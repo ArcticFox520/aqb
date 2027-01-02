@@ -20,6 +20,7 @@ pub async fn create_import_job_for(
     application: &Application,
     request: ImportQuestions,
 ) -> Result<JobView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     transfers(application)?
         .create_import_job(request)
         .await
@@ -31,6 +32,7 @@ pub async fn create_export_job_for(
     application: &Application,
     request: ExportQuestions,
 ) -> Result<JobView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     transfers(application)?
         .create_export_job(request)
         .await
@@ -60,6 +62,7 @@ pub async fn get_export_for(
 }
 
 pub async fn delete_export_for(application: &Application, id: &str) -> Result<bool, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     transfers(application)?
         .delete_export(id)
         .await

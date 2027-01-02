@@ -1,6 +1,7 @@
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use aqb_api::router_with_security;
@@ -461,6 +462,58 @@ async fn write_gate_returns_maintenance_while_exclusive_permit_is_held() {
     assert!(log
         .iter()
         .any(|entry| entry["event"] == "maintenance_rejected"));
+}
+
+#[tokio::test]
+async fn persistent_maintenance_rejects_writes_but_keeps_reads_and_restore_prepare() {
+    let fixture = fixture(LanSecurityConfig::default(), None);
+    fixture
+        .application
+        .maintenance_flag()
+        .store(true, Ordering::SeqCst);
+    for method in [Method::POST, Method::PUT, Method::DELETE] {
+        let blocked = send(
+            &fixture.app,
+            request(
+                method.clone(),
+                "/api/v1/settings/backup.retention_count",
+                peer(LOOPBACK),
+            ),
+        )
+        .await;
+        assert_eq!(blocked.0, StatusCode::SERVICE_UNAVAILABLE, "{method}");
+        let body = json_body(&blocked.2);
+        assert_eq!(body["code"], json!(50302));
+        assert_eq!(body["message"], json!("maintenance"));
+    }
+    let (status, _, _) = send(
+        &fixture.app,
+        request(Method::GET, "/api/v1/health", peer(LOOPBACK)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let restore = send(
+        &fixture.app,
+        request(
+            Method::POST,
+            "/api/v1/backups/example/restore",
+            peer(LOOPBACK),
+        ),
+    )
+    .await;
+    let restore_body = json_body(&restore.2);
+    assert_ne!(
+        restore_body["code"],
+        json!(50302),
+        "restore prepare route must bypass the maintenance 503"
+    );
+    let log = read_security_log(&fixture.log_path);
+    assert!(
+        log.iter()
+            .filter(|entry| entry["event"] == "maintenance_rejected")
+            .count()
+            >= 3
+    );
 }
 
 #[tokio::test]

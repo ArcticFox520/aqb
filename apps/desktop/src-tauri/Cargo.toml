@@ -17,6 +17,7 @@ aqb-infrastructure.workspace = true
 base64.workspace = true
 serde.workspace = true
 tauri.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
 
 [build-dependencies]
 tauri-build.workspace = true

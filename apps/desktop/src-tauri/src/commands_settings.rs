@@ -32,6 +32,7 @@ pub async fn settings_update_for(
     key: &str,
     request: UpdateSettingRequest,
 ) -> Result<SettingEntry, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     settings(application)?
         .update_one(key, request, "desktop")
         .await
@@ -51,6 +52,7 @@ pub async fn settings_update_batch_for(
     application: &Application,
     request: BatchUpdateSettingsRequest,
 ) -> Result<SettingsView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     settings(application)?
         .update_batch(request, "desktop")
         .await

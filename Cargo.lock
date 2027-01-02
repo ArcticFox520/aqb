@@ -206,6 +206,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -302,10 +303,12 @@ dependencies = [
  "aqb-api",
  "aqb-application",
  "aqb-common",
+ "aqb-domain",
  "aqb-infrastructure",
  "aqb-security",
  "axum",
  "clap",
+ "serde_json",
  "tempfile",
  "tokio",
  "tracing",

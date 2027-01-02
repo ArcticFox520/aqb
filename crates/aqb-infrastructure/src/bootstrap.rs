@@ -1,5 +1,6 @@
 //! Shared application assembly for the HTTP server and desktop adapters.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use aqb_ai::{DefaultPromptBuilder, OpenAiCompatibleClient};
@@ -51,6 +52,31 @@ pub struct AppRuntime {
     pub data_root_lock: Arc<DataRootLock>,
     pub backups: Arc<BackupService>,
     pub backup_scheduler: Arc<BackupScheduler>,
+    pub shutdown: tokio::sync::watch::Sender<bool>,
+    pub maintenance: Arc<AtomicBool>,
+    pub database: Database,
+}
+
+impl AppRuntime {
+    pub fn shutdown_receiver(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
+    pub fn shutdown_sender(&self) -> tokio::sync::watch::Sender<bool> {
+        self.shutdown.clone()
+    }
+
+    pub fn signal_shutdown(&self) {
+        let _ = self.shutdown.send(true);
+    }
+
+    pub fn maintenance_flag(&self) -> Arc<AtomicBool> {
+        self.maintenance.clone()
+    }
+
+    pub fn is_maintenance(&self) -> bool {
+        self.maintenance.load(Ordering::SeqCst)
+    }
 }
 
 /// Periodic exam timeout sweeper; it never adds a job kind.
@@ -71,11 +97,28 @@ impl ExamExpirySweeper {
     }
 
     pub async fn run(&self) {
+        let (_shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
+        self.run_with_shutdown(shutdown_receiver).await;
+    }
+
+    pub async fn run_with_shutdown(&self, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+        if *shutdown.borrow() {
+            return;
+        }
         loop {
-            if let Err(error) = self.sweep_once().await {
-                tracing::error!(%error, "exam sweeper iteration failed");
+            if !self.application.is_maintenance() {
+                if let Err(error) = self.sweep_once().await {
+                    tracing::error!(%error, "exam sweeper iteration failed");
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+            }
         }
     }
 }
@@ -125,6 +168,8 @@ async fn build_application_locked(
     security_mode: &str,
 ) -> Result<AppRuntime, StorageError> {
     let gate = OperationGate::new();
+    let maintenance = Arc::new(AtomicBool::new(false));
+    let (shutdown_sender, _) = tokio::sync::watch::channel(false);
     let chunk_max_chars = chunk_max_chars_from_env();
     let limits = DocumentLimits {
         chunk_max_chars,
@@ -255,24 +300,31 @@ async fn build_application_locked(
         JobKind::ImageRecognition,
         Arc::new(ImageRecognitionHandler::new(learning_service.clone())),
     );
-    let worker = Arc::new(JobWorker::new(
-        job_repository,
-        Arc::new(dispatcher),
-        WorkerConfig::default(),
-    ));
+    let worker = Arc::new(
+        JobWorker::new(
+            job_repository,
+            Arc::new(dispatcher),
+            WorkerConfig::default(),
+        )
+        .with_gate(gate.clone())
+        .with_maintenance(maintenance.clone()),
+    );
 
     let backup_service = Arc::new(
         BackupService::new(database.clone(), paths.clone())
             .with_gate(gate.clone())
+            .with_maintenance(maintenance.clone())
             .with_settings(settings_repository.clone()),
     );
     let backup_scheduler = Arc::new(BackupScheduler::new(
         (*backup_service).clone(),
         settings_repository.clone(),
     ));
+    let runtime_database = database.clone();
     let application = Arc::new(
         Application::with_storage(Arc::new(database))
             .with_gate(gate.clone())
+            .with_maintenance_flag(maintenance.clone())
             .with_content(content)
             .with_documents(document_service)
             .with_ai(ai_service)
@@ -292,6 +344,9 @@ async fn build_application_locked(
         data_root_lock,
         backups: backup_service,
         backup_scheduler,
+        shutdown: shutdown_sender,
+        maintenance,
+        database: runtime_database,
     })
 }
 

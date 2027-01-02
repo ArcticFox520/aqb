@@ -1,6 +1,7 @@
 //! Application use-case layer. No HTTP, desktop or database framework lives here.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use aqb_common::{AppError, AppInfo, ErrorCode, HealthReport, HealthStatus};
@@ -50,6 +51,7 @@ pub struct Application {
     backups: Option<Arc<dyn BackupApplication>>,
     transfers: Option<Arc<dyn TransferApplication>>,
     gate: OperationGate,
+    maintenance: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for Application {
@@ -87,6 +89,7 @@ impl Application {
             backups: None,
             transfers: None,
             gate: OperationGate::new(),
+            maintenance: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -144,6 +147,19 @@ impl Application {
     pub fn with_gate(mut self, gate: OperationGate) -> Self {
         self.gate = gate;
         self
+    }
+
+    pub fn with_maintenance_flag(mut self, maintenance: Arc<AtomicBool>) -> Self {
+        self.maintenance = maintenance;
+        self
+    }
+
+    pub fn is_maintenance(&self) -> bool {
+        self.maintenance.load(Ordering::SeqCst)
+    }
+
+    pub fn maintenance_flag(&self) -> Arc<AtomicBool> {
+        self.maintenance.clone()
     }
 
     pub fn gate(&self) -> &OperationGate {

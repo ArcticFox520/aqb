@@ -68,6 +68,7 @@ pub async fn create_ai_provider_for(
     application: &Application,
     request: CreateProvider,
 ) -> Result<AiProviderView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .create_provider(request)
         .await
@@ -79,6 +80,7 @@ pub async fn update_ai_provider_for(
     id: &str,
     request: UpdateProvider,
 ) -> Result<AiProviderView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .update_provider(id, request)
         .await
@@ -90,6 +92,7 @@ pub async fn delete_ai_provider_for(
     id: &str,
     force: bool,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .delete_provider(id, force)
         .await
@@ -102,6 +105,7 @@ pub async fn test_ai_provider_for(
     id: &str,
     request: AiProbeRequest,
 ) -> Result<AiProbeResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .test_provider(id, request)
         .await
@@ -129,6 +133,7 @@ pub async fn create_ai_model_for(
     application: &Application,
     request: CreateModel,
 ) -> Result<AiModelView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .create_model(request)
         .await
@@ -140,6 +145,7 @@ pub async fn update_ai_model_for(
     id: &str,
     request: UpdateModel,
 ) -> Result<AiModelView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .update_model(id, request)
         .await
@@ -151,6 +157,7 @@ pub async fn delete_ai_model_for(
     id: &str,
     force: bool,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .delete_model(id, force)
         .await
@@ -168,6 +175,7 @@ pub async fn set_ai_bindings_for(
     application: &Application,
     bindings: BTreeMap<String, Option<String>>,
 ) -> Result<AiBindingsView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     ai(application)?
         .set_bindings(bindings)
         .await
@@ -185,6 +193,7 @@ pub async fn create_knowledge_extraction_for(
     application: &Application,
     request: CreateKnowledgeExtraction,
 ) -> Result<CreateGenerationResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     generations(application)?
         .create_knowledge_extraction(request)
         .await
@@ -195,6 +204,7 @@ pub async fn create_generation_for(
     application: &Application,
     request: CreateGeneration,
 ) -> Result<CreateGenerationResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     generations(application)?
         .create_generation(request)
         .await
@@ -235,6 +245,7 @@ pub async fn confirm_generation_for(
     generation_id: &str,
     request: GenerationReviewInput,
 ) -> Result<GenerationReviewResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     generations(application)?
         .review_generation(
             generation_id,
@@ -252,6 +263,7 @@ pub async fn reject_generation_for(
     generation_id: &str,
     request: GenerationReviewInput,
 ) -> Result<GenerationReviewResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     generations(application)?
         .review_generation(
             generation_id,
@@ -269,6 +281,7 @@ pub async fn review_question_for(
     id: &str,
     request: ReviewQuestion,
 ) -> Result<Question, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     content(application)?
         .review_question(id, request)
         .await

@@ -39,6 +39,7 @@ pub async fn practice_create_for(
     request: CreatePracticeRequest,
     idempotency_key: Option<String>,
 ) -> Result<CreatePracticeResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .create_practice(request, idempotency_key.as_deref())
         .await
@@ -89,6 +90,7 @@ pub async fn practice_save_answer_for(
     id: &str,
     request: SaveAnswerRequest,
 ) -> Result<PracticeSessionDetail, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .save_answer(id, request)
         .await
@@ -108,6 +110,7 @@ pub async fn practice_submit_for(
     request: SubmitPracticeRequest,
     idempotency_key: Option<String>,
 ) -> Result<SubmitPracticeResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .submit_practice(id, request, idempotency_key.as_deref())
         .await
@@ -126,6 +129,7 @@ pub async fn practice_pause_for(
     application: &Application,
     id: &str,
 ) -> Result<PracticeSessionDetail, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .pause_session(id)
         .await
@@ -142,6 +146,7 @@ pub async fn practice_resume_for(
     application: &Application,
     id: &str,
 ) -> Result<PracticeSessionDetail, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .resume_session(id)
         .await
@@ -159,6 +164,7 @@ pub async fn practice_finish_for(
     id: &str,
     request: FinishPracticeRequest,
 ) -> Result<PracticeSessionDetail, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .finish_session(id, request)
         .await
@@ -177,6 +183,7 @@ pub async fn practice_upload_attachments_for(
     id: &str,
     request: UploadAttachmentsRequest,
 ) -> Result<AnswerAttachmentsResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .upload_attachments(id, request)
         .await
@@ -195,6 +202,7 @@ pub async fn practice_reorder_attachments_for(
     id: &str,
     request: ReorderAttachmentsRequest,
 ) -> Result<AnswerAttachmentsResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .reorder_attachments(id, request)
         .await
@@ -214,6 +222,7 @@ pub async fn practice_process_attachment_for(
     request: ProcessAttachmentRequest,
     attachment_id: &str,
 ) -> Result<AnswerAttachmentsResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .process_attachment(id, attachment_id, request)
         .await
@@ -233,6 +242,7 @@ pub async fn practice_delete_attachment_for(
     id: &str,
     attachment_id: &str,
 ) -> Result<AnswerAttachmentsResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .delete_attachment(id, attachment_id)
         .await
@@ -269,6 +279,7 @@ pub async fn practice_trigger_recognition_for(
     id: &str,
     request: TriggerRecognitionRequest,
 ) -> Result<TriggerRecognitionResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .trigger_recognition(id, request)
         .await
@@ -287,6 +298,7 @@ pub async fn practice_confirm_recognition_for(
     id: &str,
     request: ConfirmRecognitionRequest,
 ) -> Result<RecognitionConfirmResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .confirm_recognition(id, request)
         .await
@@ -348,6 +360,7 @@ pub async fn grading_confirm_for(
     id: &str,
     idempotency_key: Option<String>,
 ) -> Result<GradingActionResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .confirm_grading(id, idempotency_key.as_deref())
         .await
@@ -367,6 +380,7 @@ pub async fn grading_adjust_for(
     request: AdjustGradingRequest,
     idempotency_key: Option<String>,
 ) -> Result<GradingActionResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .adjust_grading(id, request, idempotency_key.as_deref())
         .await
@@ -387,6 +401,7 @@ pub async fn grading_reject_for(
     request: RejectGradingRequest,
     idempotency_key: Option<String>,
 ) -> Result<GradingActionResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .reject_grading(id, request, idempotency_key.as_deref())
         .await
@@ -406,6 +421,7 @@ pub async fn grading_regrade_for(
     id: &str,
     idempotency_key: Option<String>,
 ) -> Result<RegradeGradingResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .regrade_grading(id, idempotency_key.as_deref())
         .await
@@ -423,6 +439,7 @@ pub async fn grading_batch_confirm_for(
     application: &Application,
     request: BatchConfirmRequest,
 ) -> Result<BatchConfirmResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .batch_confirm_gradings(request)
         .await
@@ -456,6 +473,7 @@ pub async fn mistake_update_for(
     id: &str,
     request: UpdateMistakeRequest,
 ) -> Result<MistakeItem, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .update_mistake(id, request)
         .await
@@ -489,6 +507,7 @@ pub async fn favorite_create_for(
     application: &Application,
     request: CreateFavoriteRequest,
 ) -> Result<FavoriteItem, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .create_favorite(request)
         .await
@@ -506,6 +525,7 @@ pub async fn favorite_update_for(
     id: &str,
     request: UpdateFavoriteRequest,
 ) -> Result<FavoriteItem, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .update_favorite(id, request)
         .await
@@ -601,6 +621,7 @@ pub async fn review_pause_for(
     application: &Application,
     id: &str,
 ) -> Result<ReviewItem, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .pause_review(id)
         .await
@@ -617,6 +638,7 @@ pub async fn review_resume_for(
     application: &Application,
     id: &str,
 ) -> Result<ReviewItem, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .resume_review(id)
         .await
@@ -633,6 +655,7 @@ pub async fn review_master_for(
     application: &Application,
     id: &str,
 ) -> Result<ReviewItem, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .master_review(id)
         .await
@@ -649,6 +672,7 @@ pub async fn review_reopen_for(
     application: &Application,
     id: &str,
 ) -> Result<ReviewItem, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .reopen_review(id)
         .await
@@ -666,6 +690,7 @@ pub async fn review_create_session_for(
     request: CreateReviewSessionRequest,
     idempotency_key: Option<String>,
 ) -> Result<ReviewSessionResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .create_review_session(request, idempotency_key.as_deref())
         .await
@@ -713,6 +738,7 @@ pub async fn exam_create_for(
     request: CreateExamRequest,
     idempotency_key: Option<String>,
 ) -> Result<CreateExamResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .create_exam(request, idempotency_key.as_deref())
         .await
@@ -731,6 +757,7 @@ pub async fn exam_update_for(
     id: &str,
     request: UpdateExamRequest,
 ) -> Result<ExamDetail, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .update_exam(id, request)
         .await
@@ -748,6 +775,7 @@ pub async fn exam_archive_for(
     application: &Application,
     id: &str,
 ) -> Result<ExamSummary, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .archive_exam(id)
         .await
@@ -764,6 +792,7 @@ pub async fn exam_restore_for(
     application: &Application,
     id: &str,
 ) -> Result<ExamSummary, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .restore_exam(id)
         .await
@@ -780,6 +809,7 @@ pub async fn exam_publish_for(
     application: &Application,
     id: &str,
 ) -> Result<ExamSummary, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .publish_exam(id)
         .await
@@ -798,6 +828,7 @@ pub async fn exam_start_attempt_for(
     request: Option<StartExamRequest>,
     idempotency_key: Option<String>,
 ) -> Result<StartExamResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .start_exam_attempt(id, request.unwrap_or_default(), idempotency_key.as_deref())
         .await
@@ -849,6 +880,7 @@ pub async fn exam_submit_attempt_for(
     id: &str,
     idempotency_key: Option<String>,
 ) -> Result<SubmitExamResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .submit_exam_attempt(id, idempotency_key.as_deref())
         .await
@@ -929,6 +961,7 @@ pub async fn statistics_mistakes(
 pub async fn statistics_rebuild_for(
     application: &Application,
 ) -> Result<StatsRebuildResult, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .stats_rebuild()
         .await
@@ -960,6 +993,7 @@ pub async fn favorite_delete_for(
     application: &Application,
     id: &str,
 ) -> Result<DeletedPayload, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     learning(application)?
         .delete_favorite(id)
         .await
@@ -979,6 +1013,7 @@ pub async fn learning_settings_update_for(
     application: &Application,
     request: UpdateLearningSettingsRequest,
 ) -> Result<LearningSettingsView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     let service = application.settings().map_err(CommandError::from)?;
     service
         .update_learning_settings(request, "desktop")

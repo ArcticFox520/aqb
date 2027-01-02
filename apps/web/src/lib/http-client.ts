@@ -128,8 +128,12 @@ import type {
 } from './contracts/statistics'
 import type {
   LearningSettingsView,
+  SettingsAuditEntry,
+  SettingsView,
+  SettingEntry,
   UpdateLearningSettingsRequest,
 } from './contracts/settings'
+import type { LanStatusView, LanTokenView } from './contracts/security'
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -878,6 +882,25 @@ export class HttpAqbClient implements AqbClient {
       this.request<LearningSettingsView>('/settings/learning', {
         method: 'PUT',
         body: request,
+      }),
+    list: () => this.request<SettingsView>('/settings'),
+    updateOne: (key, request) =>
+      this.request<SettingEntry>(`/settings/${idPath(key)}`, {
+        method: 'PUT',
+        body: request,
+      }),
+    updateBatch: (request) =>
+      this.request<SettingsView>('/settings', { method: 'PUT', body: request }),
+    audit: (query) =>
+      this.request<Page<SettingsAuditEntry>>('/settings/audit', { query }),
+  }
+
+  readonly security: AqbClient['security'] = {
+    lanStatus: () => this.request<LanStatusView>('/security/lan/status'),
+    lanToken: () => this.request<LanTokenView>('/security/lan/token'),
+    rotateLanToken: () =>
+      this.request<LanTokenView>('/security/lan/token/rotate', {
+        method: 'POST',
       }),
   }
 

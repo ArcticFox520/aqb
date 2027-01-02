@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -128,6 +129,7 @@ pub struct BackupService {
     paths: DataPaths,
     gate: Option<OperationGate>,
     settings: Option<Arc<dyn SettingsRepository>>,
+    maintenance: Option<Arc<AtomicBool>>,
 }
 
 impl BackupService {
@@ -137,6 +139,7 @@ impl BackupService {
             paths,
             gate: None,
             settings: None,
+            maintenance: None,
         }
     }
 
@@ -148,6 +151,23 @@ impl BackupService {
     pub fn with_settings(mut self, settings: Arc<dyn SettingsRepository>) -> Self {
         self.settings = Some(settings);
         self
+    }
+
+    pub fn with_maintenance(mut self, maintenance: Arc<AtomicBool>) -> Self {
+        self.maintenance = Some(maintenance);
+        self
+    }
+
+    pub fn is_maintenance(&self) -> bool {
+        self.maintenance
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+    }
+
+    pub(crate) fn set_maintenance(&self, value: bool) {
+        if let Some(flag) = self.maintenance.as_ref() {
+            flag.store(value, Ordering::SeqCst);
+        }
     }
 
     pub(crate) fn database(&self) -> &Database {
@@ -164,10 +184,16 @@ impl BackupService {
 
     /// Create a new archive while holding the write gate exclusively.
     pub async fn create(&self, options: BackupOptions) -> Result<BackupRecord, BackupError> {
+        if self.is_maintenance() {
+            return Err(BackupError::Conflict("maintenance".to_owned()));
+        }
         let _guard = match &self.gate {
             Some(gate) => Some(gate.clone().acquire_exclusive().await),
             None => None,
         };
+        if self.is_maintenance() {
+            return Err(BackupError::Conflict("maintenance".to_owned()));
+        }
         self.create_inner(options).await
     }
 
@@ -461,10 +487,16 @@ impl BackupService {
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool, BackupError> {
+        if self.is_maintenance() {
+            return Err(BackupError::Conflict("maintenance".to_owned()));
+        }
         let _guard = match &self.gate {
             Some(gate) => Some(gate.clone().acquire_exclusive().await),
             None => None,
         };
+        if self.is_maintenance() {
+            return Err(BackupError::Conflict("maintenance".to_owned()));
+        }
         let repository = SqliteBackupRepository::new(self.database.clone());
         let Some(record) = repository.get(id).await? else {
             return Err(BackupError::NotFound("备份不存在".to_owned()));
@@ -790,6 +822,9 @@ impl BackupScheduler {
     }
 
     pub async fn tick(&self, now: i64) -> Result<Option<BackupRecord>, BackupError> {
+        if self.service.is_maintenance() {
+            return Ok(None);
+        }
         let hours = self
             .settings
             .get("backup.auto_interval_hours")

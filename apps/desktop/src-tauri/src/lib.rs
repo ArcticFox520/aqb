@@ -11,9 +11,10 @@ pub mod commands_settings;
 pub mod commands_transfers;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use aqb_infrastructure::bootstrap::{bootstrap_runtime, AppRuntime};
-use aqb_infrastructure::{DataPaths, StorageError};
+use aqb_infrastructure::{DataPaths, Database, StorageError};
 use commands::DesktopState;
 use tauri::Manager;
 
@@ -30,25 +31,67 @@ pub fn initialize_desktop_state(root: &Path) -> Result<DesktopState, StorageErro
     Ok(DesktopState::new_with_lock(runtime.application, lock))
 }
 
+/// Owns desktop background tasks and shuts them down before the database closes.
+pub struct DesktopBackground {
+    shutdown: tokio::sync::watch::Sender<bool>,
+    database: Database,
+    tasks: tokio::sync::Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>,
+    stopped: AtomicBool,
+}
+
+impl DesktopBackground {
+    pub fn start(runtime: &AppRuntime) -> Self {
+        let worker = runtime.worker.clone();
+        let worker_shutdown = runtime.shutdown_receiver();
+        let worker_task = tauri::async_runtime::spawn(async move {
+            worker.run_with_shutdown(worker_shutdown).await;
+        });
+        let sweeper = runtime.sweeper.clone();
+        let sweeper_shutdown = runtime.shutdown_receiver();
+        let sweeper_task = tauri::async_runtime::spawn(async move {
+            sweeper.run_with_shutdown(sweeper_shutdown).await;
+        });
+        let scheduler = runtime.backup_scheduler.as_ref().clone();
+        let scheduler_shutdown = runtime.shutdown_receiver();
+        let scheduler_task = tauri::async_runtime::spawn(async move {
+            scheduler.run_with_shutdown(scheduler_shutdown).await;
+        });
+        Self {
+            shutdown: runtime.shutdown_sender(),
+            database: runtime.database.clone(),
+            tasks: tokio::sync::Mutex::new(vec![worker_task, sweeper_task, scheduler_task]),
+            stopped: AtomicBool::new(false),
+        }
+    }
+
+    /// Signal all background loops, wait for them to finish current work and
+    /// close the SQLite pool exactly once.
+    pub async fn shutdown(&self) {
+        if self.stopped.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.shutdown.send(true);
+        let mut tasks = self.tasks.lock().await;
+        for task in tasks.drain(..) {
+            let _ = task.await;
+        }
+        self.database.pool().close().await;
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             let runtime = initialize_desktop_runtime(&root)?;
-            let worker = runtime.worker.clone();
-            tauri::async_runtime::spawn(async move {
-                worker.run().await;
-            });
-            let sweeper = runtime.sweeper.clone();
-            tauri::async_runtime::spawn(async move {
-                sweeper.run().await;
-            });
+            let background = DesktopBackground::start(&runtime);
             let lock = runtime.data_root_lock.clone();
             app.manage(DesktopState::new_with_lock(
                 runtime.application.clone(),
                 lock,
             ));
+            app.manage(background);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -198,6 +241,13 @@ pub fn run() {
             commands_transfers::delete_export,
             commands_transfers::download_export,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running AQB Next desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building AQB Next desktop")
+        .run(|app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(background) = app_handle.try_state::<DesktopBackground>() {
+                    tauri::async_runtime::block_on(background.shutdown());
+                }
+            }
+        });
 }

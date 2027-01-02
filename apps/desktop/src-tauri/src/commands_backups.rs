@@ -40,6 +40,7 @@ pub async fn backup_create_for(
     application: &Application,
     request: CreateBackupRequest,
 ) -> Result<BackupView, CommandError> {
+    crate::commands::ensure_not_maintenance(application)?;
     backups(application)?
         .create_backup(request)
         .await
@@ -73,6 +74,7 @@ pub async fn backup_get(
 }
 
 pub async fn backup_delete_for(application: &Application, id: &str) -> Result<bool, CommandError> {
+    crate::commands::ensure_not_maintenance(application)?;
     backups(application)?
         .delete_backup(id)
         .await

@@ -55,6 +55,7 @@ pub async fn list_job_logs_for(
 }
 
 pub async fn cancel_job_for(application: &Application, id: &str) -> Result<JobView, CommandError> {
+    let _write_guard = crate::commands::write_guard(application).await?;
     jobs(application)?
         .cancel(id)
         .await
