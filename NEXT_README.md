@@ -7,10 +7,23 @@ AQB Next 的 Rust + React 重构实现。旧项目（`backend/`、`frontend/`、
 - Phase 2：数据库与基础设施
 - Phase 3：题库核心（本文件当前阶段，已完成）
 - Phase 4：资料解析与 AI 生成（本文件当前阶段，已完成）
-- Phase 5：学习业务（本文件当前阶段，已完成）
-- Phase 6–7：尚未开始
+- Phase 5：学习业务（已完成）
+- Phase 6：系统集成（设置审计、备份恢复、SSE/OpenAPI、异步导入导出、LAN 安全与优雅关闭）（本文件当前阶段，已完成）
+- Phase 7：Windows/Linux 便携版（尚未开始）
 
 要求：Rust 1.94+（SQLx 0.9.1 的最低版本要求；本地以 Rust 1.101 验证）、Node 24、pnpm 12.23.0。
+
+## Phase 6 已完成
+
+- **统一设置与审计**：`GET/PUT /api/v1/settings`、`PUT /api/v1/settings/{key}`、`GET /api/v1/settings/audit` 与兼容的 `/settings/learning`；10 个白名单键、`expected_version` 乐观并发、批量事务、只读运行/SM-2/统计/schema 状态；学习、生成、OCR 与备份调度实时读取新值；设置审计 append-only 且恢复时合并保留。Web 设置页提供只读状态、统一编辑、保存与审计列表。
+- **备份与恢复**：一致快照包含 SQLite 与 `uploads/documents/pages/answers/config`，排除 `secrets/backups/logs/exports/imports/indexes`；归档 manifest 固定身份与区域；手动/自动/pre_restore 保留策略；列表/详情/下载/删除/恢复 API、Tauri 命令与 Web 备份页（二次确认、重启提示、pre_restore 与回滚状态）。恢复采用重启式状态机、maintenance lock、journal、staging 校验/迁移、失败回滚与启动对账；恢复准备后写请求返回 503 `maintenance`（恢复准备路由除外）。
+- **任务事件与 SSE**：Migration 7 增加 append-only `job_events`；所有 job 状态迁移/日志/重试/取消在同一事务写事件；`GET /api/v1/jobs/{id}/events` 支持快照、Last-Event-ID 重放、终态关闭与心跳；Web `useJobSubscription` 持久游标重连并在失败时回退轮询，任务页/生成/文档详情使用统一订阅。
+- **OpenAPI 与前端类型**：`utoipa` 生成完整 3.1 文档与 `/api/v1/openapi.json`，`docs/openapi-next.json` 与 `apps/web/src/lib/generated/openapi.d.ts` 可重复生成并由测试校验路径/operationId/响应与提交产物一致（当前 112 条路径、233 个 schema）。
+- **异步导入导出**：`POST /questions/import-jobs`、`POST /questions/export-jobs`、`GET /exports`、`GET/DELETE /exports/{id}`、下载导出文件；输入/输出文件位于受控目录，结果不含路径；worker 支持部分成功、失败、取消与重启对账；Web 题目页提供异步导入/导出面板、进度轮询与取消/重试。
+- **LAN 安全与 Web 静态服务**：默认回环；显式 `--lan`/`AQB_NEXT_LAN_ENABLED` 后支持每实例 256 位 Bearer Token（文件管理时生成 `secrets/lan.token`，0600、目录 0700）、CIDR 白名单、严格 Origin/CORS 白名单、每客户端固定窗口限流、上传 body 限制与安全日志；文件管理的 Token 可轮换并立即使旧值失效，环境/CLI 显式 Token 固定且不可轮换；回环请求校验 Host，拒绝伪造 Host/Origin 的 DNS-rebinding 访问；Token 管理接口仅本机可访问；服务器可直接托管构建后的 Web SPA（静态资源可公开加载以支持 LAN 浏览器引导，`/api`、下载与管理接口仍要求 Token；CSP/nosniff/敏感路径 404）。
+- **优雅关闭与维护模式**：server 收到 SIGINT/SIGTERM 或恢复准备成功后停止接受请求、关闭 SSE 流、通知 worker/sweeper/backup scheduler 停止领取并等待当前任务结束、最后关闭 SQLite；Tauri 在窗口退出时执行同样流程。恢复准备先进入维护模式、请求取消运行中任务并在可配置上限（默认 30 秒）内等待写操作/任务静默，超时返回 409 且不创建 pre_restore；HTTP 写请求 503、Tauri 写命令返回 `maintenance`、BackupService/worker/scheduler 停止写入/领取；统计/导出下载等可能写库的 GET 同样受门控；Tauri 所有写命令使用共享 gate，备份创建/删除额外检查维护状态；纯读请求保持可用。
+- **验证与证据**：Rust 359/359、Web 194/194（32 文件）、fmt/clippy/lint/typecheck/build/OpenAPI diff 全部通过；真实 HTTP smoke 13 项覆盖设置审计、SSE 重放、异步导入导出、备份恢复与自动重启、LAN Token/CIDR/Origin/Host 校验/轮换与日志脱敏；Xvfb 下桌面端备份创建、退出关闭与 6 张 Phase 6 截图；完整记录见 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)。
+- **明确边界**：Windows/macOS 与便携打包属于 Phase 7；备份归档未加密（`secrets/master.key` 不进入备份，manifest 仅记录主密钥指纹）；跨安装/不同主密钥恢复会提示 `ai_keys_require_reentry`；LAN Token 为每实例静态 Token（当前无配对码/设备管理 UI）；恢复是重启式流程，server 在恢复准备响应后自动优雅关闭，桌面端需重启应用完成替换。
 
 ## Phase 5 已完成
 
@@ -21,7 +34,7 @@ AQB Next 的 Rust + React 重构实现。旧项目（`backend/`、`frontend/`、
 - **设置与契约**：`GET/PUT /settings/learning`（四项学习设置、SM-2 策略、统计口径状态，阈值 `(0,1]`、有效 IANA 时区）；完整 Phase 5 HTTP 路由；58 个 Tauri 学习命令（snake_case 参数契约）；Web 契约/HTTP/Tauri/Mock、查询键、全部 Phase 5 页面与导航。
 - **测试与证据**：Rust 全量 281/281、Web 164/164（28 文件）、Clippy/格式/Lint/Typecheck/Build/Tauri no-bundle 全部通过；真实 Tesseract + 本地假 OpenAI-compatible 服务 HTTP 全流程与数据库/脱敏核对；14 张 Tauri Xvfb 截图见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md)。
 
-Phase 5 明确延期：SSE/OpenAPI、异步导入导出、备份恢复/设置审计、LAN 安全、跨平台便携打包与真实外部 AI 验收（进入 Phase 6/7，见 [docs/PHASE_6_7_DESIGN.md](docs/PHASE_6_7_DESIGN.md)）。详见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) 第 8/9 节。
+Phase 5 明确延期的 SSE/OpenAPI、异步导入导出、备份恢复/设置审计、LAN 安全与单进程后台任务已在 Phase 6 完成；跨平台便携打包与真实外部 AI 验收进入 Phase 7，见 [docs/PHASE_6_7_DESIGN.md](docs/PHASE_6_7_DESIGN.md)。详见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) 与 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)。
 
 ## Phase 4 已完成
 
@@ -64,19 +77,19 @@ Phase 3 明确延期：异步导入导出 job、批量编辑、题目编辑页�
 apps/
   server/            Axum 服务器入口（独立数据根 + SQLx + 内容/资料/AI/生成/任务服务 + worker）
   desktop/           Tauri 2 桌面入口（独立 app data + 同一 Application/worker + Commands）
-  web/               React 前端（含 Phase 5 练习/阅卷/错题/收藏/复习/考试/统计页面）
+  web/               React 前端（含 Phase 5 学习页面与 Phase 6 设置/备份/任务订阅/异步导入导出）
 crates/
   aqb-common/        跨层共享 DTO/错误码/CommandError/时间戳
   aqb-domain/        领域实体与规则（Settings/Jobs/Backups + content）
   aqb-application/   Application、Repository/StorageHealth 端口与 ContentService
   aqb-infrastructure/配置、DataPaths、SQLite/迁移、Repository、文件、密钥、备份、content codec/仓储
-  aqb-api/           Axum 路由与 DTO（health/info/content/documents/jobs/ai/review）
-  aqb-security/      绑定策略（当前仅回环校验）
+  aqb-api/           Axum 路由与 DTO（health/info/content/documents/jobs/ai/review/settings/backups/transfers/security/SSE/OpenAPI/静态 Web）
+  aqb-security/      绑定策略、LAN Token、CIDR、Origin/CORS 与限流
   aqb-ai/            OpenAI-compatible 客户端、prompt 与能力探测
   aqb-document/      PDF/Office/图片解析与 OCR 适配器
   aqb-jobs/          持久化任务派发、worker、租约/心跳/取消/恢复
-migrations/          新实例 SQL 迁移（Migration 1–6）
-docs/                计划、阶段报告、引擎说明与验证截图（含 phase5-*.png）
+migrations/          新实例 SQL 迁移（Migration 1–7）
+docs/                计划、阶段报告、引擎说明与验证截图（含 phase5-*.png、phase6-*.png）
 ```
 
 ## 运行
@@ -93,7 +106,7 @@ cargo run -p aqb-server -- --port 8787
 - `AQB_NEXT_PORT=8787`
 - `AQB_NEXT_DATA_DIR` 默认是平台数据目录下的 `aqb-next/`（Linux：`$XDG_DATA_HOME/aqb-next` 或 `~/.local/share/aqb-next`）
 
-第一次启动会应用 5 条迁移并建立数据目录结构：
+第一次启动会应用 7 条迁移并建立数据目录结构：
 
 ```text
 <data-root>/
@@ -108,10 +121,11 @@ cargo run -p aqb-server -- --port 8787
 │   └── indexes/
 ├── logs/
 └── secrets/
-    └── master.key      # 首次使用 SecretStore 时生成
+    ├── master.key      # 首次使用 SecretStore 时生成
+    └── lan.token       # 显式启用 LAN 时生成/加载（0600）
 ```
 
-服务器只允许回环绑定；显式指定非回环地址会被拒绝。LAN 模式与 Token/配对在 Phase 6 实现。
+服务器默认只允许回环绑定；显式启用 LAN（`--lan` 或 `AQB_NEXT_LAN_ENABLED=true`）并绑定非回环地址时必须提供 Bearer Token（可由 `AQB_NEXT_LAN_TOKEN`/`--lan-token` 提供，否则启动时生成 `secrets/lan.token`）。可选 `--allowed-origin`、`--lan-cidr`、`--rate-limit` 与 `--web-dir`；LAN 管理接口仅本机可访问。
 
 Phase 5 可验证接口（示例）：
 
@@ -125,6 +139,19 @@ curl -sS http://127.0.0.1:8787/api/v1/reviews/summary
 curl -sS http://127.0.0.1:8787/api/v1/exams
 curl -sS http://127.0.0.1:8787/api/v1/statistics/overview
 curl -sS http://127.0.0.1:8787/api/v1/settings/learning
+```
+
+Phase 6 可验证接口（示例）：
+
+```bash
+curl -sS http://127.0.0.1:8787/api/v1/settings
+curl -sS http://127.0.0.1:8787/api/v1/settings/audit
+curl -sS http://127.0.0.1:8787/api/v1/backups
+curl -sS http://127.0.0.1:8787/api/v1/backups/restore/status
+curl -sS http://127.0.0.1:8787/api/v1/security/lan/status
+curl -sS http://127.0.0.1:8787/api/v1/exports
+curl -sS http://127.0.0.1:8787/api/v1/openapi.json
+# 异步导入/导出 job 与 SSE（见 docs/PHASE_6_REPORT.md 与 openapi-next.json）
 ```
 
 Phase 3 可验证接口（示例）：
@@ -172,7 +199,7 @@ pnpm --dir apps/web dev
 
 浏览器访问 `http://127.0.0.1:5173`。Vite 将 `/api` 代理到 `http://127.0.0.1:8787`。
 
-已接入页面：`/banks`、`/questions`、`/questions/new`、`/questions/:id`、`/questions/:id/edit`、`/categories`、`/knowledge-points`、`/documents`、`/documents/:id`、`/generate`、`/generations`、`/generations/:id`、`/ai/providers`、`/jobs`、`/settings`、`/practice`、`/practice/sessions/:id`、`/grading`、`/grading/:id`、`/mistakes`、`/favorites`、`/reviews`、`/exams`、`/exams/:id`、`/exams/attempts/:id`、`/statistics`。备份仍为 Phase 6/7 未实现模块，在导航中标记“未实现”。
+已接入页面：`/banks`、`/questions`、`/questions/new`、`/questions/:id`、`/questions/:id/edit`、`/categories`、`/knowledge-points`、`/documents`、`/documents/:id`、`/generate`、`/generations`、`/generations/:id`、`/ai/providers`、`/jobs`、`/settings`、`/backups`、`/practice`、`/practice/sessions/:id`、`/grading`、`/grading/:id`、`/mistakes`、`/favorites`、`/reviews`、`/exams`、`/exams/:id`、`/exams/attempts/:id`、`/statistics`。全部导航模块均为 ready；设置页包含统一设置/审计与 LAN 访问控制，备份页支持创建、下载、删除与二次确认恢复。
 
 ### 桌面
 
@@ -188,7 +215,7 @@ pnpm --dir apps/desktop build
 pnpm --dir apps/desktop tauri build --debug --no-bundle
 ```
 
-桌面通过 Tauri Commands 调用共享 `Application`/各 Application 服务，不启动 localhost HTTP；桌面与服务器使用同一 bootstrap、worker 与业务规则。`custom-protocol` feature 让构建产物加载内嵌前端资源。
+桌面通过 Tauri Commands 调用共享 `Application`/各 Application 服务，不启动 localhost HTTP；桌面与服务器使用同一 bootstrap、worker 与业务规则。`custom-protocol` feature 让构建产物加载内嵌前端资源；桌面在窗口关闭时停止 worker/sweeper/backup scheduler 并关闭 SQLite，写命令在恢复维护模式下返回 maintenance。
 
 ### 新实例数据隔离
 
@@ -200,8 +227,8 @@ pnpm --dir apps/desktop tauri build --debug --no-bundle
 
 ### 导入导出
 
-- 当前为同步 JSON/XLSX 导入导出，无后台任务/进度/下载端点；异步导入导出 job 仍留在 Phase 6。
-- JSON 导出包含 `format=aqb-questions`、`format_version=2`、题目内容、分类/知识点路径、标签、来源与格式版本；XLSX 导出 v2 共 28 列。
+- Phase 6 提供异步任务：`POST /api/v1/questions/import-jobs`、`POST /api/v1/questions/export-jobs`、`GET /api/v1/exports`、`GET/DELETE /api/v1/exports/{id}` 与导出下载；输入文件在 `data/imports/`、结果在 `data/exports/`，API 不返回相对/绝对路径，worker 处理部分成功/失败/取消并在启动时对账。
+- 原有同步 JSON/XLSX 导入导出仍保留；JSON 导出包含 `format=aqb-questions`、`format_version=2`、题目内容、分类/知识点路径、标签、来源与格式版本；XLSX 导出 v2 共 28 列。
 - 兼容旧版 JSON 导出的 `分类`、`knowledge_points`（含 `name(id)`）与 `tags` 字段；只把可解析的路径/名称导入。
 - 导入需指定目标题库；忽略输入 ID/版本/审核状态，强制 `approved`、`created_via=import`、`change_type=import`；逐行独立事务并返回 `imported/failed/errors[{row,message}]`。
 - 单次解码上限 10 MiB、导入/导出最多 5000 行；空行/未知难度/题型/格式版本等按行报错。
@@ -221,17 +248,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-当前验证结果见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md)：Rust 281/281、Web 164/164（28 文件）、真实 Tesseract OCR + 假 OpenAI 服务 HTTP 全流程、数据库/脱敏核对、独立审查与 14 张 Tauri 桌面截图。Phase 4/3 的验证记录分别保留在 [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) 与 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)。
-
-Phase 5 桌面截图见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) 第 6 节。
+当前验证结果见 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)：Rust 359/359、Web 194/194（32 文件）、fmt/clippy/lint/typecheck/build/OpenAPI diff 全部通过；真实 HTTP smoke 13 项、LAN Token/Host 校验与日志脱敏、数据库完整性与重启恢复、独立审查与 6 张 Tauri 桌面截图。Phase 5/4/3 的验证记录分别保留在 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md)、[docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) 与 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)。
 
 ## 安全边界
 
-- 服务器默认监听回环，非回环被拒绝；没有用户账号，Phase 6 前没有 LAN 访问令牌/配对。
-- 桌面通过 Commands 访问 Rust，不依赖本机 HTTP；Tauri 导出文件只写下载目录且不覆盖已有文件。
+- 服务器默认监听回环；LAN 必须显式启用并配置每实例 Bearer Token，叠加 CIDR、Origin/CORS、每客户端限流与上传大小限制；Token 仅在本机管理接口返回，不写入响应/日志/安全日志；文件管理的 Token 轮换立即使旧 Token 失效，环境/CLI 显式 Token 固定不可轮换；回环请求严格校验 Host 以防 DNS rebinding；静态 Web 资源可公开加载，API/下载/管理接口仍需 Token；没有用户账号/RBAC。
+- 恢复准备后进入维护模式：除恢复准备外的写请求返回 503 `maintenance`，Tauri 写命令返回 maintenance；统计/导出下载等隐式写 GET 同样受门控；纯读请求保持可用；server 在恢复准备响应后优雅关闭并终止 SSE，桌面端在退出时先停后台任务再关闭 SQLite。
+- 桌面通过 Commands 访问 Rust，不依赖本机 HTTP；Tauri 导出/备份下载只写下载目录且不覆盖已有文件。
 - `secrets/master.key` 不在 API/桌面命令中返回；`secrets/` 目录 Unix 权限为 0700，密钥文件为 0600。
 - 已有主密钥损坏/截断时 fail-closed；密钥文件缺失会被视为首次运行并生成新密钥，既有密文随之不可解密；没有密钥轮换流程。
-- 备份默认不含主密钥；备份归档尚未加密。
+- 备份默认不含主密钥；备份归档尚未加密；备份/恢复采用重启式流程，恢复前自动生成 pre_restore 备份并保留设置审计。
 - 新前端不引入 CDN；字体、图标、Base Nova 组件与 CSS 均随构建产物本地打包。
 - 服务器日志只记录绑定地址、运行状态与脱敏后的错误信息，不记录数据目录/数据库路径或密钥值；导入导出行错误不泄露文件系统路径。
 - AI 题目必须从 `pending_review` 开始，无法通过 SQL 直接写入 approved AI 题；默认列表/导出隐藏 pending。
@@ -240,6 +266,6 @@ Phase 5 桌面截图见 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) 第 6 �
 
 ## 后续阶段
 
-Phase 6：OpenAPI/SSE、异步导入导出 job、Settings 完整配置/审计、双入口运行打包、LAN Token/配对、备份恢复与统一客户端（详见 [docs/PHASE_6_7_DESIGN.md](docs/PHASE_6_7_DESIGN.md) 与 [docs/PHASE_6_7_PLAN.md](docs/PHASE_6_7_PLAN.md)）。
+Phase 6 已完成（见 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)）。
 
-Phase 7：Windows/Linux 便携版（zip/tar.gz）、离线资源、启动/备份恢复验证；不制作安装器，macOS 不纳入。
+Phase 7：Windows/Linux 便携版（zip/tar.gz）、离线资源、启动/备份恢复验证、许可证清单与发布文档；不制作安装器，macOS 不纳入；Windows 仅由 CI/脚本生成并明确标注本机未实测。
