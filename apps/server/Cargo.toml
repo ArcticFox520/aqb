@@ -9,6 +9,7 @@ publish.workspace = true
 aqb-api.workspace = true
 aqb-application.workspace = true
 aqb-infrastructure.workspace = true
+aqb-security.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true

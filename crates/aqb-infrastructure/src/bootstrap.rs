@@ -84,6 +84,15 @@ impl ExamExpirySweeper {
 /// services. Production entrypoints must use this instead of opening the
 /// database themselves so the lock always precedes the SQLite connection.
 pub async fn bootstrap_runtime(paths: DataPaths) -> Result<AppRuntime, StorageError> {
+    bootstrap_runtime_with_runtime_info(paths, "application", "loopback").await
+}
+
+/// Bootstrap runtime with explicit read-only runtime context shown in settings.
+pub async fn bootstrap_runtime_with_runtime_info(
+    paths: DataPaths,
+    entry_mode: &str,
+    security_mode: &str,
+) -> Result<AppRuntime, StorageError> {
     paths.ensure()?;
     crate::restore::complete_pending_restore(&paths)
         .await
@@ -94,7 +103,7 @@ pub async fn bootstrap_runtime(paths: DataPaths) -> Result<AppRuntime, StorageEr
     crate::restore::reconcile_startup(&database, &paths)
         .await
         .map_err(|error| StorageError::Restore(error.to_string()))?;
-    build_application_locked(paths, database, data_root_lock).await
+    build_application_locked(paths, database, data_root_lock, entry_mode, security_mode).await
 }
 
 /// Build all Phase 4 services, job handlers and the worker from shared storage.
@@ -105,13 +114,15 @@ pub async fn build_application(
 ) -> Result<AppRuntime, StorageError> {
     paths.ensure()?;
     let data_root_lock = Arc::new(DataRootLock::acquire(&paths)?);
-    build_application_locked(paths, database, data_root_lock).await
+    build_application_locked(paths, database, data_root_lock, "application", "loopback").await
 }
 
 async fn build_application_locked(
     paths: DataPaths,
     database: Database,
     data_root_lock: Arc<DataRootLock>,
+    entry_mode: &str,
+    security_mode: &str,
 ) -> Result<AppRuntime, StorageError> {
     let gate = OperationGate::new();
     let chunk_max_chars = chunk_max_chars_from_env();
@@ -181,10 +192,10 @@ async fn build_application_locked(
     );
 
     let learning_repository = Arc::new(SqliteLearningRepository::new(database.clone()));
-    let settings_service = Arc::new(SettingsService::new(
-        settings_repository.clone(),
-        learning_repository.clone(),
-    ));
+    let settings_service = Arc::new(
+        SettingsService::new(settings_repository.clone(), learning_repository.clone())
+            .with_runtime_info(entry_mode, security_mode),
+    );
     let learning_service = Arc::new(
         LearningService::with_ai(
             learning_repository,

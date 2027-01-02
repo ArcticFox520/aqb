@@ -143,6 +143,7 @@ dependencies = [
  "aqb-common",
  "aqb-domain",
  "aqb-infrastructure",
+ "aqb-security",
  "async-trait",
  "axum",
  "base64 0.23.1",
@@ -286,7 +287,11 @@ dependencies = [
 name = "aqb-security"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
+ "hex",
+ "tempfile",
  "thiserror 2.0.30",
+ "url",
 ]
 
 [[package]]
@@ -298,6 +303,7 @@ dependencies = [
  "aqb-application",
  "aqb-common",
  "aqb-infrastructure",
+ "aqb-security",
  "axum",
  "clap",
  "tempfile",

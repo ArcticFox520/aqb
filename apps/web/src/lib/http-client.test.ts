@@ -75,6 +75,38 @@ describe('HttpAqbClient', () => {
   })
 })
 
+describe('HttpAqbClient LAN token', () => {
+  it('adds a stored bearer token to JSON and streaming requests', async () => {
+    const { setAuthToken } = await import('./auth-token')
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async () =>
+        jsonResponse({
+          code: 0,
+          message: 'success',
+          data: { status: 'ok', version: '0.1.0' },
+          request_id: 'request-1',
+        }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new HttpAqbClient('http://test/api/v1')
+    try {
+      setAuthToken('lan-token-value')
+      await client.getHealth()
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://test/api/v1/health',
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            Authorization: 'Bearer lan-token-value',
+          }),
+        }),
+      )
+    } finally {
+      setAuthToken(null)
+    }
+  })
+})
+
 describe('HttpAqbClient resource requests', () => {
   function envelope(data: unknown) {
     return {

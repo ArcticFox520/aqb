@@ -65,6 +65,7 @@ describe('generated OpenAPI TypeScript contract', () => {
       '"/api/v1/backups"',
       '"/api/v1/questions/import-jobs"',
       '"/api/v1/exports"',
+      '"/api/v1/security/lan/status"',
       '"/api/v1/jobs/{id}/events"',
       '"/api/v1/openapi.json"',
     ]) {
@@ -79,6 +80,7 @@ describe('generated OpenAPI TypeScript contract', () => {
       'BackupView: {',
       'ExportFileView: {',
       'ExportFileFilter: {',
+      'LanStatusView: {',
       'ImportReport: {',
       'ExportFile: {',
       'CreateBackupRequest: {',

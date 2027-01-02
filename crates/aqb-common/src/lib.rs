@@ -24,6 +24,7 @@ pub fn now_ms() -> i64 {
 pub enum ErrorCode {
     Success = 0,
     BadRequest = 40001,
+    Unauthorized = 40101,
     Forbidden = 40301,
     NotFound = 40401,
     MethodNotAllowed = 40501,
@@ -32,8 +33,10 @@ pub enum ErrorCode {
     FileTooLarge = 41301,
     UnsupportedMedia = 41501,
     Validation = 42200,
+    TooManyRequests = 42901,
     Internal = 50001,
     Unavailable = 50301,
+    Maintenance = 50302,
 }
 
 impl ErrorCode {

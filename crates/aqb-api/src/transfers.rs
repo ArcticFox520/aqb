@@ -4,7 +4,7 @@ use aqb_application::content::{ExportQuestions, ImportQuestions, Page};
 use aqb_application::jobs::JobView;
 use aqb_application::transfers::{ExportFileFilter, ExportFileView, TransferApplication};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -18,7 +18,10 @@ use crate::{
 
 pub(crate) fn router() -> Router<ApiState> {
     Router::new()
-        .route("/api/v1/questions/import-jobs", post(create_import_job))
+        .route(
+            "/api/v1/questions/import-jobs",
+            post(create_import_job).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/api/v1/questions/export-jobs", post(create_export_job))
         .route("/api/v1/exports", get(list_exports))
         .route(

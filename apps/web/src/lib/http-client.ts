@@ -54,6 +54,7 @@ import type {
   RestoreStatus,
 } from './contracts/backups'
 import { parseJobStreamEvent, readSseStream } from './job-stream'
+import { authHeaders } from './auth-token'
 import type { ExportFileFilter, ExportFileView } from './contracts/transfers'
 import type {
   AdjustGradingRequest,
@@ -390,6 +391,7 @@ export class HttpAqbClient implements AqbClient {
     subscribe: async (id, options) => {
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
+        ...authHeaders(),
       }
       if (options.lastEventId !== undefined && options.lastEventId !== null) {
         headers['Last-Event-ID'] = String(options.lastEventId)
@@ -467,7 +469,7 @@ export class HttpAqbClient implements AqbClient {
           `${this.baseUrl}/exports/${idPath(id)}/download`,
           {
             credentials: 'same-origin',
-            headers: { Accept: 'application/octet-stream' },
+            headers: { Accept: 'application/octet-stream', ...authHeaders() },
           },
         )
       } catch {
@@ -903,7 +905,7 @@ export class HttpAqbClient implements AqbClient {
       try {
         response = await fetch(`${this.baseUrl}/backups/${idPath(id)}/download`, {
           credentials: 'same-origin',
-          headers: { Accept: 'application/zip' },
+          headers: { Accept: 'application/zip', ...authHeaders() },
         })
       } catch {
         throw new AqbClientError('无法连接服务器，请确认服务已启动')
@@ -944,6 +946,7 @@ export class HttpAqbClient implements AqbClient {
   private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      ...authHeaders(),
       ...(options.headers ?? {}),
     }
     const body =

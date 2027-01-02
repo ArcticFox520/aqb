@@ -1572,6 +1572,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/security/lan/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["security_lan_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/lan/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["security_lan_token"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/lan/token/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["security_lan_token_rotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -2029,6 +2077,33 @@ export interface components {
                 timeout_seconds?: number | null;
                 /** Format: int64 */
                 updated_at: number;
+            };
+            message: string;
+            request_id: string;
+        };
+        /** @description Uniform successful response envelope. */
+        ApiEnvelope_LanStatusView: {
+            /** Format: int32 */
+            code: number;
+            data: {
+                allowed_origins: string[];
+                lan_cidrs: string[];
+                lan_enabled: boolean;
+                local_only_management: boolean;
+                /** Format: int32 */
+                rate_limit_per_minute: number;
+                token_configured: boolean;
+                token_rotatable: boolean;
+            };
+            message: string;
+            request_id: string;
+        };
+        /** @description Uniform successful response envelope. */
+        ApiEnvelope_LanTokenView: {
+            /** Format: int32 */
+            code: number;
+            data: {
+                token: string;
             };
             message: string;
             request_id: string;
@@ -2586,7 +2661,7 @@ export interface components {
          * @description Stable API/application error codes.
          * @enum {string}
          */
-        ErrorCode: "Success" | "BadRequest" | "Forbidden" | "NotFound" | "MethodNotAllowed" | "Conflict" | "ModelCapability" | "FileTooLarge" | "UnsupportedMedia" | "Validation" | "Internal" | "Unavailable";
+        ErrorCode: "Success" | "BadRequest" | "Unauthorized" | "Forbidden" | "NotFound" | "MethodNotAllowed" | "Conflict" | "ModelCapability" | "FileTooLarge" | "UnsupportedMedia" | "Validation" | "TooManyRequests" | "Internal" | "Unavailable" | "Maintenance";
         ErrorEnvelope: {
             /** Format: int32 */
             code: number;
@@ -3243,6 +3318,19 @@ export interface components {
         };
         /** @enum {string} */
         KnowledgeStatus: "active" | "merged" | "archived";
+        LanStatusView: {
+            allowed_origins: string[];
+            lan_cidrs: string[];
+            lan_enabled: boolean;
+            local_only_management: boolean;
+            /** Format: int32 */
+            rate_limit_per_minute: number;
+            token_configured: boolean;
+            token_rotatable: boolean;
+        };
+        LanTokenView: {
+            token: string;
+        };
         LearningSettings: {
             exam_auto_submit_on_timeout: boolean;
             review_include_exams: boolean;
@@ -15413,6 +15501,156 @@ export interface operations {
             };
             /** @description 业务校验失败 */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    security_lan_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_LanStatusView"];
+                };
+            };
+            /** @description 未授权 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 禁止访问 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    security_lan_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_LanTokenView"];
+                };
+            };
+            /** @description 未授权 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 禁止访问 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 内部错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    security_lan_token_rotate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_LanTokenView"];
+                };
+            };
+            /** @description 未授权 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 禁止访问 */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

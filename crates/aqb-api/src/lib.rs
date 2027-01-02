@@ -1,19 +1,20 @@
 //! HTTP adapter. Phase 1 exposes only health and application information.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use aqb_application::Application;
 use aqb_common::{AppError, AppInfo, ErrorCode, HealthReport};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Extension, Path, Query, Request, State};
-use axum::http::{HeaderName, HeaderValue, StatusCode};
-use axum::middleware::{self, Next};
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::StatusCode;
+use axum::middleware;
+
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use uuid::Uuid;
 
 mod ai;
 mod backups;
@@ -21,25 +22,51 @@ mod content;
 mod documents;
 mod jobs;
 mod learning;
+pub mod security;
 mod settings;
 mod sse;
 mod transfers;
-
-const REQUEST_ID_HEADER: &str = "x-request-id";
+mod web;
 
 /// Shared API state. The HTTP adapter never owns business logic.
 #[derive(Clone)]
 pub struct ApiState {
     application: Arc<Application>,
+    security: Arc<security::LanSecurity>,
+    web_dir: Option<Arc<PathBuf>>,
 }
 
 impl ApiState {
     pub fn new(application: Arc<Application>) -> Self {
-        Self { application }
+        Self::with_security(
+            application,
+            Arc::new(security::LanSecurity::local_default()),
+            None,
+        )
+    }
+
+    pub(crate) fn with_security(
+        application: Arc<Application>,
+        security: Arc<security::LanSecurity>,
+        web_dir: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            application,
+            security,
+            web_dir: web_dir.map(Arc::new),
+        }
     }
 
     pub(crate) fn application(&self) -> &Application {
         &self.application
+    }
+
+    pub(crate) fn security(&self) -> &Arc<security::LanSecurity> {
+        &self.security
+    }
+
+    pub(crate) fn web_dir(&self) -> Option<&std::path::Path> {
+        self.web_dir.as_deref().map(PathBuf::as_path)
     }
 }
 
@@ -74,8 +101,24 @@ pub struct ErrorEnvelope {
 #[derive(Clone, Debug)]
 pub(crate) struct RequestId(pub(crate) String);
 
-/// Build the Phase 1 API router.
+/// Build the API router with the safe loopback-only defaults used by tests and
+/// embedders that do not configure LAN access.
 pub fn router(application: Arc<Application>) -> Router {
+    router_with_security(
+        application,
+        Arc::new(security::LanSecurity::local_default()),
+        None,
+    )
+}
+
+/// Build the full API/static router with explicit LAN security and optional
+/// static web root.
+pub fn router_with_security(
+    application: Arc<Application>,
+    security: Arc<security::LanSecurity>,
+    web_dir: Option<PathBuf>,
+) -> Router {
+    let state = ApiState::with_security(application, security, web_dir);
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/info", get(info))
@@ -88,10 +131,14 @@ pub fn router(application: Arc<Application>) -> Router {
         .merge(learning::router())
         .merge(settings::router())
         .merge(transfers::router())
-        .fallback(not_found)
+        .merge(security::router())
+        .fallback(web::fallback)
         .method_not_allowed_fallback(method_not_allowed)
-        .layer(middleware::from_fn(with_request_id))
-        .with_state(ApiState::new(application))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::middleware,
+        ))
+        .with_state(state)
 }
 
 #[utoipa::path(
@@ -157,15 +204,6 @@ async fn info(
 )]
 pub async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
     Json(openapi())
-}
-
-async fn not_found(Extension(request_id): Extension<RequestId>) -> Response {
-    error_response(
-        request_id,
-        StatusCode::NOT_FOUND,
-        ErrorCode::NotFound,
-        "resource not found",
-    )
 }
 
 async fn method_not_allowed(Extension(request_id): Extension<RequestId>) -> Response {
@@ -316,6 +354,7 @@ fn error_status(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::Success => StatusCode::OK,
         ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
+        ErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
         ErrorCode::Forbidden => StatusCode::FORBIDDEN,
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
@@ -324,29 +363,11 @@ fn error_status(code: ErrorCode) -> StatusCode {
         ErrorCode::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         ErrorCode::UnsupportedMedia => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         ErrorCode::Validation => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::Maintenance => StatusCode::SERVICE_UNAVAILABLE,
     }
-}
-
-async fn with_request_id(mut request: Request, next: Next) -> Response {
-    let request_id = request
-        .headers()
-        .get(REQUEST_ID_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
-    request
-        .extensions_mut()
-        .insert(RequestId(request_id.clone()));
-
-    let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        HeaderName::from_static(REQUEST_ID_HEADER),
-        HeaderValue::from_str(&request_id).expect("UUID is a valid header value"),
-    );
-    response
 }
 
 /// Build the complete OpenAPI 3.1 document for every `/api/v1` route.
@@ -532,6 +553,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
             aqb_application::settings::UpdateSettingRequest,
             aqb_application::transfers::ExportFileFilter,
             aqb_application::transfers::ExportFileView,
+            crate::security::LanStatusView,
+            crate::security::LanTokenView,
             aqb_common::AppInfo,
             aqb_common::CommandError,
             aqb_common::ErrorCode,
@@ -596,5 +619,6 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     document.merge(learning::openapi());
     document.merge(settings::openapi());
     document.merge(transfers::openapi());
+    document.merge(security::openapi());
     document
 }

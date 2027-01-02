@@ -13109,6 +13109,166 @@
         }
       }
     },
+    "/api/v1/security/lan/status": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "operationId": "security_lan_status",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_LanStatusView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未授权",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "禁止访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/security/lan/token": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "operationId": "security_lan_token",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_LanTokenView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未授权",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "禁止访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/security/lan/token/rotate": {
+      "post": {
+        "tags": [
+          "security"
+        ],
+        "operationId": "security_lan_token_rotate",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_LanTokenView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未授权",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "禁止访问",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "tags": [
@@ -15685,6 +15845,104 @@
           }
         }
       },
+      "ApiEnvelope_LanStatusView": {
+        "type": "object",
+        "description": "Uniform successful response envelope.",
+        "required": [
+          "code",
+          "message",
+          "data",
+          "request_id"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "lan_enabled",
+              "token_configured",
+              "token_rotatable",
+              "allowed_origins",
+              "lan_cidrs",
+              "rate_limit_per_minute",
+              "local_only_management"
+            ],
+            "properties": {
+              "allowed_origins": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "lan_cidrs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "lan_enabled": {
+                "type": "boolean"
+              },
+              "local_only_management": {
+                "type": "boolean"
+              },
+              "rate_limit_per_minute": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "token_configured": {
+                "type": "boolean"
+              },
+              "token_rotatable": {
+                "type": "boolean"
+              }
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ApiEnvelope_LanTokenView": {
+        "type": "object",
+        "description": "Uniform successful response envelope.",
+        "required": [
+          "code",
+          "message",
+          "data",
+          "request_id"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        }
+      },
       "ApiEnvelope_Page_ExportFileView": {
         "type": "object",
         "description": "Uniform successful response envelope.",
@@ -17561,6 +17819,7 @@
         "enum": [
           "Success",
           "BadRequest",
+          "Unauthorized",
           "Forbidden",
           "NotFound",
           "MethodNotAllowed",
@@ -17569,8 +17828,10 @@
           "FileTooLarge",
           "UnsupportedMedia",
           "Validation",
+          "TooManyRequests",
           "Internal",
-          "Unavailable"
+          "Unavailable",
+          "Maintenance"
         ]
       },
       "ErrorEnvelope": {
@@ -19807,6 +20068,60 @@
           "merged",
           "archived"
         ]
+      },
+      "LanStatusView": {
+        "type": "object",
+        "required": [
+          "lan_enabled",
+          "token_configured",
+          "token_rotatable",
+          "allowed_origins",
+          "lan_cidrs",
+          "rate_limit_per_minute",
+          "local_only_management"
+        ],
+        "properties": {
+          "allowed_origins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lan_cidrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lan_enabled": {
+            "type": "boolean"
+          },
+          "local_only_management": {
+            "type": "boolean"
+          },
+          "rate_limit_per_minute": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "token_configured": {
+            "type": "boolean"
+          },
+          "token_rotatable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LanTokenView": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        }
       },
       "LearningSettings": {
         "type": "object",
