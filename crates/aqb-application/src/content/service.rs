@@ -45,6 +45,14 @@ struct PreparedQuestion {
     snapshot: QuestionVersionSnapshot,
 }
 
+/// Raw export payload produced by the content service before persistence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportedQuestionFile {
+    pub filename: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
 impl ContentService {
     pub fn new(
         taxonomy: Arc<dyn TaxonomyRepository>,
@@ -312,21 +320,21 @@ impl ContentService {
             .await?)
     }
 
-    pub async fn import_questions(
+    /// Validate a queued import request before the intake file is persisted.
+    pub async fn validate_import_upload(
         &self,
-        request: ImportQuestions,
-    ) -> Result<ImportReport, ContentError> {
-        let bank_id = required_id(&request.bank_id, "题库 ID")?.to_owned();
-        if self.taxonomy.get_bank(&bank_id).await?.is_none() {
+        bank_id: &str,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ContentError> {
+        let bank_id = required_id(bank_id, "题库 ID")?;
+        if self.taxonomy.get_bank(bank_id).await?.is_none() {
             return Err(ContentError::NotFound("题库不存在".to_owned()));
         }
-        let filename = request.filename.trim();
+        let filename = filename.trim();
         if filename.is_empty() {
             return Err(ContentError::Validation("导入文件名不能为空".to_owned()));
         }
-        let bytes = STANDARD
-            .decode(request.content_base64.trim())
-            .map_err(|_| ContentError::Validation("导入文件内容不是有效 Base64".to_owned()))?;
         if bytes.is_empty() {
             return Err(ContentError::Validation("导入文件为空".to_owned()));
         }
@@ -335,7 +343,40 @@ impl ContentService {
                 "导入文件不能超过 10 MB".to_owned(),
             ));
         }
-        let rows = self.codec.decode(filename, &bytes)?;
+        let extension = std::path::Path::new(filename)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase);
+        if !matches!(extension.as_deref(), Some("json") | Some("xlsx")) {
+            return Err(ContentError::Validation(
+                "导入仅支持 .json 或 .xlsx 文件".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn import_questions(
+        &self,
+        request: ImportQuestions,
+    ) -> Result<ImportReport, ContentError> {
+        let bytes = STANDARD
+            .decode(request.content_base64.trim())
+            .map_err(|_| ContentError::Validation("导入文件内容不是有效 Base64".to_owned()))?;
+        self.import_questions_bytes(&request.bank_id, &request.filename, &bytes)
+            .await
+    }
+
+    pub async fn import_questions_bytes(
+        &self,
+        bank_id: &str,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<ImportReport, ContentError> {
+        self.validate_import_upload(bank_id, filename, bytes)
+            .await?;
+        let bank_id = required_id(bank_id, "题库 ID")?.to_owned();
+        let filename = filename.trim();
+        let rows = self.codec.decode(filename, bytes)?;
         if rows.is_empty() {
             return Err(ContentError::Validation("导入文件中没有题目".to_owned()));
         }
@@ -380,6 +421,18 @@ impl ContentService {
         &self,
         request: ExportQuestions,
     ) -> Result<ExportFile, ContentError> {
+        let exported = self.export_questions_bytes(request).await?;
+        Ok(ExportFile {
+            filename: exported.filename,
+            mime_type: exported.mime_type,
+            content_base64: STANDARD.encode(exported.bytes),
+        })
+    }
+
+    pub async fn export_questions_bytes(
+        &self,
+        request: ExportQuestions,
+    ) -> Result<ExportedQuestionFile, ContentError> {
         let ExportQuestions { format, mut filter } = request;
         filter.q = normalize_query(filter.q.as_deref())?;
         let rows = self.questions.list_questions_for_export(&filter).await?;
@@ -390,10 +443,10 @@ impl ContentService {
         }
         let bytes = self.codec.encode(format, &rows)?;
         let filename = format!("questions-export-{}.{}", now_ms(), format.extension());
-        Ok(ExportFile {
+        Ok(ExportedQuestionFile {
             filename,
             mime_type: format.mime_type().to_owned(),
-            content_base64: STANDARD.encode(bytes),
+            bytes,
         })
     }
 

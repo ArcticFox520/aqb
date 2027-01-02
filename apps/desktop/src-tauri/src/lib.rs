@@ -8,6 +8,7 @@ pub mod commands_documents;
 pub mod commands_jobs;
 pub mod commands_learning;
 pub mod commands_settings;
+pub mod commands_transfers;
 
 use std::path::Path;
 
@@ -190,6 +191,12 @@ pub fn run() {
             commands_backups::backup_restore,
             commands_backups::backup_restore_status,
             commands_backups::backup_download,
+            commands_transfers::create_import_job,
+            commands_transfers::create_export_job,
+            commands_transfers::list_exports,
+            commands_transfers::get_export,
+            commands_transfers::delete_export,
+            commands_transfers::download_export,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AQB Next desktop");

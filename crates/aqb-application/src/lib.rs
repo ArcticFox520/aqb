@@ -16,6 +16,7 @@ pub mod learning;
 pub mod ops;
 pub mod repositories;
 pub mod settings;
+pub mod transfers;
 
 use ai::AiService;
 use backup::BackupApplication;
@@ -26,6 +27,7 @@ use jobs::JobService;
 use learning::LearningService;
 use ops::OperationGate;
 use settings::SettingsService;
+use transfers::TransferApplication;
 
 /// Port used to check whether the backing storage is reachable.
 #[async_trait]
@@ -46,6 +48,7 @@ pub struct Application {
     jobs: Option<Arc<JobService>>,
     settings: Option<Arc<SettingsService>>,
     backups: Option<Arc<dyn BackupApplication>>,
+    transfers: Option<Arc<dyn TransferApplication>>,
     gate: OperationGate,
 }
 
@@ -63,6 +66,7 @@ impl fmt::Debug for Application {
             .field("has_jobs", &self.jobs.is_some())
             .field("has_settings", &self.settings.is_some())
             .field("has_backups", &self.backups.is_some())
+            .field("has_transfers", &self.transfers.is_some())
             .field("has_gate", &true)
             .finish()
     }
@@ -81,6 +85,7 @@ impl Application {
             jobs: None,
             settings: None,
             backups: None,
+            transfers: None,
             gate: OperationGate::new(),
         }
     }
@@ -128,6 +133,11 @@ impl Application {
 
     pub fn with_backups(mut self, backups: Arc<dyn BackupApplication>) -> Self {
         self.backups = Some(backups);
+        self
+    }
+
+    pub fn with_transfers(mut self, transfers: Arc<dyn TransferApplication>) -> Self {
+        self.transfers = Some(transfers);
         self
     }
 
@@ -184,6 +194,12 @@ impl Application {
         self.backups
             .as_deref()
             .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "备份服务不可用"))
+    }
+
+    pub fn transfers(&self) -> Result<&dyn TransferApplication, AppError> {
+        self.transfers
+            .as_deref()
+            .ok_or_else(|| AppError::new(ErrorCode::Unavailable, "传输服务不可用"))
     }
 
     pub fn jobs(&self) -> Result<&JobService, AppError> {

@@ -343,6 +343,56 @@ describe('HttpAqbClient phase 4 resources', () => {
         pathname: '/jobs/job-1/cancel',
       },
       {
+        name: 'questions.importAsync',
+        run: (client) =>
+          client.questions.importAsync({
+            bank_id: 'bank-1',
+            filename: 'questions.json',
+            content_base64: 'e30=',
+          }),
+        method: 'POST',
+        pathname: '/questions/import-jobs',
+        body: {
+          bank_id: 'bank-1',
+          filename: 'questions.json',
+          content_base64: 'e30=',
+        },
+      },
+      {
+        name: 'questions.exportAsync',
+        run: (client) =>
+          client.questions.exportAsync({
+            format: 'json',
+            filter: { bank_id: 'bank-1' },
+          }),
+        method: 'POST',
+        pathname: '/questions/export-jobs',
+        body: {
+          format: 'json',
+          filter: { bank_id: 'bank-1' },
+        },
+      },
+      {
+        name: 'exports.list',
+        run: (client) =>
+          client.exports.list({ page: 2, page_size: 5 }),
+        method: 'GET',
+        pathname: '/exports',
+        query: { page: '2', page_size: '5' },
+      },
+      {
+        name: 'exports.get',
+        run: (client) => client.exports.get('export-1'),
+        method: 'GET',
+        pathname: '/exports/export-1',
+      },
+      {
+        name: 'exports.delete',
+        run: (client) => client.exports.delete('export-1'),
+        method: 'DELETE',
+        pathname: '/exports/export-1',
+      },
+      {
         name: 'ai.providers.list',
         run: (client) => client.ai.providers.list(),
         method: 'GET',
@@ -617,4 +667,27 @@ describe('HttpAqbClient phase 4 resources', () => {
       requestId: 'request-40905',
     })
   })
+  it('downloads export files with content type and disposition', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('[]', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Disposition': 'attachment; filename="questions-export-1.json"',
+          },
+        }),
+      ),
+    )
+    const file = await new HttpAqbClient('http://test/api/v1').exports.download(
+      'export-1',
+    )
+    expect(file).toEqual({
+      filename: 'questions-export-1.json',
+      mime_type: 'application/json',
+      content_base64: 'W10=',
+    })
+  })
+
 })

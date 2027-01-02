@@ -298,6 +298,63 @@ describe('TauriAqbClient content command mapping', () => {
         args: { id: 'question-1', expected_revision: 4 },
       },
       {
+        name: 'questions.importAsync',
+        run: (client) =>
+          client.questions.importAsync({
+            bank_id: 'bank-1',
+            filename: 'questions.json',
+            content_base64: 'e30=',
+          }),
+        command: 'create_import_job',
+        args: {
+          request: {
+            bank_id: 'bank-1',
+            filename: 'questions.json',
+            content_base64: 'e30=',
+          },
+        },
+      },
+      {
+        name: 'questions.exportAsync',
+        run: (client) =>
+          client.questions.exportAsync({
+            format: 'json',
+            filter: { bank_id: 'bank-1' },
+          }),
+        command: 'create_export_job',
+        args: {
+          request: {
+            format: 'json',
+            filter: { bank_id: 'bank-1' },
+          },
+        },
+      },
+      {
+        name: 'exports.list',
+        run: (client) =>
+          client.exports.list({ page: 2, page_size: 5 }),
+        command: 'list_exports',
+        args: { filter: { page: 2, page_size: 5 } },
+      },
+      {
+        name: 'exports.get',
+        run: (client) => client.exports.get('export-1'),
+        command: 'get_export',
+        args: { id: 'export-1' },
+      },
+      {
+        name: 'exports.delete',
+        run: (client) => client.exports.delete('export-1'),
+        command: 'delete_export',
+        args: { id: 'export-1' },
+      },
+      {
+        name: 'exports.download',
+        run: (client) => client.exports.download('export-1'),
+        command: 'download_export',
+        args: { id: 'export-1' },
+      },
+      {
         name: 'questions.versions',
         run: (client) => client.questions.versions('question-1'),
         command: 'list_question_versions',

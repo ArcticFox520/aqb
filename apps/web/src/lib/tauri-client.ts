@@ -46,6 +46,7 @@ import type {
 } from './contracts/documents'
 import type { Job, JobLog } from './contracts/jobs'
 import { delayWithAbort } from './job-stream'
+import type { ExportFileFilter, ExportFileView } from './contracts/transfers'
 import type {
   BackupDownloadResult,
   BackupFilter,
@@ -238,6 +239,10 @@ export class TauriAqbClient implements AqbClient {
       this.invokeCommand<ImportReport>('import_questions', { request }),
     export: (request) =>
       this.invokeCommand<ExportFile>('export_questions', { request }),
+    importAsync: (request) =>
+      this.invokeCommand<Job>('create_import_job', { request }),
+    exportAsync: (request) =>
+      this.invokeCommand<Job>('create_export_job', { request }),
     review: (id, request) =>
       this.invokeCommand<Question>('review_question', { id, request }),
     reviews: (id) =>
@@ -334,6 +339,20 @@ export class TauriAqbClient implements AqbClient {
         await delayWithAbort(TAURI_JOB_POLL_INTERVAL_MS, options.signal)
       }
     },
+  }
+
+  readonly exports: AqbClient['exports'] = {
+    list: (filter?: ExportFileFilter) =>
+      this.invokeCommand<Page<ExportFileView>>('list_exports', {
+        filter: filter ?? null,
+      }),
+    get: (id: string) =>
+      this.invokeCommand<ExportFileView>('get_export', { id }),
+    delete: async (id: string) => ({
+      deleted: await this.invokeCommand<boolean>('delete_export', { id }),
+    }),
+    download: (id: string) =>
+      this.invokeCommand<ExportFile>('download_export', { id }),
   }
 
   readonly ai: AiClient = {

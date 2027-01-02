@@ -31,6 +31,7 @@ import type {
   DocumentPageDetail,
 } from '@/lib/contracts/documents'
 import type { Job, JobLog } from '@/lib/contracts/jobs'
+import type { ExportFileView } from '@/lib/contracts/transfers'
 import type { BackupView } from '@/lib/contracts/backups'
 
 const emptySource: QuestionSource = {
@@ -164,6 +165,17 @@ const baseExportFile: ExportFile = {
   filename: 'questions-export-mock.json',
   mime_type: 'application/json',
   content_base64: '',
+}
+
+const baseExportFileView: ExportFileView = {
+  id: 'export-1',
+  job_id: 'job-1',
+  filename: 'questions-export-mock.json',
+  mime_type: 'application/json',
+  size_bytes: 42,
+  sha256: 'abc123',
+  created_at: 0,
+  deleted_at: null,
 }
 
 const baseDocumentLimitValues = {
@@ -453,6 +465,12 @@ export function mockExportFile(
   return { ...baseExportFile, ...overrides }
 }
 
+export function mockExportFileView(
+  overrides: Partial<ExportFileView> = {},
+): ExportFileView {
+  return { ...baseExportFileView, ...overrides }
+}
+
 export function mockDocument(overrides: Partial<Document> = {}): Document {
   return { ...baseDocument, ...overrides }
 }
@@ -585,6 +603,7 @@ export interface MockClientOverrides {
   statistics?: Partial<AqbClient['statistics']>
   settings?: Partial<AqbClient['settings']>
   backups?: Partial<AqbClient['backups']>
+  exports?: Partial<AqbClient['exports']>
 }
 
 export function makeMockClient(
@@ -649,6 +668,12 @@ export function makeMockClient(
       restoreVersion: vi.fn(async () => mockQuestion()),
       import: vi.fn(async () => mockImportReport()),
       export: vi.fn(async () => mockExportFile()),
+      importAsync: vi.fn(async () =>
+        mockJob({ kind: 'question_import', status: 'pending' }),
+      ),
+      exportAsync: vi.fn(async () =>
+        mockJob({ kind: 'question_export', status: 'pending' }),
+      ),
       review: vi.fn(async () =>
         mockQuestion({ review_status: 'approved' }),
       ),
@@ -706,6 +731,17 @@ export function makeMockClient(
           })
         },
       ),
+    },
+    exports: {
+      list: vi.fn(async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 20,
+      })),
+      get: vi.fn(async () => mockExportFileView()),
+      delete: vi.fn(async () => ({ deleted: true })),
+      download: vi.fn(async () => mockExportFile()),
     },
     ai: {
       providers: {
@@ -1030,5 +1066,6 @@ export function makeMockClient(
     statistics: { ...client.statistics, ...overrides.statistics },
     settings: { ...client.settings, ...overrides.settings },
     backups: { ...client.backups, ...overrides.backups },
+    exports: { ...client.exports, ...overrides.exports },
   }
 }

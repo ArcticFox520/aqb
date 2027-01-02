@@ -23,6 +23,7 @@ mod jobs;
 mod learning;
 mod settings;
 mod sse;
+mod transfers;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -86,6 +87,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .merge(backups::router())
         .merge(learning::router())
         .merge(settings::router())
+        .merge(transfers::router())
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(with_request_id))
@@ -528,6 +530,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
             aqb_application::settings::SettingsReadOnly,
             aqb_application::settings::SettingsView,
             aqb_application::settings::UpdateSettingRequest,
+            aqb_application::transfers::ExportFileFilter,
+            aqb_application::transfers::ExportFileView,
             aqb_common::AppInfo,
             aqb_common::CommandError,
             aqb_common::ErrorCode,
@@ -591,5 +595,6 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     document.merge(backups::openapi());
     document.merge(learning::openapi());
     document.merge(settings::openapi());
+    document.merge(transfers::openapi());
     document
 }

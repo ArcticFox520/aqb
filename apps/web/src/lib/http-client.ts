@@ -54,6 +54,7 @@ import type {
   RestoreStatus,
 } from './contracts/backups'
 import { parseJobStreamEvent, readSseStream } from './job-stream'
+import type { ExportFileFilter, ExportFileView } from './contracts/transfers'
 import type {
   AdjustGradingRequest,
   AnswerAttachmentsResult,
@@ -321,6 +322,16 @@ export class HttpAqbClient implements AqbClient {
         method: 'POST',
         body: request,
       }),
+    importAsync: (request) =>
+      this.request<Job>('/questions/import-jobs', {
+        method: 'POST',
+        body: request,
+      }),
+    exportAsync: (request) =>
+      this.request<Job>('/questions/export-jobs', {
+        method: 'POST',
+        body: request,
+      }),
     review: (id, request) =>
       this.request<Question>(`/questions/${idPath(id)}/review`, {
         method: 'POST',
@@ -436,6 +447,57 @@ export class HttpAqbClient implements AqbClient {
           return
         }
         throw new AqbClientError('任务事件流连接中断')
+      }
+    },
+  }
+
+  readonly exports: AqbClient['exports'] = {
+    list: (filter?: ExportFileFilter) =>
+      this.request<Page<ExportFileView>>('/exports', { query: filter }),
+    get: (id: string) =>
+      this.request<ExportFileView>(`/exports/${idPath(id)}`),
+    delete: (id: string) =>
+      this.request<{ deleted: boolean }>(`/exports/${idPath(id)}`, {
+        method: 'DELETE',
+      }),
+    download: async (id: string): Promise<ExportFile> => {
+      let response: Response
+      try {
+        response = await fetch(
+          `${this.baseUrl}/exports/${idPath(id)}/download`,
+          {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/octet-stream' },
+          },
+        )
+      } catch {
+        throw new AqbClientError('无法连接服务器，请确认服务已启动')
+      }
+      if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => null)
+        const envelope = isEnvelope(payload) ? payload : null
+        throw new AqbClientError(
+          envelope?.message ?? `下载失败（HTTP ${response.status}）`,
+          {
+            code: envelope?.code ?? null,
+            requestId:
+              envelope?.request_id ??
+              response.headers.get('X-Request-ID'),
+            status: response.status,
+            data: envelope?.data ?? null,
+          },
+        )
+      }
+      const filename =
+        filenameFromDisposition(response.headers.get('Content-Disposition')) ??
+        `export-${id}`
+      const mimeType =
+        response.headers.get('Content-Type') ?? 'application/octet-stream'
+      const buffer = await response.arrayBuffer()
+      return {
+        filename,
+        mime_type: mimeType,
+        content_base64: arrayBufferToBase64(buffer),
       }
     },
   }

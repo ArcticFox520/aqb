@@ -22,6 +22,7 @@ import type { LearningSettingsView } from './contracts/settings'
 import type { AiModel, AiProvider } from './contracts/ai'
 import type { Document } from './contracts/documents'
 import type { Job, JobEvent } from './contracts/jobs'
+import type { ExportFileView } from './contracts/transfers'
 
 type Schema = components['schemas']
 type AssertAssignable<To, From extends To> = From extends To ? true : false
@@ -49,6 +50,7 @@ export type OpenApiDtoCompatibility = [
   AssertAssignable<Schema['DocumentView'], Document>,
   AssertAssignable<Schema['JobView'], Job>,
   AssertAssignable<Schema['JobEvent'], JobEvent>,
+  AssertAssignable<Schema['ExportFileView'], ExportFileView>,
 ]
 
 
@@ -61,6 +63,8 @@ describe('generated OpenAPI TypeScript contract', () => {
       '"/api/v1/exams/{id}"',
       '"/api/v1/settings"',
       '"/api/v1/backups"',
+      '"/api/v1/questions/import-jobs"',
+      '"/api/v1/exports"',
       '"/api/v1/jobs/{id}/events"',
       '"/api/v1/openapi.json"',
     ]) {
@@ -73,6 +77,8 @@ describe('generated OpenAPI TypeScript contract', () => {
       'ExamDetail: {',
       'SettingsView: {',
       'BackupView: {',
+      'ExportFileView: {',
+      'ExportFileFilter: {',
       'ImportReport: {',
       'ExportFile: {',
       'CreateBackupRequest: {',

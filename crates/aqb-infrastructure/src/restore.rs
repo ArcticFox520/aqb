@@ -1176,6 +1176,7 @@ pub async fn reconcile_startup(database: &Database, paths: &DataPaths) -> Result
     .fetch_all(database.pool())
     .await
     .unwrap_or_default();
+    let mut known_imports: HashSet<String> = HashSet::new();
     for (job_id, payload) in import_jobs {
         let value: serde_json::Value = match serde_json::from_str(&payload) {
             Ok(value) => value,
@@ -1189,6 +1190,7 @@ pub async fn reconcile_startup(database: &Database, paths: &DataPaths) -> Result
         };
         let input = paths.root().join(relative);
         if input.is_file() {
+            known_imports.insert(relative.replace('\\', "/"));
             continue;
         }
         let _ = sqlx::query(
@@ -1213,6 +1215,19 @@ pub async fn reconcile_startup(database: &Database, paths: &DataPaths) -> Result
         .bind(now)
         .execute(database.pool())
         .await;
+    }
+    // Remove import files that no pending/running job still needs (cancelled
+    // jobs and previous terminal runs must not leave input copies behind).
+    let mut import_files = Vec::new();
+    let _ = walk_files(&paths.imports_dir(), paths.root(), &mut import_files);
+    for relative in import_files {
+        let relative_text = relative.to_string_lossy().replace('\\', "/");
+        if known_imports.contains(&relative_text) {
+            continue;
+        }
+        let full = paths.root().join(&relative);
+        append_security_event(paths, "orphan_import_removed", &relative_text);
+        let _ = fs::remove_file(full);
     }
     Ok(())
 }

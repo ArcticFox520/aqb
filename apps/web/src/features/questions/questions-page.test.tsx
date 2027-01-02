@@ -3,11 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AqbClientError } from '@/lib/api-contract'
 import type { QuestionFilter } from '@/lib/contracts/content'
+import type { JobFilter } from '@/lib/contracts/jobs'
 import {
   makeMockClient,
   mockCategory,
   mockExportFile,
+  mockExportFileView,
   mockImportReport,
+  mockJob,
   mockQuestion,
   mockQuestionBank,
   mockTag,
@@ -397,4 +400,182 @@ describe('QuestionsPage', () => {
       }),
     )
   })
+  it('submits a background import job and reports its result from the job', async () => {
+    const bank = mockQuestionBank({ id: 'bank-1', name: 'Import Bank' })
+    const importAsync = vi.fn(async () =>
+      mockJob({ id: 'job-import', kind: 'question_import', status: 'pending' }),
+    )
+    const jobsGet = vi.fn(async () =>
+      mockJob({
+        id: 'job-import',
+        kind: 'question_import',
+        status: 'succeeded',
+        progress: 100,
+        result: { imported: 1, failed: 0, errors: [] },
+      }),
+    )
+    renderPage(
+      makeMockClient({
+        questionBanks: {
+          list: vi.fn(async () => ({ items: [bank], total: 1 })),
+        },
+        questions: {
+          list: vi.fn(async () => ({
+            items: [],
+            total: 0,
+            page: 1,
+            page_size: 20,
+          })),
+          importAsync,
+        },
+        jobs: { get: jobsGet },
+      }),
+    )
+    await screen.findByText('暂无题目')
+    await userEvent.click(screen.getByRole('button', { name: '后台导入' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.selectOptions(
+      within(dialog).getByLabelText('目标题库'),
+      bank.id,
+    )
+    const file = new File(['[]'], 'async.json', {
+      type: 'application/json',
+    })
+    await userEvent.upload(within(dialog).getByLabelText('文件'), file)
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: '开始导入任务' }),
+    )
+
+    await waitFor(() =>
+      expect(importAsync).toHaveBeenCalledWith({
+        bank_id: bank.id,
+        filename: 'async.json',
+        content_base64: 'W10=',
+      }),
+    )
+    expect(await within(dialog).findByText('成功 1 题，失败 0 行')).toBeInTheDocument()
+    await waitFor(() => expect(jobsGet).toHaveBeenCalledWith('job-import'))
+  })
+
+  it('creates a background export job and downloads or deletes export files', async () => {
+    const exportAsync = vi.fn(async () =>
+      mockJob({ id: 'job-export', kind: 'question_export', status: 'pending' }),
+    )
+    const exportView = mockExportFileView({
+      id: 'export-1',
+      filename: 'questions-export-1.json',
+    })
+    const exportList = vi.fn(async () => ({
+      items: [exportView],
+      total: 1,
+      page: 1,
+      page_size: 50,
+    }))
+    const download = vi.fn(async () =>
+      mockExportFile({ filename: exportView.filename, content_base64: 'W10=' }),
+    )
+    const remove = vi.fn(async () => ({ deleted: true }))
+    saveExportFileMock.mockResolvedValue({ filename: exportView.filename })
+    renderPage(
+      makeMockClient({
+        questions: {
+          list: vi.fn(async () => ({
+            items: [],
+            total: 0,
+            page: 1,
+            page_size: 20,
+          })),
+          exportAsync,
+        },
+        exports: {
+          list: exportList,
+          download,
+          delete: remove,
+        },
+      }),
+    )
+    await screen.findByText('暂无题目')
+    await userEvent.click(screen.getByRole('button', { name: '后台导出' }))
+    await waitFor(() =>
+      expect(exportAsync).toHaveBeenCalledWith({
+        format: 'json',
+        filter: DEFAULT_FILTER,
+      }),
+    )
+    expect(await screen.findByText(exportView.filename)).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: `下载导出文件 ${exportView.filename}`,
+      }),
+    )
+    await waitFor(() => expect(download).toHaveBeenCalledWith(exportView.id))
+    expect(saveExportFileMock).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: exportView.filename }),
+    )
+    expect(
+      await screen.findByText(`已下载：${exportView.filename}`),
+    ).toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: `删除导出文件 ${exportView.filename}`,
+      }),
+    )
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(exportView.id))
+  })
+
+  it('shows transfer progress, failure details and allows cancellation', async () => {
+    const running = mockJob({
+      id: 'job-import',
+      kind: 'question_import',
+      status: 'running',
+      progress: 40,
+    })
+    const failed = mockJob({
+      id: 'job-export',
+      kind: 'question_export',
+      status: 'failed',
+      progress: 30,
+      error_code: 'export_write_failed',
+      error_message: '写入导出文件失败',
+    })
+    const list = vi.fn(async (filter?: JobFilter) =>
+      filter?.kind === 'question_import'
+        ? { items: [running], total: 1, page: 1, page_size: 10 }
+        : { items: [failed], total: 1, page: 1, page_size: 10 },
+    )
+    const cancel = vi.fn(async () =>
+      mockJob({ id: 'job-import', kind: 'question_import', status: 'cancelled' }),
+    )
+    renderPage(
+      makeMockClient({
+        questions: {
+          list: vi.fn(async () => ({
+            items: [],
+            total: 0,
+            page: 1,
+            page_size: 20,
+          })),
+        },
+        jobs: { list, cancel },
+      }),
+    )
+    await screen.findByText('暂无题目')
+    expect(
+      await screen.findByRole('progressbar', {
+        name: '传输任务 job-import 进度',
+      }),
+    ).toHaveAttribute('aria-valuenow', '40')
+    expect(
+      await screen.findByText('export_write_failed：写入导出文件失败'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '重试导出' }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: '取消传输任务 job-import' }),
+    )
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('job-import'))
+  })
+
 })

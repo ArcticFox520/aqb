@@ -24,7 +24,10 @@ use aqb_jobs::{JobDispatcher, JobWorker, WorkerConfig};
 
 use crate::ai::{SecretApiKeyStore, SqliteAiRepository};
 use crate::backup::{BackupScheduler, BackupService};
-use crate::content::{SpreadsheetQuestionCodec, SqliteContentRepository};
+use crate::content::{
+    QuestionExportHandler, QuestionImportHandler, SpreadsheetQuestionCodec,
+    SqliteContentRepository, TransferService,
+};
 use crate::document::{FileDocumentFileStore, SqliteDocumentRepository};
 use crate::files::FileStorage;
 use crate::generation::SqliteGenerationRepository;
@@ -32,7 +35,9 @@ use crate::learning::{
     DefaultAnswerImageProcessor, DocumentParserOcr, FileAnswerFileStore, SqliteLearningRepository,
 };
 use crate::paths::DataPaths;
-use crate::repositories::{SqliteJobRepository, SqliteSettingsRepository};
+use crate::repositories::{
+    SqliteExportFileRepository, SqliteJobRepository, SqliteSettingsRepository,
+};
 use crate::runtime_lock::DataRootLock;
 use crate::secrets::SecretStore;
 use crate::{Database, StorageError};
@@ -191,6 +196,13 @@ async fn build_application_locked(
         .with_media(answer_files, image_processor, image_ocr),
     );
     let job_service = Arc::new(JobService::new(job_repository.clone()));
+    let export_files = SqliteExportFileRepository::new(database.clone());
+    let transfer_service = Arc::new(TransferService::new(
+        content.clone(),
+        job_repository.clone(),
+        database.clone(),
+        paths.clone(),
+    ));
     let mut dispatcher = JobDispatcher::new();
     dispatcher.register(
         JobKind::DocumentParse,
@@ -207,6 +219,18 @@ async fn build_application_locked(
     dispatcher.register(
         JobKind::QuestionGeneration,
         Arc::new(QuestionGenerationHandler::new(generation_service.clone())),
+    );
+    dispatcher.register(
+        JobKind::QuestionImport,
+        Arc::new(QuestionImportHandler::new(content.clone(), paths.clone())),
+    );
+    dispatcher.register(
+        JobKind::QuestionExport,
+        Arc::new(QuestionExportHandler::new(
+            content.clone(),
+            export_files,
+            paths.clone(),
+        )),
     );
     dispatcher.register(
         JobKind::TextGrading,
@@ -245,7 +269,8 @@ async fn build_application_locked(
             .with_learning(learning_service)
             .with_jobs(job_service)
             .with_settings(settings_service)
-            .with_backups(backup_service.clone()),
+            .with_backups(backup_service.clone())
+            .with_transfers(transfer_service),
     );
     let sweeper = Arc::new(ExamExpirySweeper::new(application.clone()));
     Ok(AppRuntime {

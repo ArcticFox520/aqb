@@ -67,6 +67,7 @@ import type {
   JobLog,
   JobSubscriptionOptions,
 } from './contracts/jobs'
+import type { ExportFileFilter, ExportFileView } from './contracts/transfers'
 import type {
   AdjustGradingRequest,
   AnswerAttachmentsResult,
@@ -216,8 +217,17 @@ export interface QuestionsClient {
   ): Promise<Question>
   import(request: ImportQuestions): Promise<ImportReport>
   export(request: ExportQuestions): Promise<ExportFile>
+  importAsync(request: ImportQuestions): Promise<Job>
+  exportAsync(request: ExportQuestions): Promise<Job>
   review(id: string, request: ReviewQuestion): Promise<Question>
   reviews(id: string): Promise<QuestionReviewEvent[]>
+}
+
+export interface ExportsClient {
+  list(filter?: ExportFileFilter): Promise<Page<ExportFileView>>
+  get(id: string): Promise<ExportFileView>
+  delete(id: string): Promise<{ deleted: boolean }>
+  download(id: string): Promise<ExportFile>
 }
 
 export interface DocumentsClient {
@@ -474,6 +484,7 @@ export interface AqbClient {
   questions: QuestionsClient
   documents: DocumentsClient
   jobs: JobsClient
+  exports: ExportsClient
   ai: AiClient
   practice: PracticeClient
   grading: GradingClient

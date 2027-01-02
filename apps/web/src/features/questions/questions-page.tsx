@@ -31,6 +31,7 @@ import { QuestionFilters } from './question-filters'
 import { QuestionImportDialog } from './question-import-dialog'
 import { QuestionTable } from './question-table'
 import { QuestionTagManagerDialog } from './tag-manager-dialog'
+import { QuestionTransferPanel } from './question-transfer-panel'
 
 const EMPTY_QUESTIONS: Question[] = []
 const EMPTY_BANKS: QuestionBank[] = []
@@ -228,6 +229,8 @@ export function QuestionsPage() {
           </Button>
         </div>
       </header>
+
+      <QuestionTransferPanel banks={banks} filter={filter} />
 
       {exportMessage ? (
         <p role="status" className="text-sm text-muted-foreground">
