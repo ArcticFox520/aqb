@@ -32,7 +32,7 @@ describe('SettingsPage', () => {
   it('renders the live health version', async () => {
     renderSettings(makeMockClient())
 
-    expect(await screen.findByText('0.1.0')).toBeInTheDocument()
+    expect(await screen.findByText('1.0.0')).toBeInTheDocument()
   })
 
   it('shows unavailable instead of an endless loading label on failure', async () => {

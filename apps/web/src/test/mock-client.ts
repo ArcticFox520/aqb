@@ -731,13 +731,13 @@ export function makeMockClient(
     getInfo: vi.fn(
       async (): Promise<AppInfo> => ({
         name: 'AQB Next',
-        version: '0.1.0',
+        version: '1.0.0',
       }),
     ),
     getHealth: vi.fn(
       async (): Promise<HealthReport> => ({
         status: 'ok',
-        version: '0.1.0',
+        version: '1.0.0',
       }),
     ),
     questionBanks: {

@@ -17,10 +17,12 @@ pub mod bootstrap;
 pub mod content;
 pub mod database;
 pub mod document;
+pub mod engines;
 pub mod files;
 pub mod generation;
 pub mod learning;
 pub mod paths;
+pub mod portable;
 pub mod repositories;
 pub mod restore;
 pub mod runtime_lock;
@@ -93,9 +95,10 @@ impl fmt::Debug for ServerConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        let data_dir = BaseDirs::new()
+        let system_default = BaseDirs::new()
             .map(|dirs| dirs.data_dir().join("aqb-next"))
             .unwrap_or_else(|| PathBuf::from("aqb-next"));
+        let data_dir = portable::server_data_root(system_default);
         let lan_cidrs = DEFAULT_LAN_CIDRS
             .iter()
             .map(|value| (*value).to_owned())
@@ -150,10 +153,15 @@ impl ServerConfig {
                 .ok_or(ConfigError::InvalidPort(raw))?,
             None => defaults.port,
         };
-        let data_dir = lookup("AQB_NEXT_DATA_DIR")
-            .filter(|value| !value.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or(defaults.data_dir);
+        let env_data_dir = lookup("AQB_NEXT_DATA_DIR")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let data_dir = portable::resolve_server_data_root(
+            defaults.data_dir,
+            env_data_dir,
+            portable::executable_dir().as_deref(),
+        );
         let lan_enabled = match lookup("AQB_NEXT_LAN_ENABLED") {
             Some(raw) => parse_bool("AQB_NEXT_LAN_ENABLED", &raw)?,
             None => defaults.lan_enabled,

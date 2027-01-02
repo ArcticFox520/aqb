@@ -25,7 +25,7 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByText('AQB Next')).toBeInTheDocument()
     expect(await screen.findByText('运行正常')).toBeInTheDocument()
-    expect(screen.getAllByText(/版本 0\.1\.0/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/版本 1\.0\.0/).length).toBeGreaterThan(0)
   })
 
   it('renders a recoverable error when the health request fails', async () => {
@@ -43,7 +43,7 @@ describe('DashboardPage', () => {
       makeMockClient({
         getHealth: vi
           .fn()
-          .mockResolvedValue({ status: 'degraded', version: '0.1.0' }),
+          .mockResolvedValue({ status: 'degraded', version: '1.0.0' }),
       }),
     )
 

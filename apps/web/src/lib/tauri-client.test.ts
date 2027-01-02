@@ -15,16 +15,16 @@ describe('TauriAqbClient', () => {
   })
 
   it('maps getHealth to the health command', async () => {
-    invokeMock.mockResolvedValue({ status: 'ok', version: '0.1.0' })
+    invokeMock.mockResolvedValue({ status: 'ok', version: '1.0.0' })
 
     const result = await new TauriAqbClient().getHealth()
 
     expect(invokeMock).toHaveBeenCalledWith('health')
-    expect(result).toEqual({ status: 'ok', version: '0.1.0' })
+    expect(result).toEqual({ status: 'ok', version: '1.0.0' })
   })
 
   it('maps getInfo to the app_info command', async () => {
-    invokeMock.mockResolvedValue({ name: 'AQB Next', version: '0.1.0' })
+    invokeMock.mockResolvedValue({ name: 'AQB Next', version: '1.0.0' })
 
     await new TauriAqbClient().getInfo()
 

@@ -54,13 +54,13 @@ export function DashboardPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-medium tracking-[0.22em] text-muted-foreground uppercase">
-            Phase 4 · Documents & AI
+            Phase 7 · Local First
           </p>
           <h1 className="text-3xl font-semibold tracking-tight text-balance">
-            资料与 AI
+            学习与系统
           </h1>
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-            题库核心之上已接入资料解析 / OCR、AI Provider 与模型绑定、知识点提取、题目生成与人工审核。练习、阅卷与复习等学习模块将在后续阶段实现。
+            题库、资料解析 / OCR、AI 生成与审核、练习/阅卷/复习/考试/统计、备份恢复与 LAN 安全均已接入；便携版默认离线可用。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh}>
@@ -162,15 +162,15 @@ export function DashboardPage() {
 
         <Card>
           <CardHeader>
-            <CardDescription>当前与后续阶段</CardDescription>
+            <CardDescription>当前阶段</CardDescription>
             <CardTitle className="flex items-center gap-2">
               <Activity className="size-4" />
-              Phase 4 / 5
+              Phase 7 · v1.0.0
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <p>Phase 4：资料、解析、AI 生成与审核已接入</p>
-            <p>Phase 5：练习、阅卷与复习</p>
+            <p>Phase 3–6：内容、资料/AI、学习与系统集成已接入</p>
+            <p>Phase 7：Linux 便携包已验证；Windows 由 CI 构建</p>
             <p>旧项目数据不会被新实例自动打开</p>
           </CardContent>
         </Card>
@@ -178,9 +178,9 @@ export function DashboardPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>当前完成范围</CardTitle>
+          <CardTitle>已接入能力</CardTitle>
           <CardDescription>
-            Phase 4 交付资料与 AI 内容生产链路，未实现模块仍在导航中明确标记。
+            Phase 3–7 交付范围；外部引擎缺失或未实现能力会在导航与设置中明确标记。
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
@@ -190,10 +190,13 @@ export function DashboardPage() {
             'AI Provider、模型、能力探测与用途绑定',
             '知识点提取与题目生成（必须人工审核）',
             '题目确认 / 驳回与审核记录',
-            '持久化任务、日志、取消与重启恢复',
+            '持久化任务、SSE、取消与重启恢复',
             '题库、分类、知识点与标签管理',
             '7 种题型、版本历史与来源快照',
-            'JSON / XLSX 同步导入导出',
+            'JSON / XLSX 与异步导入导出',
+            '备份 / 恢复、统一设置与审计',
+            'LAN Token、限流与 OpenAPI',
+            'Linux 便携包与离线引擎配置',
           ].map((item) => (
             <div
               key={item}

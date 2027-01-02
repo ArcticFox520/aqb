@@ -19,7 +19,7 @@ use aqb_application::learning::{
 use aqb_application::ops::OperationGate;
 use aqb_application::settings::SettingsService;
 use aqb_application::Application;
-use aqb_document::{DocumentEngineOptions, ExternalDocumentParser};
+use aqb_document::ExternalDocumentParser;
 use aqb_domain::JobKind;
 use aqb_jobs::{JobDispatcher, JobWorker, WorkerConfig};
 
@@ -204,10 +204,12 @@ async fn build_application_locked(
     let document_repository = Arc::new(SqliteDocumentRepository::new(database.clone()));
     let job_repository = Arc::new(SqliteJobRepository::new(database.clone()));
     let files = Arc::new(FileDocumentFileStore::new(storage.clone()));
-    let parser: Arc<dyn DocumentParser> = Arc::new(ExternalDocumentParser::new(
-        DocumentEngineOptions::default(),
-        limits.clone(),
-    ));
+    let engine_options = crate::engines::resolve_document_engine_options(
+        |key| std::env::var(key).ok(),
+        crate::portable::executable_dir().as_deref(),
+    );
+    let parser: Arc<dyn DocumentParser> =
+        Arc::new(ExternalDocumentParser::new(engine_options, limits.clone()));
     let answer_files = Arc::new(FileAnswerFileStore::new(storage));
     let image_processor = Arc::new(DefaultAnswerImageProcessor::new());
     let image_ocr = Arc::new(DocumentParserOcr::new(parser.clone(), None));

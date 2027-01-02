@@ -18,7 +18,7 @@ describe('HttpAqbClient', () => {
       jsonResponse({
         code: 0,
         message: 'success',
-        data: { status: 'ok', version: '0.1.0' },
+        data: { status: 'ok', version: '1.0.0' },
         request_id: 'request-1',
       }),
     )
@@ -26,7 +26,7 @@ describe('HttpAqbClient', () => {
 
     const health = await new HttpAqbClient('http://test/api/v1').getHealth()
 
-    expect(health).toEqual({ status: 'ok', version: '0.1.0' })
+    expect(health).toEqual({ status: 'ok', version: '1.0.0' })
     expect(fetchMock).toHaveBeenCalledWith(
       'http://test/api/v1/health',
       expect.objectContaining({ credentials: 'same-origin' }),
@@ -84,7 +84,7 @@ describe('HttpAqbClient LAN token', () => {
         jsonResponse({
           code: 0,
           message: 'success',
-          data: { status: 'ok', version: '0.1.0' },
+          data: { status: 'ok', version: '1.0.0' },
           request_id: 'request-1',
         }),
       )

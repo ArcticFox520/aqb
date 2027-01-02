@@ -16,3 +16,4 @@ pytest-cache-files-*/
 node_modules/
 apps/web/dist/
 apps/web/.vite/
+/dist/

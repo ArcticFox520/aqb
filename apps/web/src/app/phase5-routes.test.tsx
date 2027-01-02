@@ -17,8 +17,8 @@ function stubFetch() {
     vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://localhost').pathname
       let data: unknown = { items: [], total: 0, page: 1, page_size: 20 }
-      if (path === '/api/v1/health') data = { status: 'ok', version: '0.1.0' }
-      else if (path === '/api/v1/info') data = { name: 'AQB Next', version: '0.1.0' }
+      if (path === '/api/v1/health') data = { status: 'ok', version: '1.0.0' }
+      else if (path === '/api/v1/info') data = { name: 'AQB Next', version: '1.0.0' }
       else if (path === '/api/v1/settings/learning')
         data = {
           settings: {

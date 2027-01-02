@@ -85,7 +85,8 @@ impl DesktopBackground {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let root = app.path().app_data_dir()?;
+            let default_root = app.path().app_data_dir()?;
+            let root = aqb_infrastructure::portable::desktop_data_root(default_root);
             let runtime = initialize_desktop_runtime(&root)?;
             let background = DesktopBackground::start(&runtime);
             let lock = runtime.data_root_lock.clone();

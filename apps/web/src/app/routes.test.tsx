@@ -81,9 +81,9 @@ function stubFetch() {
       const path = new URL(url, 'http://localhost').pathname
       let data: unknown = {}
       if (path === '/api/v1/health') {
-        data = { status: 'ok', version: '0.1.0' }
+        data = { status: 'ok', version: '1.0.0' }
       } else if (path === '/api/v1/info') {
-        data = { name: 'AQB Next', version: '0.1.0' }
+        data = { name: 'AQB Next', version: '1.0.0' }
       } else if (path === '/api/v1/questions') {
         data = { items: [], total: 0, page: 1, page_size: 20 }
       } else if (path === '/api/v1/questions/question-1') {
@@ -167,7 +167,7 @@ describe('Phase 3 routes', () => {
   it('renders real routes for every ready navigation target and question sub-route', async () => {
     stubFetch()
     const routes: Array<[string, string]> = [
-      ['/', '资料与 AI'],
+      ['/', '学习与系统'],
       ['/settings', '设置'],
       ['/banks', '题库'],
       ['/questions', '题目'],
