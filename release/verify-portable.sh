@@ -23,7 +23,7 @@ trap cleanup EXIT
 tar -xzf "$TARBALL" -C "$WORK"
 PKG="$(find "$WORK" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 [ -n "$PKG" ] || { echo "archive did not contain a top-level directory" >&2; exit 1; }
-for expected in aqb-server aqb-desktop web/index.html portable.flag run-server.sh run-desktop.sh; do
+for expected in aqb-server aqb-desktop web/index.html portable.flag run-server.sh run-desktop.sh docs/OFFLINE.md docs/RELEASE.md licenses/README.md; do
   [ -e "$PKG/$expected" ] || { echo "missing package entry: $expected" >&2; exit 1; }
 done
 echo "[verify] package: $PKG"

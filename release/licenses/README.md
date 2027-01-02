@@ -1,26 +1,22 @@
-# AQB Next 便携包许可证清单（Linux/macOS/Windows 通用说明）
+# AQB Next 许可证清单
 
-本仓库根目录当前**没有**单独的 `LICENSE` 文件；新实现代码（`crates/`、`apps/`）的版权与许可由项目所有者决定，本清单不改变项目代码的授权方式。旧项目目录（`backend/`、`frontend/`、`desktop/`、`packaging/`）保持原样，不进入新便携包。
+## 项目代码
 
-## 随包分发
+本仓库根目录当前没有 `LICENSE` 文件；新实现代码（`crates/`、`apps/`）的版权与许可由项目所有者决定，本清单不改变项目代码的授权方式。旧项目目录（`backend/`、`frontend/`、`desktop/`、`packaging/`）保持原样，不进入新便携包。正式对外发布前，请由项目所有者补充项目许可证或明确保留权利声明。
 
-- **AQB Next 新实现代码**：仓库未声明独立开源许可，默认保留所有权利；如需对外分发请由项目所有者补充许可证。
-- **Rust/JavaScript 依赖**：许可证文本与版本由 Cargo.lock / pnpm-lock.yaml 锁定；发布前应使用 `cargo metadata` 与 `pnpm licenses list` 生成完整清单并随包附带。本目录为人工核对摘要，Task 14 会补充固定版本清单与许可证文本。
+## 随包文件
 
-## 系统依赖（Linux 不随包复制）
+- `README.md`（本文件）
+- `Apache-2.0.txt`、`GPL-2.txt`、`GPL-3.txt`：本机通用许可证文本副本
+- `tesseract-copyright.txt`、`poppler-copyright.txt`：本机 Debian 系统包的 copyright 信息，供核对上游版权/许可（Tesseract Apache-2.0；Poppler GPL-2/GPL-3，具体以实际分发二进制为准）
 
-Linux 便携包只包含 AQB Next 可执行文件、内嵌 Web 前端与脚本；以下原生工具由系统包管理器安装（设计上不复制系统库以减小体积和避免许可证混用）：
+Linux 便携包不复制系统引擎/库；Windows 便携包仅在用户/CI 通过 `-EnginesDir`/`AQB_WINDOWS_ENGINES_DIR` 提供时复制 `engines/`，默认不捆绑 Poppler/Tesseract。Rust/JS 依赖版本由 `Cargo.lock` / `pnpm-lock.yaml` 锁定；正式发布前应生成固定版本依赖许可证清单随包附带。本清单不构成法律意见。
 
-- **Poppler**（`pdfinfo`、`pdftotext`、`pdftoppm`）：PDF 信息/文本/页图渲染。常见许可证为 GPL-2.0-or-later（具体以发行版包为准）。
-- **Tesseract OCR** / **Leptonica**：图片与扫描页 OCR。常见许可证为 Apache-2.0（Tesseract）与 BSD-2-Clause（Leptonica）；语言数据包（`tesseract-ocr-chi-sim`、`tesseract-ocr-eng` 等）由各自数据包声明。
-- **GTK/WebKitGTK**（桌面运行库）：Tauri Linux 程序运行依赖，通常为 LGPL/BSD 等；由发行版提供。
-- 验证命令：`pdfinfo -v`、`pdftotext -v`、`pdftoppm -v`、`tesseract --version`。
+## 运行时系统依赖
 
-## Windows 便携包（CI 生成）
+- **Poppler**（`pdfinfo`/`pdftotext`/`pdftoppm`）：PDF 渲染/文本；常见 GPL-2.0-or-later（具体以发行版包为准）。
+- **Tesseract OCR / Leptonica**：OCR；常见 Apache-2.0 / BSD-2-Clause；语言数据包由各自数据包声明。
+- **GTK / WebKitGTK**（Linux 桌面）：通常 LGPL/BSD 等，由发行版提供。
+- **Windows**：WebView2 Runtime、Visual C++ Runtime（x64）；由 Microsoft 分发，需用户/系统安装，不随包复制。
 
-Windows 包同样只包含 AQB Next 可执行文件与 `web/`。运行需要系统/用户安装 **WebView2 Runtime** 与 **Visual C++ Runtime**。OCR/PDF 引擎默认使用 `engines/` 目录下的用户/CI 提供文件或系统 `PATH`：
-
-- `engines/tesseract.exe`（Tesseract，Apache-2.0）及 tessdata 语言数据；
-- `engines/poppler/`（Poppler GPL-2.0-or-later 等，以具体二进制来源为准）。
-
-如果 CI 未下载/打包这些引擎，文档与能力接口必须明确显示外部依赖缺失，不宣称离线 OCR 可用。许可证文本与准确版本在 Task 14 固定；本文件不构成法律意见。
+验证：`pdfinfo -v`、`pdftotext -v`、`pdftoppm -v`、`tesseract --version`、`tesseract --list-langs`。

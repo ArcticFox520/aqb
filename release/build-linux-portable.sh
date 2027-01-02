@@ -22,12 +22,17 @@ cargo build --release -p aqb-server
 echo "[portable] building desktop release (no bundle)"
 pnpm --dir apps/desktop exec tauri build --no-bundle
 
-mkdir -p "$STAGE/web" "$STAGE/licenses"
+mkdir -p "$STAGE/web" "$STAGE/licenses" "$STAGE/docs"
 cp target/release/aqb-server "$STAGE/aqb-server"
 cp target/release/aqb-desktop "$STAGE/aqb-desktop"
 cp -R apps/web/dist/. "$STAGE/web/"
 cp release/run-server.sh release/run-desktop.sh "$STAGE/"
 cp release/licenses/* "$STAGE/licenses/" 2>/dev/null || true
+for document in OFFLINE.md DEPLOYMENT.md USER_GUIDE.md SECURITY.md BACKUP_RESTORE.md RELEASE.md; do
+  if [ -f "docs/$document" ]; then
+    cp "docs/$document" "$STAGE/docs/$document"
+  fi
+done
 touch "$STAGE/portable.flag"
 chmod +x "$STAGE/aqb-server" "$STAGE/aqb-desktop" "$STAGE/run-server.sh" "$STAGE/run-desktop.sh"
 
@@ -47,8 +52,7 @@ and --data-dir overrides the server root.
 Native engines: install poppler-utils, tesseract-ocr and language packs, or
 place bundled engines under ./engines/ (tesseract + poppler/) and override with
 AQB_NEXT_TESSERACT_CMD / AQB_NEXT_POPPLER_DIR. Core study/backup features work
-offline without network. See docs/OFFLINE.md and docs/DEPLOYMENT.md in the
-source repository.
+offline without network. See ./docs/OFFLINE.md and ./docs/DEPLOYMENT.md in this package.
 
 No installer is produced; this package is a portable directory. macOS is not
 included. Windows portable packages are built by CI (not tested on Linux).
