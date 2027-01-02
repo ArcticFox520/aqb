@@ -1,17 +1,29 @@
 # AQB Next
 
-AQB Next 的 Rust + React 重构实现。旧项目（`backend/`、`frontend/`、`desktop/`、`packaging/`）原样保留，继续作为 Phase 0 审计和业务参考；本文件只描述新实现。
+AQB Next 的 Rust + React 重构实现。旧项目（`backend/`、`frontend/`、`desktop/`、`packaging/`、`scripts/` 及旧 README/旧文档）原样保留，继续作为 Phase 0 审计和业务参考；本文件只描述新实现。
 
 - Phase 0：项目审计与迁移计划
 - Phase 1：可运行工程骨架
 - Phase 2：数据库与基础设施
-- Phase 3：题库核心（本文件当前阶段，已完成）
-- Phase 4：资料解析与 AI 生成（本文件当前阶段，已完成）
+- Phase 3：题库核心（已完成）
+- Phase 4：资料解析与 AI 生成（已完成）
 - Phase 5：学习业务（已完成）
-- Phase 6：系统集成（设置审计、备份恢复、SSE/OpenAPI、异步导入导出、LAN 安全与优雅关闭）（本文件当前阶段，已完成）
-- Phase 7：Windows/Linux 便携版（尚未开始）
+- Phase 6：系统集成（设置审计、备份恢复、SSE/OpenAPI、异步导入导出、LAN 安全与优雅关闭）（已完成）
+- Phase 7：Windows/Linux 便携版（Linux 已构建实测；Windows CI/脚本，本机未实测）（已完成）
 
 要求：Rust 1.94+（SQLx 0.9.1 的最低版本要求；本地以 Rust 1.101 验证）、Node 24、pnpm 12.23.0。
+
+## Phase 7 已完成
+
+- **便携数据根**：新增 `aqb-infrastructure::portable`（显式 > `AQB_NEXT_DATA_DIR` > `portable.flag` 下 `<exe_dir>/aqb-data/{desktop,server}` > 平台默认），桌面与服务器始终使用各自独立数据根；桌面 `setup` 与 `ServerConfig` 默认接入解析；`data/.instance.lock` 保护单实例。
+- **原生引擎解析**：`aqb-infrastructure::engines` 解析 `AQB_NEXT_TESSERACT_CMD`/`AQB_NEXT_POPPLER_DIR`/`AQB_NEXT_OCR_LANGUAGES` → 可执行文件同目录 `engines/` → 系统 `PATH`/默认命令，bootstrap 使用解析结果；能力接口如实报告缺失。
+- **版本 1.0.0**：workspace、desktop、web、`tauri.conf.json`、AppInfo/health/info、OpenAPI 与前端 mock/测试断言统一升级为 `1.0.0`。
+- **Linux 便携包**：`release/build-linux-portable.sh` 构建 Web + release server + Tauri release no-bundle，生成 `dist/aqb-next-linux-x86_64.tar.gz`（约 29 MB）与 `dist/SHA256SUMS`；包内含桌面/服务器/`web/`/启动脚本/`portable.flag`/`docs/`/`licenses/`/`README.txt`。`release/verify-portable.sh` 实际解包验证：便携服务器核心流程（题库→导入→练习/提交/评分→错题/复习/统计→备份→恢复自动退出→重启恢复）、默认数据根隔离、桌面 Xvfb 启动/截图/优雅退出、SQLite 完整性与外键。
+- **Windows 便携构建/CI**：`release/build-windows-portable.ps1` 在 Windows 生成 `dist/aqb-next-windows-x64.zip`/`SHA256SUMS`，支持可选 `-EnginesDir`/`AQB_WINDOWS_ENGINES_DIR`；`.github/workflows/release-portable.yml` 提供 Linux 构建+验证与 Windows 构建/zip 校验并上传 artifact。**Windows 产物未在 Linux 本机实测**；`pwsh` 本机不可用（仅静态检查），CI 使用 `windows-latest`。
+- **文档与许可证**：新增 `docs/OFFLINE.md`、`DEPLOYMENT.md`、`USER_GUIDE.md`、`SECURITY.md`、`BACKUP_RESTORE.md`、`RELEASE.md`；`release/licenses/` 收录项目许可证状态说明与 Apache-2.0/GPL-2/GPL-3/Tesseract/Poppler 版权/许可文本。仓库无顶层独立 LICENSE 的事实已记录。
+- **截图与实测**：`docs/screenshots/phase7-desktop-portable.png`、`phase7-desktop-settings.png`；最终 Linux 包 SHA-256 见 `dist/SHA256SUMS`；Phase 7 报告见 [docs/PHASE_7_REPORT.md](docs/PHASE_7_REPORT.md)（含完整门禁、审查与未实测边界）。
+
+Phase 7 明确边界：不制作安装器、不签名、不自动更新；macOS 不纳入；Windows 仅 CI/脚本构建并明确未实机验证；备份归档未加密；旧项目目录未归档/未修改。
 
 ## Phase 6 已完成
 
@@ -89,7 +101,8 @@ crates/
   aqb-document/      PDF/Office/图片解析与 OCR 适配器
   aqb-jobs/          持久化任务派发、worker、租约/心跳/取消/恢复
 migrations/          新实例 SQL 迁移（Migration 1–7）
-docs/                计划、阶段报告、引擎说明与验证截图（含 phase5-*.png、phase6-*.png）
+docs/                计划、阶段报告、运维/安全/备份/离线/发布说明与验证截图（含 phase5-*、phase6-*、phase7-*.png）
+release/             Linux/Windows 便携构建、验证脚本、启动脚本与许可证清单（产物 dist/ 不入库）
 ```
 
 ## 运行
@@ -248,7 +261,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-当前验证结果见 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)：Rust 359/359、Web 194/194（32 文件）、fmt/clippy/lint/typecheck/build/OpenAPI diff 全部通过；真实 HTTP smoke 13 项、LAN Token/Host 校验与日志脱敏、数据库完整性与重启恢复、独立审查与 6 张 Tauri 桌面截图。Phase 5/4/3 的验证记录分别保留在 [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md)、[docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) 与 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)。
+当前验证结果见 [docs/PHASE_7_REPORT.md](docs/PHASE_7_REPORT.md)：Rust 362/362、Web 194/194（32 文件）、fmt/clippy/lint/typecheck/build/OpenAPI diff 全部通过；Linux 便携包实际构建并 `verify-portable.sh` 通过（核心流程/备份恢复/默认数据根隔离/桌面截图/优雅退出）；Windows 脚本与 CI 未在 Windows 本机实测。Phase 6/5/4/3 的验证记录分别保留在 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)、[docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md)、[docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) 与 [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md)。
 
 ## 安全边界
 
@@ -264,8 +277,8 @@ cargo test --workspace
 - AI API Key 只在服务端内存中解密使用；HTTP/Tauri/Web 只返回 `has_api_key` 与末 4 位提示，日志/usage/job 结果不包含 Key、Authorization、原始 prompt 或完整输入；文档存储路径不进入 API。
 - Poppler/Tesseract 是外部系统依赖；缺失时能力接口明确返回不可用，PDF/图片解析给出可操作错误并保留旧页，核心题库与资料管理仍可用。
 
-## 后续阶段
+## 发布与维护
 
-Phase 6 已完成（见 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)）。
+Phase 6 已完成（见 [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md)）；Phase 7 已完成（见 [docs/PHASE_7_REPORT.md](docs/PHASE_7_REPORT.md)）。当前版本 `1.0.0` 已具备 Linux 便携发布与本机验证、Windows 构建脚本/CI（未实机验证）及完整运维/安全/离线/发布文档。
 
-Phase 7：Windows/Linux 便携版（zip/tar.gz）、离线资源、启动/备份恢复验证、许可证清单与发布文档；不制作安装器，macOS 不纳入；Windows 仅由 CI/脚本生成并明确标注本机未实测。
+发布流程见 [docs/RELEASE.md](docs/RELEASE.md) 与 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)；后续维护需重新执行全量门禁、`release/verify-portable.sh` 与 CI（含 Windows）并保留未实测边界声明。分支不自动 push/merge。
